@@ -8,10 +8,12 @@
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "lint": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run",
-    "dev": "tsx watch src/dev.ts"
+    "dev": "tsx watch --conditions=source src/server.ts",
+    "start": "tsx --conditions=source src/server.ts"
   },
   "dependencies": {
     "@hono/node-server": "^1.13.7",
+    "@mye/chat": "workspace:*",
     "@mye/contracts": "workspace:*",
     "@mye/engine": "workspace:*",
     "@mye/events": "workspace:*",

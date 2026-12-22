@@ -1,30 +1,37 @@
 # @mye/events
 
-Run-event bus client. Workers publish `RunEvent`s to channel `runs/{runId}`; the web app and chat subscribe.
+Run-event helpers shared by the Node server and the browser. Events are `RunEvent`s (see `@mye/contracts`); the relay in `services/api` stores them in SQLite and streams them over SSE.
 
 ```ts
-import { appSyncAdapter, localAdapter, subscribe } from "@mye/events";
-const off = subscribe(localAdapter(), runId, (e) => { /* known events, in seq order */ });
+import { subscribeRun } from "@mye/events";
+const ac = new AbortController();
+await subscribeRun("http://127.0.0.1:4500", runId, {
+  afterSeq: -1,
+  onEvent: (e) => { /* known events, in seq order, no duplicates */ },
+  signal: ac.signal,
+});
 ```
 
-Guarantees: envelope-checked, delivered in `seq` order, duplicates dropped. A persistent gap is skipped after 64 buffered events or at `run.done` / `run.error`. Unknown event types go to `onUnknown`, never to `onEvent`.
+`subscribeRun` uses `fetch` plus a small SSE parser (Node >= 22 and browsers). It reconnects with `Last-Event-ID` set to the last contiguously delivered seq, and resolves after `run.done` / `run.error` has been delivered. A persistent gap is skipped after 64 buffered events or at the end of the run (`ReorderBuffer`). Unknown event types go to `onUnknown`, never to `onEvent`.
 
-## Adapters
+## Exports
 
-| Adapter | Transport |
+| Export | Purpose |
 |---|---|
-| `appSyncAdapter({httpDomain, realtimeDomain, auth})` | AppSync Events WebSocket, namespace `runs`, channel `/runs/{runId}` |
-| `localAdapter(url = "ws://localhost:4510")` | Local dev bus served by `tools/dev` |
+| `subscribeRun(baseUrl, runId, opts)` | SSE client with reconnect and seq reordering |
+| `SseParser` | incremental SSE parser |
+| `ReorderBuffer` | in-order delivery, duplicate drop, gap skipping |
+| `Sequencer`, `Publisher` | stamp `seq` / `ts`; the interface the api uses to emit its own events (in-process relay) |
+| `validateRunEvent`, `validateRunStart`, `validateEventBatchShape` | Ajv validators for the generated schemas, compiled once |
 
-Publishers: `appSyncPublisher(httpDomain, auth)` (HTTP, chunks of 5) and `localPublisher()`. `Sequencer` stamps `seq` and `ts`.
+## SSE protocol (served by `services/api`)
 
-## Local bus protocol (port 4510)
+`GET /v1/runs/:runId/events`, optional `Last-Event-ID` header or `?after=<seq>`.
 
-The protocol is implemented by `tools/dev`; this package is the client.
+```
+id: <seq>
+event: <type>
+data: <RunEvent json>
+```
 
-| Direction | Message |
-|---|---|
-| WS client → server | `{"op":"sub","channel":"runs/<runId>"}` |
-| WS client → server | `{"op":"unsub","channel":"runs/<runId>"}` |
-| WS server → client | `{"op":"event","channel":"runs/<runId>","event":{...RunEvent}}` |
-| HTTP `POST /pub` | body `{"channel":"runs/<runId>","events":[{...RunEvent}]}` → `204`. The server fans out to subscribers and keeps the last 500 events per channel; a new subscriber receives the backlog first. |
+A `: hb` comment is sent every 15 s. The stream closes after `run.done` or `run.error`. A client too slow to keep up is disconnected and should reconnect with `Last-Event-ID`.
