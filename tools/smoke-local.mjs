@@ -113,8 +113,10 @@ async function settingsSmoke() {
 }
 
 try {
-  if (settingsMode) await settingsSmoke();
-  else {
+  if (settingsMode) {
+    await settingsSmoke();
+    code = 0;
+  } else {
     const ports = { node: await freePort(), agents: await freePort() };
     platform = await startPlatform({
       watch: false, quiet: true, ports,
