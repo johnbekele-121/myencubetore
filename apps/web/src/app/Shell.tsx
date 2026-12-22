@@ -1,11 +1,14 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
-import { Badge, Button } from "@mye/ui";
-import { anchorProps } from "../anchors";
+import { Badge, Button, Spinner } from "@mye/ui";
+import { anchorProps, useAnchor } from "../anchors";
 import { STAGE_NAV, TOP_NAV, type NavItem } from "./nav";
 import { useIdeaId } from "./useIdeaId";
 import { useTheme } from "./theme";
 import "./app.css";
+
+// Loaded on first open; stays mounted afterwards so a running turn and the agent cursor survive navigation.
+const ChatPanel = lazy(() => import("../features/chat"));
 
 /** Keeps the last idea the user looked at, so nav stays usable on / and /settings. In memory only. */
 function useRememberedIdea(): string | undefined {
@@ -50,6 +53,10 @@ export function Shell() {
   const [navOpen, setNavOpen] = useState(false);
   const { pathname } = useLocation();
   const main = useRef<HTMLElement>(null);
+  const routeIdea = useIdeaId();
+  const [chatOpen, setChatOpen] = useState(false);
+  const [chatLoaded, setChatLoaded] = useState(false);
+  const openChat = useAnchor("btn", "open-chat");
 
   // close the mobile nav and move focus to the content on route change
   useEffect(() => {
@@ -58,7 +65,7 @@ export function Shell() {
   }, [pathname]);
 
   return (
-    <div className="shell">
+    <div className="shell" data-chat={chatOpen ? "open" : "closed"}>
       <a className="skip" href="#main">
         Skip to content
       </a>
@@ -73,6 +80,19 @@ export function Shell() {
             <NavEntry key={i.id} item={i} ideaId={ideaId} variant="top" />
           ))}
         </nav>
+        <Button
+          variant="ghost"
+          size="sm"
+          aria-expanded={chatOpen}
+          aria-controls="chat-dock"
+          onClick={() => {
+            setChatLoaded(true);
+            setChatOpen((o) => !o);
+          }}
+          {...openChat}
+        >
+          Chat
+        </Button>
         <Button variant="ghost" size="sm" onClick={cycleTheme} aria-label={`Theme: ${theme}. Change theme`}>
           {theme === "system" ? "Auto" : theme === "light" ? "Light" : "Dark"}
         </Button>
@@ -85,6 +105,13 @@ export function Shell() {
       <main id="main" ref={main} tabIndex={-1} className="content">
         <Outlet />
       </main>
+      {chatLoaded ? (
+        <aside id="chat-dock" className="chat-dock" aria-label="Chat" hidden={!chatOpen}>
+          <Suspense fallback={<Spinner label="Loading chat" />}>
+            <ChatPanel ideaId={routeIdea} open={chatOpen} onRequestOpen={() => setChatOpen(true)} onClose={() => setChatOpen(false)} />
+          </Suspense>
+        </aside>
+      ) : null}
     </div>
   );
 }

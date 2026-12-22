@@ -35,3 +35,13 @@ a { color: var(--accent); }
   .content { padding: var(--space-4) var(--space-3); }
 }
 .page-loading { display: flex; justify-content: center; padding: var(--space-6); }
+
+.chat-dock { grid-area: chat; min-height: 0; border-left: 1px solid var(--line); }
+.chat-dock[hidden] { display: none; }
+.shell[data-chat="open"] { grid-template-columns: 220px minmax(0, 1fr) 360px; grid-template-areas: "top top top" "nav main chat"; }
+.shell[data-chat="open"] .chat-dock { position: sticky; top: 0; align-self: start; height: calc(100vh - 53px); }
+@media (max-width: 760px) {
+  .shell[data-chat="open"] { grid-template-columns: minmax(0, 1fr); grid-template-areas: "top" "nav" "main"; }
+  .chat-dock { position: fixed; inset: 0; z-index: 50; top: 49px; border-left: 0; background: var(--panel); }
+  .shell[data-chat="open"] .chat-dock { position: fixed; height: auto; top: 49px; }
+}

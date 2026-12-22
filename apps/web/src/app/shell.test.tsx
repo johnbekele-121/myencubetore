@@ -19,7 +19,7 @@ describe("shell", () => {
     at("/");
     expect(await screen.findByRole("heading", { name: "Workspace" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Agent desk/ })).toBeDisabled();
-    for (const name of [/Prototype/, /Build plan/, /Launch/, /Chat/]) expect(screen.getByRole("button", { name })).toBeDisabled();
+    for (const name of [/Prototype/, /Build plan/, /Launch/]) expect(screen.getByRole("button", { name })).toBeDisabled();
     expect(screen.getByRole("link", { name: "Settings" })).toBeEnabled();
     expect(screen.getByRole("link", { name: "Profile" })).toHaveAttribute("href", "/profile");
   });
@@ -38,5 +38,20 @@ describe("shell", () => {
     await user.click(screen.getByRole("link", { name: "Settings" }));
     expect(await screen.findByRole("heading", { name: "Settings" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Report" })).toHaveAttribute("href", "/ideas/example-idea/report");
+  });
+
+  it("loads the chat panel lazily on first open, scoped to the current idea", async () => {
+    const user = userEvent.setup();
+    at("/ideas/example-idea/report");
+    await screen.findByRole("heading", { name: "Report" });
+    expect(screen.queryByTestId("chat-panel")).not.toBeInTheDocument();
+    const toggle = document.querySelector('[data-anchor="btn:open-chat"]') as HTMLElement;
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await user.click(toggle);
+    const panel = await screen.findByTestId("chat-panel");
+    expect(panel).toHaveTextContent("example-idea");
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    await user.click(screen.getByRole("button", { name: "Close chat" }));
+    expect(document.getElementById("chat-dock")).toHaveAttribute("hidden");
   });
 });

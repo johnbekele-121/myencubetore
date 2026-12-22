@@ -24,3 +24,4 @@ export function useAnchor(area: AnchorArea, id: string | number, sub?: string | 
 }
 
 export { ANCHOR_REGISTRY, SHELL_ANCHORS, areasInUse, type AnchorEntry } from "./registry";
+export { anchorWrites, describeAction, isRefusedAnchor } from "./writes";

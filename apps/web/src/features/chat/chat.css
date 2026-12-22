@@ -1,0 +1,41 @@
+.chat { display: flex; flex-direction: column; height: 100%; min-height: 0; gap: var(--space-2); padding: var(--space-3); background: var(--panel); min-width: 0; }
+.chat-head { display: flex; align-items: center; gap: var(--space-2); }
+.chat-head h2 { margin: 0; font: 600 16px/1.2 var(--display); }
+.chat-head .mye-btn { margin-left: auto; }
+.chat-idea { font: 500 12px/1 var(--mono); color: var(--muted); max-width: 16ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-muted { color: var(--muted); font-size: 13px; margin: 0; }
+.chat-error { color: var(--crit); font-size: 13px; margin: 0; overflow-wrap: anywhere; }
+.chat-row { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
+.chat-spacer { flex: 1 1 auto; }
+.chat-modes { display: flex; flex-wrap: wrap; gap: var(--space-1); }
+.chat-mode { min-height: 36px; padding: 0 var(--space-3); border: 1px solid var(--line); border-radius: var(--radius-pill); background: var(--panel); color: var(--ink); font: 500 13px/1 var(--body); cursor: pointer; }
+.chat-mode[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+.chat-field { display: grid; gap: var(--space-1); border: 0; margin: 0; padding: 0; min-width: 0; font-size: 13px; }
+.chat-field > span, .chat-field > legend { color: var(--muted); font: 500 11.5px/1.2 var(--mono); text-transform: uppercase; padding: 0; }
+.chat-field select { min-height: 36px; max-width: 100%; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--bg); color: var(--ink); font: inherit; padding: 0 var(--space-2); }
+.chat-chips { display: flex; flex-wrap: wrap; gap: var(--space-1); }
+.chat-log { flex: 1 1 auto; min-height: 120px; overflow: auto; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--bg); padding: var(--space-2); display: grid; align-content: start; gap: var(--space-3); }
+.chat-log ol { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-3); }
+.chat-msg { display: grid; gap: var(--space-1); min-width: 0; }
+.chat-msg[data-role="user"] .chat-text { background: var(--accent-soft); }
+.chat-who { display: flex; align-items: center; gap: var(--space-2); font-size: 13px; }
+.chat-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; padding: var(--space-2); border-radius: var(--radius-sm); background: var(--panel); border: 1px solid var(--line); }
+.chat-tools { font: 12px/1.4 var(--mono); color: var(--muted); }
+.chat-tools ul { margin: var(--space-1) 0 0; padding-left: var(--space-4); overflow-wrap: anywhere; }
+.chat-suggest, .chat-steps { border: 1px dashed var(--line); border-radius: var(--radius-sm); padding: var(--space-2); background: var(--panel); }
+.chat-suggest h3, .chat-steps h3 { margin: 0 0 var(--space-1); font: 600 12px/1.3 var(--mono); text-transform: uppercase; color: var(--muted); }
+.chat-suggest ul, .chat-steps ol { margin: 0; padding-left: var(--space-4); font-size: 13px; overflow-wrap: anywhere; }
+.chat-steps li em { font: 11px var(--mono); color: var(--muted); }
+.chat-steps li[data-status="done"] em { color: var(--good); }
+.chat-steps li[data-status="failed"] em, .chat-steps li[data-status="missing"] em { color: var(--crit); }
+.chat-confirm { margin-top: var(--space-2); padding: var(--space-3); border: 1px solid var(--warn); border-radius: var(--radius-sm); background: var(--warn-bg); display: grid; gap: var(--space-2); }
+.chat-confirm p { margin: 0; overflow-wrap: anywhere; }
+.chat-compose { display: grid; gap: var(--space-2); }
+.chat-input { width: 100%; resize: vertical; min-height: 64px; max-height: 40vh; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--bg); color: var(--ink); font: 14px/1.4 var(--body); padding: var(--space-2); }
+.chat-count { font: 12px var(--mono); color: var(--muted); }
+.chat-count.is-over { color: var(--crit); }
+
+.agent-cursor { position: fixed; left: 0; top: 0; z-index: 1000; pointer-events: none; transition: transform 450ms cubic-bezier(0.22, 0.8, 0.3, 1); will-change: transform; filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.4)); }
+.agent-cursor path { fill: var(--accent); stroke: var(--panel); stroke-width: 1.5; }
+[data-agent-target="true"] { outline: 3px solid var(--accent) !important; outline-offset: 3px; background-color: var(--hl); border-radius: var(--radius-sm); }
+@media (prefers-reduced-motion: reduce) { .agent-cursor { transition: none; } }

@@ -27,6 +27,5 @@ export const STAGE_NAV: NavItem[] = [
 /** Top-bar tabs. */
 export const TOP_NAV: NavItem[] = [
   { id: "profile", label: "Profile", area: "tab", to: () => "/profile" },
-  { id: "chat", label: "Chat", area: "tab", disabled: true },
   { id: "settings", label: "Settings", area: "tab", to: () => "/settings" },
 ];

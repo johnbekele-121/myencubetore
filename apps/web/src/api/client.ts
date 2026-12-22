@@ -2,6 +2,9 @@
 // Never logs request bodies or headers: settings calls carry API keys.
 import type {
   AnswerVerdict,
+  ChatSession,
+  ChatTurnAccepted,
+  ChatTurnRequest,
   BuilderGraph,
   CoverageAgentContext,
   CoverageRow,
@@ -247,6 +250,14 @@ export function createApi(opts: ApiOptions = {}) {
     },
     personas: {
       list: (o: Sig = {}) => request<PersonaCard[]>("GET", "/v1/personas", o),
+    },
+    chat: {
+      /** 202 {sessionId, turnId}. 409 = this session already has a turn running. Events: GET /v1/runs/:turnId/events. */
+      turn: (body: ChatTurnRequest) => request<ChatTurnAccepted>("POST", "/v1/chat/turns", { body }),
+      /** Session metadata for an idea (messages come from `session`). */
+      sessions: (ideaId?: string, o: Sig = {}) => request<ChatSession[]>("GET", "/v1/chat/sessions", { ...o, query: { ideaId } }),
+      /** Latest messages; `before` is a message id cursor for older pages. */
+      session: (id: string, before?: string, o: Sig = {}) => request<ChatSession>("GET", `/v1/chat/sessions/${e(id)}`, { ...o, query: { before } }),
     },
     profile: {
       import: (body: { text: string; source: string }, o: Sig = {}) => request<ProfileImportResult>("POST", "/v1/profile/import", { ...o, body }),
