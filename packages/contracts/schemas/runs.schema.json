@@ -55,7 +55,7 @@
           "additionalProperties": false,
           "required": ["code", "message"],
           "properties": {
-            "code": { "enum": ["budget", "provider", "timeout", "validation", "internal"] },
+            "code": { "enum": ["budget", "provider", "timeout", "validation", "internal", "cancelled"] },
             "message": { "type": "string", "maxLength": 500 }
           }
         }
