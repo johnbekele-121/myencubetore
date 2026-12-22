@@ -293,10 +293,11 @@ class _State:
             return FakeSearch(), FakeFetcher(), "fake"
         if self.search_factory is None:
             from .page_cache import PageCache
-            from .search.factory import DefaultSearchFactory
+            from .search.factory import DefaultSearchFactory, RouterBudget
 
             svc = self.get_settings()
-            self.search_factory = DefaultSearchFactory(svc, svc.vault, PageCache())
+            self.search_factory = DefaultSearchFactory(
+                svc, svc.vault, PageCache(), budget=RouterBudget(self.get_router))
         return self.search_factory.build(self.settings.user_id)
 
     def get_engine(self) -> Any:

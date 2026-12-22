@@ -52,7 +52,7 @@ def build(tmp_path, s, names):
 @pytest.mark.parametrize(("backend", "src", "names", "cls", "label"), [
     ("native", "saved", {"provider:anthropic", "search:key"}, AnthropicNativeSearch, "native"),
     ("off", "default", {"provider:anthropic"}, AnthropicNativeSearch, "native"),  # unset -> autodetect
-    ("native", "saved", {"search:key"}, BraveSearch, "brave"),  # no anthropic key: falls to search key
+    ("native", "saved", {"search:key"}, OffSearch, "off"),  # key vendor unknown under native: never used
     ("tavily", "saved", {"provider:anthropic", "search:key"}, TavilySearch, "tavily"),
     ("brave", "saved", {"search:key"}, BraveSearch, "brave"),
     ("brave", "saved", set(), OffSearch, "off"),
@@ -124,3 +124,94 @@ def test_env_provider_without_key_stays_off(tmp_path):
     store = EnvStore(settings(backend="off", src="default"))
     f = DefaultSearchFactory(store, Vault(set()), PageCache(tmp_path))
     assert f.build("u")[2] == "off"
+
+
+# ---- review fix round --------------------------------------------------------------------------
+
+def test_one_shared_fetcher_across_builds(tmp_path):
+    f = DefaultSearchFactory(Store(settings("off", "saved")), Vault(), PageCache(tmp_path))
+    assert f.build("u")[1] is f.build("u")[1]
+
+
+@pytest.mark.parametrize("src", ["saved", "default"])
+def test_stored_key_is_never_sent_to_a_guessed_vendor(tmp_path, src):
+    # a tavily key saved earlier, setting now says native, but the provider is not anthropic
+    s = settings("native", src, "openai", "oa")
+    _, search, _, name = build(tmp_path, s, {"search:key", "provider:oa"})
+    assert name == "off" and isinstance(search, OffSearch)
+
+
+def test_native_gets_provider_headers_and_budget_hooks(tmp_path):
+    import asyncio
+
+    import httpx
+    from mye_agents.llm.config import ProviderConfig, Secret
+    from mye_agents.router import BudgetExceeded
+
+    class EnvStore(Store):
+        def provider_configs(self, user_id):
+            return [ProviderConfig(id="anthropic", protocol="anthropic", base_url="https://api.anthropic.com/v1",
+                                   api_key=Secret("sk-test-0000000000000000"), models={"deep": "m"},
+                                   headers={"x-gw": "1"})]
+
+    class B:
+        def __init__(self):
+            self.used, self.deny = [], False
+
+        def check(self, user_id):
+            if self.deny:
+                raise BudgetExceeded("daily token budget of 1 reached")
+
+        def record(self, user_id, tokens):
+            self.used.append((user_id, tokens))
+
+    seen = []
+
+    def h(req):
+        seen.append(req)
+        return httpx.Response(200, json={"content": [], "usage": {"input_tokens": 5, "output_tokens": 7}})
+    b = B()
+    f = DefaultSearchFactory(EnvStore(settings("off", "default")), Vault(), PageCache(tmp_path),
+                             httpx.AsyncClient(transport=httpx.MockTransport(h)), budget=b)
+    search, _, name = f.build("u")
+    assert name == "native"
+    asyncio.run(search.search("q", 3))
+    assert str(seen[0].url) == "https://api.anthropic.com/v1/messages" and seen[0].headers["x-gw"] == "1"
+    assert b.used == [("u", 12)]
+    b.deny = True
+    with pytest.raises(BudgetExceeded):
+        asyncio.run(f.build("u")[0].search("q", 3))
+    assert len(seen) == 1
+
+
+def test_native_failure_is_remembered_across_builds(tmp_path):
+    import asyncio
+
+    import httpx
+    store = Store(settings("native", "saved"))
+    calls = []
+
+    def h(req):
+        calls.append(req)
+        return httpx.Response(404)
+    f = DefaultSearchFactory(store, Vault({"provider:anthropic"}), PageCache(tmp_path),
+                             httpx.AsyncClient(transport=httpx.MockTransport(h)))
+    assert asyncio.run(f.build("u")[0].search("q", 3)) == []
+    assert asyncio.run(f.build("u")[0].search("q", 3)) == []
+    assert len(calls) == 1
+
+
+def test_router_budget_shares_the_router_counter():
+    from mye_agents.router import BudgetExceeded, Router
+    from mye_agents.search.factory import RouterBudget
+
+    router = Router([], routing={"budget": {"dailyTokensPerUser": 100}})
+    rb = RouterBudget(lambda: router)
+    rb.check("u")
+    rb.record("u", 60)
+    rb.check("u")
+    rb.record("u", 40)
+    with pytest.raises(BudgetExceeded):
+        rb.check("u")
+    assert router._budget.used("u") == 100
+    rb.check("other")

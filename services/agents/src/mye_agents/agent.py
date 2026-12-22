@@ -35,6 +35,7 @@ from .llm.types import (
 )
 from .personas import Persona
 from .tools.registry import ToolContext, ToolError, run_tool, tool_specs
+from .untrusted import clip_wrapped
 
 _SECRET_KEY = re.compile(r"key|token|secret|password", re.I)
 _MAX_TOOL_OUTPUT = 20_000
@@ -90,6 +91,29 @@ def _summary(name: str, args: dict[str, Any]) -> str:
     except (TypeError, ValueError):
         compact = "{}"
     return redact(f"{name} {compact}")[:_MAX_SUMMARY]
+
+
+def _clip(value: Any, limit: int) -> Any:
+    if isinstance(value, str):
+        return clip_wrapped(value, limit)
+    if isinstance(value, dict):
+        return {k: _clip(v, limit) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_clip(v, limit) for v in value]
+    return value
+
+
+def _render(out: Any) -> str:
+    """Tool output as JSON within _MAX_TOOL_OUTPUT. Never cuts the JSON text: oversize strings are clipped
+    inside their values (wrapped untrusted web content keeps its markers and gets its note inside)."""
+    text = json.dumps(out, ensure_ascii=False, default=str)
+    for limit in (6000, 3000, 1500, 700, 300):
+        if len(text) <= _MAX_TOOL_OUTPUT:
+            return text
+        text = json.dumps(_clip(out, limit), ensure_ascii=False, default=str)
+    if len(text) <= _MAX_TOOL_OUTPUT:
+        return text
+    return json.dumps({"error": "tool result too large"})
 
 
 def _add(a: Usage, b: Usage) -> Usage:
@@ -266,7 +290,7 @@ class AgentLoop:
         t0 = time.monotonic()
         try:
             out = await run_tool(call.name, ctx, call.input, allowed=persona.spec.tools)
-            content = json.dumps(out, ensure_ascii=False, default=str)[:_MAX_TOOL_OUTPUT]
+            content = _render(out)
             res = ToolResult(call.id, content)
         except ToolError as e:
             res = ToolResult(call.id, str(e), is_error=True)
