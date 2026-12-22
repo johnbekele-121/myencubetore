@@ -14,6 +14,13 @@ export interface SubscribeRunOptions {
   onUnknown?: (e: { type: string; seq: number }) => void;
   /** Called when a connection attempt fails or drops before the run ended. */
   onReconnect?: (info: { attempt: number; error?: unknown }) => void;
+  /**
+   * Called once when the stream is given up on: a fatal HTTP status (4xx except 408/429) or too many 429s.
+   * subscribeRun then resolves without reconnecting. Without this callback the same stop happens silently.
+   */
+  onFatal?: (info: { status: number; error: Error }) => void;
+  /** Consecutive 429 responses tolerated before giving up. Default 10 (each retried at the max delay). */
+  maxRateLimitAttempts?: number;
   signal?: AbortSignal;
   maxBuffered?: number;
   /** Skip a gap at the head of the run lane after this long (ms). Default 2000. */
@@ -31,6 +38,17 @@ export interface SubscribeRunOptions {
  * API lane (seq >= API_SEQ_BASE) is delivered immediately, deduped by seq. Reconnects with `Last-Event-ID` set to
  * the highest delivered run-lane seq, until run.done / run.error has been delivered or `signal` aborts. Resolves when finished; never rejects on abort.
  */
+/** Thrown internally for a non-2xx stream response. */
+export class StreamStatusError extends Error {
+  constructor(readonly status: number) {
+    super(`events stream failed: ${status}`);
+    this.name = "StreamStatusError";
+  }
+}
+
+/** 4xx other than 408 (timeout) and 429 (rate limit) never succeed on retry. */
+export const isFatalStatus = (status: number): boolean => status >= 400 && status < 500 && status !== 408 && status !== 429;
+
 export async function subscribeRun(baseUrl: string, runId: string, opts: SubscribeRunOptions): Promise<void> {
   const doFetch = opts.fetch ?? fetch;
   const buf = new ReorderBuffer(opts.maxBuffered, (opts.afterSeq ?? -1) + 1);
@@ -39,6 +57,8 @@ export async function subscribeRun(baseUrl: string, runId: string, opts: Subscri
   const gapMs = opts.gapTimeoutMs ?? 2000;
   let finished = false;
   let attempt = 0;
+  let rateLimited = 0;
+  const maxRate = opts.maxRateLimitAttempts ?? 10;
   /** Highest delivered run-lane seq: the resume position. */
   let highest = opts.afterSeq ?? -1;
   const apiSeen = new Set<number>();
@@ -93,8 +113,9 @@ export async function subscribeRun(baseUrl: string, runId: string, opts: Subscri
           headers,
           ...(opts.signal ? { signal: opts.signal } : {}),
         });
-        if (!res.ok || !res.body) throw new Error(`events stream failed: ${res.status}`);
+        if (!res.ok || !res.body) throw new StreamStatusError(res.status);
         attempt = 0;
+        rateLimited = 0;
         const parser = new SseParser();
         const dec = new TextDecoder();
         const reader = res.body.getReader();
@@ -123,9 +144,17 @@ export async function subscribeRun(baseUrl: string, runId: string, opts: Subscri
         err = e;
       }
       if (finished || opts.signal?.aborted) return;
+      let delay: number | undefined;
+      if (err instanceof StreamStatusError) {
+        if (isFatalStatus(err.status) || (err.status === 429 && ++rateLimited > maxRate)) {
+          opts.onFatal?.({ status: err.status, error: err });
+          return;
+        }
+        if (err.status === 429) delay = maxMs;
+      }
       attempt += 1;
       opts.onReconnect?.({ attempt, ...(err !== undefined ? { error: err } : {}) });
-      await sleep(Math.min(maxMs, minMs * 2 ** (attempt - 1)), opts.signal);
+      await sleep(delay ?? Math.min(maxMs, minMs * 2 ** (attempt - 1)), opts.signal);
     }
   } finally {
     clearGapTimer();

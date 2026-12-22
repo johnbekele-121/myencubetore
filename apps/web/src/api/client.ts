@@ -111,13 +111,17 @@ export class ApiError extends Error {
 
 const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
 
+const MAX_MESSAGE = 300;
+const clip = (s: string): string => (s.length > MAX_MESSAGE ? `${s.slice(0, MAX_MESSAGE)}…` : s);
+
 export function parseErrorBody(status: number, body: unknown): ApiError {
   if (typeof body === "object" && body !== null) {
     const o = body as Record<string, unknown>;
     const error = typeof o.error === "string" ? o.error : typeof o.title === "string" ? o.title : `request failed (${status})`;
     const messages = [...strings(o.messages), ...strings(o.violations)];
     if (typeof o.detail === "string") messages.push(o.detail);
-    return new ApiError(status, error, messages, body);
+    // Server and upstream text is shown to the user: cap it so a provider echoing a long body cannot flood the UI.
+    return new ApiError(status, clip(error), messages.slice(0, 10).map(clip), body);
   }
   return new ApiError(status, status === 0 ? "network error" : `request failed (${status})`, [], body);
 }
