@@ -7,6 +7,7 @@ import pytest
 from mye_agents import pipeline
 from mye_agents.orchestrator import Pipeline
 from mye_agents.pipeline import format_event, main, parse_args, slugify
+from mye_kit.engine import InProcessTransport
 
 
 def _skip_if_stub(fn, *args):
@@ -19,7 +20,7 @@ def _skip_if_stub(fn, *args):
 @pytest.fixture(autouse=True)
 def _clean_env(monkeypatch):
     for k in ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "MYE_LLM_BASE_URL", "MYE_LLM_API_KEY", "MYE_LLM_MODEL",
-              "MYE_ENGINE_URL", "MYE_MAX_CONCURRENCY"):
+              "MYE_MAX_CONCURRENCY"):
         monkeypatch.delenv(k, raising=False)
 
 
@@ -100,17 +101,7 @@ def test_pipeline_stub_marker():
     assert Pipeline is not None and pipeline.main is main
 
 
-def test_unconfigured_engine_transport_message():
-    from mye_kit.contracts import ENGINE_OPS
-    from mye_kit.engine import EngineClient, EngineError
-
-    client = EngineClient(pipeline.UnconfiguredEngineTransport())
-    with pytest.raises(EngineError) as e:
-        client.call(ENGINE_OPS[0], {})
-    assert "engine not configured" in str(e.value) and "MYE_ENGINE_URL" in str(e.value)
-
-
-def test_real_run_uses_unconfigured_engine_and_hides_keys(monkeypatch, capsys):
+def test_real_run_uses_in_process_engine_and_hides_keys(monkeypatch, capsys):
     key = "sk-ant-api03-FAKE000000000000"
     monkeypatch.setenv("ANTHROPIC_API_KEY", key)
     seen = {}
@@ -131,7 +122,7 @@ def test_real_run_uses_unconfigured_engine_and_hides_keys(monkeypatch, capsys):
     code = main(["idea about pets"])
     cap = capsys.readouterr()
     assert code == 1
-    assert isinstance(seen["engine"], pipeline.UnconfiguredEngineTransport)
+    assert isinstance(seen["engine"], InProcessTransport)
     assert "key set" in cap.out and "anthropic" in cap.out
     assert key not in cap.out + cap.err and "SYNTHETICKEY" not in cap.out + cap.err
     assert "\u2026" not in cap.out and "..." not in cap.out.split("providers:")[1].splitlines()[0]

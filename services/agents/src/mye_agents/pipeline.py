@@ -120,18 +120,8 @@ def _err(msg: str) -> None:
     print(f"mye-pipeline: {redact(msg)}", file=sys.stderr)
 
 
-class UnconfiguredEngineTransport:
-    """Real runs without $MYE_ENGINE_URL: engine calls fail loudly instead of returning fabricated results."""
-
-    MESSAGE = ("engine not configured: scores are computed in-process from phase 2; "
-               "set MYE_ENGINE_URL to use a running engine")
-
-    def send(self, envelope: dict[str, Any]) -> dict[str, Any]:
-        return {"error": self.MESSAGE}
-
-
 async def _run(a: argparse.Namespace) -> int:
-    from mye_kit.engine import EngineClient, HttpTransport, LocalTransport
+    from mye_kit.engine import EngineClient, LocalTransport, default_engine
     from mye_kit.events import LocalBus
 
     from .orchestrator import Pipeline, RunRequest, ToolDeps
@@ -151,15 +141,7 @@ async def _run(a: argparse.Namespace) -> int:
             print(f"{_DIM}{msg}{_RESET}")
 
     note("web search is offline in phase 1")
-    engine_url = os.environ.get("MYE_ENGINE_URL")
-    if engine_url:
-        engine = EngineClient(HttpTransport(engine_url))
-    elif a.fake:
-        engine = EngineClient(LocalTransport(fake_engine()))
-        note("scores are not computed until the engine runs in-process (phase 2)")
-    else:
-        engine = EngineClient(UnconfiguredEngineTransport())
-        note("engine not configured: score tools will return an error (set MYE_ENGINE_URL)")
+    engine = EngineClient(LocalTransport(fake_engine())) if a.fake else default_engine()
     tools = ToolDeps(engine=engine, search=FakeSearch(), fetcher=FakeFetcher(), graph=FakeGraph())
 
     bundle: BundleSink | None = None

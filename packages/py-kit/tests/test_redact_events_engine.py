@@ -1,9 +1,8 @@
-import json
 import logging
 
 import pytest
-from mye_kit.engine import EngineClient, EngineError, LambdaTransport, LocalTransport
-from mye_kit.events import AppSyncPublisher, LocalBus
+from mye_kit.engine import EngineClient, EngineError, LocalTransport
+from mye_kit.events import LocalBus
 from mye_kit.redact import MASK, RedactingFilter, redact, redact_obj, register_secret
 
 
@@ -39,39 +38,11 @@ def test_local_bus_jsonl_and_redaction(tmp_path):
         bus.publish("r9", "made.up")
 
 
-def test_appsync_publisher_signs_and_posts():
-    from botocore.credentials import Credentials
-
-    sent = []
-    pub = AppSyncPublisher("abc.appsync-api.eu-central-1.amazonaws.com", "eu-central-1",
-                           credentials=Credentials("AKIAABCDEFGHIJKLMNOP", "secret"), opener=sent.append)
-    pub.publish("r1", "agent.started", agentId="market")
-    req = sent[0]
-    body = json.loads(req.data)
-    assert req.full_url.endswith("/event") and body["channel"] == "runs/r1"
-    assert json.loads(body["events"][0])["agentId"] == "market"
-    assert "Authorization" in req.headers or "authorization" in {k.lower() for k in req.headers}
-
-
 def test_engine_client_local_and_unknown_op():
     c = EngineClient(LocalTransport(lambda op, inp: {"op": op, "n": inp["n"] * 2}))
     assert c.call("score.overall", {"n": 2}) == {"op": "score.overall", "n": 4}
     with pytest.raises(EngineError):
         c.call("score.magic", {})
-
-
-def test_engine_lambda_transport_function_error():
-    class Payload:
-        def __init__(self, b): self.b = b
-        def read(self): return self.b
-
-    class FakeLambda:
-        def invoke(self, **kw):
-            assert json.loads(kw["Payload"])["op"] == "graph.coverage"
-            return {"FunctionError": "Unhandled", "Payload": Payload(b'{"errorMessage":"boom"}')}
-
-    with pytest.raises(EngineError, match="boom"):
-        EngineClient(LambdaTransport("engine", FakeLambda())).call("graph.coverage", {})
 
 
 def test_register_secret_masks_exact_values_everywhere():
