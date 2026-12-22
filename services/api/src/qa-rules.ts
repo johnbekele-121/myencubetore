@@ -15,7 +15,7 @@ export function assumptionAllowed(report: Report, question: Pick<Question, "by" 
   const a = report.assumptions.find((x) => x.id === op.assumptionId);
   if (!a) return false;
   if (a.testedBy?.includes(question.by)) return true;
-  return new RegExp(`\\b${op.assumptionId}\\b`).test(`${question.question} ${question.why}`);
+  return `${question.question} ${question.why}`.split(/[^A-Za-z0-9]+/).includes(op.assumptionId);
 }
 
 export function sanitizeEvaluatorPatch(report: Report, question: Question, verdict: AnswerVerdict["verdict"], attempt: number, ops: ReportPatch["ops"]): { ops: Op[]; duplicates: string[] } {
