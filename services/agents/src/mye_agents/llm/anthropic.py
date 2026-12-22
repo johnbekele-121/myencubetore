@@ -7,6 +7,7 @@ from collections.abc import AsyncIterator
 from typing import Any
 
 import httpx
+from mye_kit.redact import redact
 
 from . import http as _http
 from .config import ProviderConfig
@@ -36,6 +37,8 @@ _STOP: dict[str, StopReason] = {
     "max_tokens": "max_tokens",
 }
 _MAX_MODEL_PAGES = 5
+MAX_TEXT_CHARS = 400_000
+MAX_TOOL_ARG_CHARS = 200_000
 
 
 def _trunc(s: str, n: int = 300) -> str:
@@ -46,7 +49,8 @@ def _map_message(m: Message) -> dict[str, Any]:
     blocks: list[dict[str, Any]] = []
     for b in m.content:
         if isinstance(b, TextBlock):
-            blocks.append({"type": "text", "text": b.text})
+            if b.text:
+                blocks.append({"type": "text", "text": b.text})
         elif isinstance(b, ToolCall):
             blocks.append({"type": "tool_use", "id": b.id, "name": b.name, "input": b.input})
         elif isinstance(b, ToolResult):
@@ -77,6 +81,8 @@ def build_body(req: ChatRequest, model: str) -> dict[str, Any]:
         if req.cache_prefix:
             tools[-1]["cache_control"] = {"type": "ephemeral"}
         body["tools"] = tools
+        if req.tool_choice == "none":
+            body["tool_choice"] = {"type": "none"}
     body["messages"] = [_map_message(m) for m in req.messages]
     return body
 
@@ -132,8 +138,13 @@ class AnthropicProvider:
             raise AuthError(f"authentication failed for provider {self.id}", status=status)
         if 500 <= status <= 599:
             raise ProviderUnavailable(f"provider {self.id} unavailable ({status})", status=status)
+        if status == 408:
+            raise ProviderUnavailable(f"provider {self.id} timed out ({status})", status=status)
+        low = msg.lower()
+        if status != 404 and "model" in low and ("not found" in low or "does not exist" in low):
+            status = 404  # unknown model: the router skips to the next candidate
         raise ProviderError(
-            _trunc(msg) or f"provider {self.id} rejected the request ({status})", status=status
+            _trunc(redact(msg)) or f"provider {self.id} rejected the request ({status})", status=status
         )
 
     # ---- streaming ----
@@ -145,6 +156,7 @@ class AnthropicProvider:
                 self._url("messages"),
                 headers=self._headers(),
                 content=json.dumps(build_body(req, model)),
+                timeout=self.cfg.timeout_s,
             ) as resp:
                 if resp.status_code >= 400:
                     body = await resp.aread()
@@ -160,7 +172,8 @@ class AnthropicProvider:
         blocks: dict[int, dict[str, Any]] = {}  # index -> {kind,text|id,name,json}
         order: list[int] = []
         results: dict[int, TextBlock | ToolCall] = {}
-        in_tok = out_tok = cache_r = cache_w = 0
+        raw_in = out_tok = cache_r = cache_w = 0
+        text_chars = 0
         stop: StopReason = "end_turn"
         resp_model = model
 
@@ -183,7 +196,7 @@ class AnthropicProvider:
             if t == "message_start":
                 m = d.get("message") or {}
                 u = m.get("usage") or {}
-                in_tok = int(u.get("input_tokens") or 0)
+                raw_in = int(u.get("input_tokens") or 0)
                 out_tok = int(u.get("output_tokens") or 0)
                 cache_r = int(u.get("cache_read_input_tokens") or 0)
                 cache_w = int(u.get("cache_creation_input_tokens") or 0)
@@ -195,6 +208,9 @@ class AnthropicProvider:
                     blocks[i] = {"kind": "text", "text": []}
                     order.append(i)
                     if cb.get("text"):
+                        text_chars += len(cb["text"])
+                        if text_chars > MAX_TEXT_CHARS:
+                            raise ProviderError("response too large")
                         blocks[i]["text"].append(cb["text"])
                         yield TextDelta(cb["text"])
                 elif cb.get("type") == "tool_use":
@@ -213,18 +229,27 @@ class AnthropicProvider:
                     continue
                 if delta.get("type") == "text_delta" and b["kind"] == "text":
                     txt = delta.get("text", "")
+                    text_chars += len(txt)
+                    if text_chars > MAX_TEXT_CHARS:
+                        raise ProviderError("response too large")
                     b["text"].append(txt)
                     if txt:
                         yield TextDelta(txt)
                 elif delta.get("type") == "input_json_delta" and b["kind"] == "tool":
-                    b["json"].append(delta.get("partial_json", ""))
+                    piece = delta.get("partial_json", "")
+                    b["size"] = b.get("size", 0) + len(piece)
+                    if b["size"] > MAX_TOOL_ARG_CHARS:
+                        raise ProviderError("response too large")
+                    b["json"].append(piece)
             elif t == "content_block_stop":
                 i = int(d.get("index", 0))
                 b = blocks.get(i)
                 if b is None:
                     continue
                 if b["kind"] == "text":
-                    results[i] = TextBlock("".join(b["text"]))
+                    joined = "".join(b["text"])
+                    if joined:
+                        results[i] = TextBlock(joined)
                 else:
                     raw = "".join(b["json"]) or "{}"
                     try:
@@ -245,14 +270,17 @@ class AnthropicProvider:
                 if u.get("output_tokens") is not None:
                     out_tok = int(u["output_tokens"])
                 if u.get("input_tokens"):
-                    in_tok = int(u["input_tokens"])
+                    raw_in = int(u["input_tokens"])
                 if u.get("cache_read_input_tokens"):
                     cache_r = int(u["cache_read_input_tokens"])
                 if u.get("cache_creation_input_tokens"):
                     cache_w = int(u["cache_creation_input_tokens"])
             elif t == "message_stop":
                 content = [results[i] for i in order if i in results]
-                yield Done(ChatResponse(content, stop, Usage(in_tok, out_tok, cache_r, cache_w), resp_model))
+                # input_tokens means total prompt tokens (cache fields are reported separately too)
+                total_in = raw_in + cache_r + cache_w
+                usage = Usage(total_in, out_tok, cache_r, cache_w)
+                yield Done(ChatResponse(content, stop, usage, resp_model))
                 return
         raise ProviderUnavailable("stream ended early")
 

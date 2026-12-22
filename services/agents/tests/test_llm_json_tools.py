@@ -186,3 +186,65 @@ async def test_history_translation_and_unique_ids():
     assert all(not isinstance(b, (ToolCall, ToolResult)) for m in sent for b in m.content)
     ready = [e for e in evs if isinstance(e, ToolCallReady)]
     assert ready[0].call.id == "json_1"
+
+
+def history() -> list[Message]:
+    return [
+        Message.user("find"),
+        Message("assistant", [TextBlock(""), ToolCall("c1", "search", {"q": "x"})]),
+        Message("user", [ToolResult("c1", '{"hits":1}')]),
+    ]
+
+
+def has_native(r: ChatRequest) -> bool:
+    return any(isinstance(b, ToolCall | ToolResult) for m in r.messages for b in m.content)
+
+
+async def test_tool_choice_none_plain_text_final():
+    inner = FakeInner(["The answer."])
+    r = req(*history())
+    r.tool_choice = "none"
+    evs = await run(JsonToolShim(inner), r)
+    ir = inner.requests[0]
+    assert ir.tools == [] and not has_native(ir)
+    assert "## Tools" not in ir.system and "engine_score" not in ir.system
+    assert ir.system.startswith("SYS") and "plain-text" in ir.system
+    assert "Tool result for search (c1)" in json.dumps([m.content[0].text for m in ir.messages])
+    assert [type(e) for e in evs] == [TextDelta, TextDelta, Done]
+    assert "".join(e.text for e in evs[:-1]) == "The answer."
+    assert evs[-1].response.stop_reason == "end_turn" and evs[-1].response.text == "The answer."
+    assert evs[-1].response.usage.input_tokens == 10
+
+
+async def test_empty_tools_with_tool_history_translated():
+    inner = FakeInner(["fine"])
+    await run(JsonToolShim(inner), req(*history(), tools=()))
+    assert not has_native(inner.requests[0]) and inner.requests[0].tools == []
+
+
+async def test_translated_history_never_has_empty_messages_and_merges():
+    inner = FakeInner(["fine"])
+    msgs = [
+        Message.user("a"),
+        Message("assistant", [TextBlock("")]),
+        Message.user("b"),
+    ]
+    r = req(*msgs)
+    r.tool_choice = "none"
+    await run(JsonToolShim(inner), r)
+    out = inner.requests[0].messages
+    assert all(m.content and m.content[0].text for m in out)
+    assert len(out) == 1 and out[0].content[0].text == "a\n\nb"
+
+
+def test_parse_fences_only_at_edges():
+    from mye_agents.llm.json_tools import _first_json_object, _parse
+
+    tools = {"search": SEARCH}
+    res, _ = _parse('```json\n{"final":"use ```json blocks"}\n```', tools)
+    assert res == "use ```json blocks"
+    res, _ = _parse('```\n{"final":"x"}```', tools)
+    assert res == "x"
+    assert _first_json_object('{ oops {"final":"y"}') == '{"final":"y"}'
+    res, _ = _parse('note { stray\n{"final":"z"}', tools)
+    assert res == "z"

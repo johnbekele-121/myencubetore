@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 
 import httpx
+
+from .provider import ProviderError
+
+MAX_SSE_LINE = 1_000_000
 
 
 @dataclass(frozen=True, slots=True)
@@ -14,27 +19,39 @@ class SseEvent:
     data: str   # joined `data:` lines (newline-separated); "[DONE]" passes through unchanged
 
 
-_client: httpx.AsyncClient | None = None
+# One client per running event loop (an httpx client is bound to the loop it first connected on).
+_clients: dict[int, tuple[asyncio.AbstractEventLoop, httpx.AsyncClient]] = {}
+
+
+def _loop_key() -> tuple[int, asyncio.AbstractEventLoop]:
+    loop = asyncio.get_running_loop()
+    return id(loop), loop
 
 
 def shared_client() -> httpx.AsyncClient:
-    """Process-wide pooled client (keep-alive, sane limits/timeouts). Same instance on every call."""
-    global _client
-    if _client is None or _client.is_closed:
-        _client = httpx.AsyncClient(
+    """Pooled client (keep-alive, sane limits/timeouts), one per running event loop."""
+    key, loop = _loop_key()
+    # drop entries whose loop is closed (or whose id was reused by a different loop)
+    for k in [k for k, (lp, _) in _clients.items() if lp.is_closed() or (k == key and lp is not loop)]:
+        _clients.pop(k, None)
+    entry = _clients.get(key)
+    if entry is None or entry[1].is_closed:
+        client = httpx.AsyncClient(
             limits=httpx.Limits(max_connections=32, max_keepalive_connections=16),
             timeout=httpx.Timeout(connect=10.0, read=120.0, write=30.0, pool=10.0),
             follow_redirects=False,
         )
-    return _client
+        _clients[key] = (loop, client)
+        return client
+    return entry[1]
 
 
 async def aclose_shared() -> None:
-    """Close the shared client (CLI shutdown, tests)."""
-    global _client
-    client, _client = _client, None
-    if client is not None and not client.is_closed:
-        await client.aclose()
+    """Close the current loop's shared client (CLI shutdown, tests)."""
+    key, _ = _loop_key()
+    entry = _clients.pop(key, None)
+    if entry is not None and not entry[1].is_closed:
+        await entry[1].aclose()
 
 
 def _field(line: str) -> tuple[str, str]:
@@ -50,6 +67,8 @@ async def iter_sse(resp: httpx.Response) -> AsyncIterator[SseEvent]:
     event = ""
     data: list[str] = []
     async for line in resp.aiter_lines():
+        if len(line) > MAX_SSE_LINE:
+            raise ProviderError("SSE line too long")
         if line == "":
             if data:
                 yield SseEvent(event, "\n".join(data))

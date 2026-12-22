@@ -221,3 +221,54 @@ def test_no_vendor_sdk_imports_in_src():
     src = Path(mye_agents.__file__).parent
     bad = [str(p) for p in src.rglob("*.py") if pat.search(p.read_text())]
     assert bad == []
+
+
+async def test_404_provider_error_skips_to_next_candidate_other_errors_propagate():
+    a = Fake("a", [ProviderError("no model", status=404)])
+    b = Fake("b", [[done()]])
+    r, _ = make([a, b])
+    assert (await run(r)).text == "hi" and len(a.calls) == 1
+    a = Fake("a", [ProviderError("bad request", status=400)])
+    b = Fake("b", [[done()]])
+    r, _ = make([a, b])
+    with pytest.raises(ProviderError, match="bad request"):
+        await run(r)
+    assert not b.calls
+
+
+async def test_call_deadline_exceeded_mid_stream_no_retry():
+    now = [0.0]
+    a = Fake("a", [[TextDelta("x"), TextDelta("y"), done()]])
+    r, _ = make([a], call_deadline_s=10, clock=lambda: now[0])
+    gen = r.stream("fast", req(), user_id="u", run_id="r1")
+    assert isinstance(await gen.__anext__(), TextDelta)
+    now[0] = 11.0
+    with pytest.raises(ProviderUnavailable, match="call deadline exceeded"):
+        await gen.__anext__()
+    assert len(a.calls) == 1
+
+
+async def test_call_records_capped_to_256_runs():
+    f = Fake("a", [[done()] for _ in range(300)])
+    r, _ = make([f])
+    for i in range(300):
+        await r.complete("fast", req(), user_id="u", run_id=f"r{i}")
+    assert len(r._calls) == 256
+    assert r.run_usage("r0").calls == [] and len(r.run_usage("r299").calls) == 1
+
+
+def test_in_memory_budget_drops_other_days():
+    b = InMemoryBudget()
+    b._used[("u", "1999-01-01")] = 5
+    b.add("u", 3)
+    assert b.used("u") == 3 and list(b._used) == [("u", b._day())]
+
+
+async def test_cost_is_upper_bound_on_total_input():
+    routing = {**ROUTING, "prices": {"a-f": {"in": 1.0, "out": 2.0}}}
+    resp = Done(ChatResponse([TextBlock("hi")], "end_turn", Usage(1000, 500, cache_read_tokens=900), "a-f"))
+    f = Fake("a", [[resp]])
+    r, _ = make([f], routing=routing)
+    await run(r)
+    u = r.run_usage("r1")
+    assert u.cost_usd == round((1000 * 1.0 + 500 * 2.0) / 1e6, 6)

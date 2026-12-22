@@ -33,7 +33,13 @@ from .types import (
     Usage,
 )
 
-_FENCE = re.compile(r"```(?:json|JSON)?\s*\n?")
+_LEAD_FENCE = re.compile(r"^```(?:json|JSON)?[ \t]*\r?\n?")
+_TRAIL_FENCE = re.compile(r"\r?\n?```$")
+
+_PLAIN_NOTE = (
+    "## Answer format\n"
+    "Do not call any tools. Reply with a plain-text final answer only (no JSON wrapper, no tool calls)."
+)
 
 _CONTRACT = (
     "## Tools\n"
@@ -70,7 +76,8 @@ def _translate_history(messages: list[Message]) -> list[Message]:
         calls: list[dict[str, Any]] = []
         for b in m.content:
             if isinstance(b, TextBlock):
-                texts.append(b.text)
+                if b.text:
+                    texts.append(b.text)
             elif isinstance(b, ToolCall):
                 calls.append({"name": b.name, "input": b.input})
             elif isinstance(b, ToolResult):
@@ -79,9 +86,21 @@ def _translate_history(messages: list[Message]) -> list[Message]:
                 texts.append(f"{label} for {name} ({b.call_id}): {b.content}")
         if calls:
             texts.append(json.dumps({"tool_calls": calls}, ensure_ascii=False))
-        blocks: list[Block] = [TextBlock("\n\n".join(texts))] if texts else []
-        out.append(Message(m.role, blocks))
+        if not texts:
+            continue  # never build a Message with empty content
+        text = "\n\n".join(texts)
+        if out and out[-1].role == m.role:  # keep roles alternating after skipped messages
+            prev = out[-1].content[0]
+            assert isinstance(prev, TextBlock)
+            out[-1] = Message(m.role, [TextBlock(f"{prev.text}\n\n{text}")])
+        else:
+            blocks: list[Block] = [TextBlock(text)]
+            out.append(Message(m.role, blocks))
     return out
+
+
+def _has_tool_blocks(messages: list[Message]) -> bool:
+    return any(isinstance(b, ToolCall | ToolResult) for m in messages for b in m.content)
 
 
 def _first_json_object(text: str) -> str | None:
@@ -109,7 +128,7 @@ def _first_json_object(text: str) -> str | None:
                 depth -= 1
                 if depth == 0:
                     return text[start : i + 1]
-        return None  # unbalanced from this start
+        start = text.find("{", start + 1)  # unbalanced from this start: try the next candidate
     return None
 
 
@@ -118,7 +137,8 @@ _Parsed = str | list[tuple[str, dict[str, Any]]] | None
 
 def _parse(text: str, tools: dict[str, ToolSpec]) -> tuple[_Parsed, str]:
     """Return (result, reason). result is a final string, a list of (name, input), or None when invalid."""
-    cleaned = _FENCE.sub("", text)
+    cleaned = _LEAD_FENCE.sub("", text.strip(), count=1)
+    cleaned = _TRAIL_FENCE.sub("", cleaned.rstrip())
     raw = _first_json_object(cleaned)
     if raw is None:
         return None, "no complete JSON object found"
@@ -164,9 +184,28 @@ class JsonToolShim:
         """Same contract as Provider.stream. Text of a `final` answer is emitted as TextDelta(s);
         tool calls as ToolCallReady with synthesised ids (`json_<n>`); Done carries stop_reason
         tool_use or end_turn and the summed usage of all inner calls including repairs."""
-        if not req.tools:
-            return self.inner.stream(req, model)
-        return self._run(req, model)
+        if req.tools and req.tool_choice != "none":
+            return self._run(req, model)
+        if req.tools or _has_tool_blocks(req.messages):
+            return self._plain(req, model)
+        return self.inner.stream(req, model)
+
+    async def _plain(self, req: ChatRequest, model: str) -> AsyncIterator[StreamEvent]:
+        """No tool calls allowed: history is rendered as text, no catalog, plain-text answer."""
+        system = f"{req.system}\n\n{_PLAIN_NOTE}" if req.system else _PLAIN_NOTE
+        inner_req = replace(
+            req, system=system, messages=_translate_history(req.messages), tools=[], tool_choice="auto"
+        )
+        async for ev in self.inner.stream(inner_req, model):
+            if isinstance(ev, TextDelta):
+                yield ev
+            elif isinstance(ev, Done):
+                r = ev.response
+                text = r.text
+                stop = "max_tokens" if r.stop_reason == "max_tokens" else "end_turn"
+                yield Done(ChatResponse([TextBlock(text)] if text else [], stop, r.usage, r.model))
+                return
+        raise ProviderError("stream ended without a Done event")
 
     async def _run(self, req: ChatRequest, model: str) -> AsyncIterator[StreamEvent]:
         tools = {t.name: t for t in req.tools}
@@ -175,7 +214,7 @@ class JsonToolShim:
         )
         messages = _translate_history(req.messages)
         counter = sum(1 for m in req.messages for b in m.content if isinstance(b, ToolCall))
-        inner_req = replace(req, system=system, messages=messages, tools=[])
+        inner_req = replace(req, system=system, messages=messages, tools=[], tool_choice="auto")
         usage = Usage()
         resp_model = ""
 

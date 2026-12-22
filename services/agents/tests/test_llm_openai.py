@@ -266,3 +266,127 @@ async def test_list_models_shapes():
     assert await listing({"models": [{"name": "a"}, {"id": "b"}]}).list_models() == ["a", "b"]
     with pytest.raises(AuthError):
         await mk(lambda r: httpx.Response(401)).list_models()
+
+
+def tc(index=None, id=None, name=None, args=None):
+    d: dict = {}
+    if index is not None:
+        d["index"] = index
+    if id is not None:
+        d["id"] = id
+    fn: dict = {}
+    if name is not None:
+        fn["name"] = name
+    if args is not None:
+        fn["arguments"] = args
+    if fn:
+        d["function"] = fn
+    return d
+
+
+TOOL = ToolSpec("f", "d", {"type": "object"})
+
+
+async def test_tool_choice_none_sent_with_tools_only():
+    seen: list = []
+
+    def h(r: httpx.Request):
+        seen.append(json.loads(r.content))
+        return httpx.Response(200, content=sse(delta("ok", finish="stop")))
+
+    p = mk(h)
+    await events(p, ChatRequest(system="s", messages=[Message.user("q")], tools=[TOOL], tool_choice="none"))
+    await events(p, ChatRequest(system="s", messages=[Message.user("q")], tools=[TOOL]))
+    await events(p, ChatRequest(system="s", messages=[Message.user("q")], tool_choice="none"))
+    assert seen[0]["tool_choice"] == "none"
+    assert "tool_choice" not in seen[1] and "tool_choice" not in seen[2]
+
+
+async def test_truncated_after_content_without_finish_raises():
+    p = mk(ok(sse(delta("partial"), done=False)))
+    with pytest.raises(ProviderUnavailable, match="stream ended early"):
+        await events(p)
+    p = mk(ok(sse(delta("partial"))))  # [DONE] but no finish_reason
+    with pytest.raises(ProviderUnavailable, match="stream ended early"):
+        await events(p)
+
+
+async def test_missing_done_ok_when_finish_seen():
+    evs = await events(mk(ok(sse(delta("ok", finish="stop"), done=False))))
+    assert isinstance(evs[-1], Done)
+
+
+async def test_tool_calls_without_index_are_separate():
+    body = sse(
+        delta(tool_calls=[tc(id="a", name="f", args='{"x":1}')]),
+        delta(tool_calls=[tc(id="b", name="g", args='{"y":2}')]),
+        delta(finish="tool_calls"),
+    )
+    evs = await events(mk(ok(body)))
+    calls = evs[-1].response.tool_calls
+    assert [(c.id, c.name, c.input) for c in calls] == [("a", "f", {"x": 1}), ("b", "g", {"y": 2})]
+
+
+async def test_new_id_at_same_index_starts_new_call_and_continuation_follows():
+    body = sse(
+        delta(tool_calls=[tc(0, "a", "f", '{"x"')]),
+        delta(tool_calls=[tc(0, "b", "g", '{"y"')]),
+        delta(tool_calls=[tc(0, None, None, ":2}")]),
+        delta(finish="tool_calls"),
+    )
+    calls = (await events(mk(ok(body))))[-1].response.tool_calls
+    got = [(c.id, c.name, c.input) for c in calls]
+    assert got == [("a", "f", {"__invalid_json__": '{"x"'}), ("b", "g", {"y": 2})]
+
+
+async def test_repeated_full_name_not_duplicated():
+    body = sse(
+        delta(tool_calls=[tc(0, "a", "f", '{"x":')]),
+        delta(tool_calls=[tc(0, None, "f", "1}")]),
+        delta(finish="tool_calls"),
+    )
+    calls = (await events(mk(ok(body))))[-1].response.tool_calls
+    assert calls[0].name == "f" and calls[0].input == {"x": 1}
+
+
+async def test_insufficient_quota_is_auth_error():
+    err = {"message": "You exceeded your quota", "type": "insufficient_quota", "code": "insufficient_quota"}
+    body = {"error": err}
+    p = mk(lambda r: httpx.Response(429, json=body))
+    with pytest.raises(AuthError, match="quota exhausted for provider p"):
+        await events(p)
+    p = mk(lambda r: httpx.Response(429, json={"error": {"type": "rate_limit_exceeded"}}))
+    with pytest.raises(ThrottleError):
+        await events(p)
+
+
+async def test_408_unavailable_and_404_model_not_found():
+    p = mk(lambda r: httpx.Response(408, text="timeout"))
+    with pytest.raises(ProviderUnavailable):
+        await events(p)
+    p = mk(lambda r: httpx.Response(404, json={"error": {"message": "no such route"}}))
+    with pytest.raises(ProviderError) as ei:
+        await events(p)
+    assert ei.value.status == 404
+    p = mk(lambda r: httpx.Response(400, json={"error": {"message": "The model `zz` does not exist"}}))
+    with pytest.raises(ProviderError) as ei:
+        await events(p)
+    assert ei.value.status == 404
+
+
+async def test_error_text_redacted():
+    leak = "sk-proj-ABCDEFGHIJKLMNOPQRSTUV"
+    p = mk(lambda r: httpx.Response(400, json={"error": {"message": f"invalid {leak}"}}))
+    with pytest.raises(ProviderError) as ei:
+        await events(p)
+    assert leak not in str(ei.value) and "[REDACTED]" in str(ei.value)
+
+
+async def test_response_too_large():
+    big = "x" * 250_000
+    with pytest.raises(ProviderError, match="response too large"):
+        await events(mk(ok(sse(delta(big), delta(big), delta(finish="stop")))))
+    args = "x" * 150_000
+    body = sse(delta(tool_calls=[tc(0, "a", "f", args)]), delta(tool_calls=[tc(0, None, None, args)]))
+    with pytest.raises(ProviderError, match="response too large"):
+        await events(mk(ok(body)))

@@ -1,5 +1,5 @@
 import httpx
-from mye_agents.llm import http
+import pytest
 from mye_agents.llm.http import SseEvent, aclose_shared, iter_sse, shared_client
 
 
@@ -49,6 +49,31 @@ async def test_shared_client_is_singleton_and_configured():
     assert c.timeout.write == 30.0 and c.timeout.pool == 10.0
     assert c.auth is None or "Authorization" not in c.headers
     await aclose_shared()
-    assert http._client is None
     assert shared_client() is not c
     await aclose_shared()
+
+
+async def test_sse_line_too_long_raises():
+    from mye_agents.llm.provider import ProviderError
+
+    big = b"data: " + b"x" * 1_000_001 + b"\n\n"
+    with pytest.raises(ProviderError, match="SSE line too long"):
+        await _parse(big)
+
+
+def test_shared_client_per_event_loop():
+    import asyncio
+
+    async def get():
+        return shared_client(), shared_client()
+
+    a1, a2 = asyncio.run(get())
+    b1, _ = asyncio.run(get())
+    assert a1 is a2
+    assert b1 is not a1  # new loop -> new client
+
+
+async def test_aclose_shared_closes_current_loop_client():
+    c = shared_client()
+    await aclose_shared()
+    assert c.is_closed

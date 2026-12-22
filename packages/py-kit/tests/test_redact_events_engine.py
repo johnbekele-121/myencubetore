@@ -4,7 +4,7 @@ import logging
 import pytest
 from mye_kit.engine import EngineClient, EngineError, LambdaTransport, LocalTransport
 from mye_kit.events import AppSyncPublisher, LocalBus
-from mye_kit.redact import MASK, RedactingFilter, redact
+from mye_kit.redact import MASK, RedactingFilter, redact, redact_obj, register_secret
 
 
 @pytest.mark.parametrize("secret", [
@@ -72,3 +72,13 @@ def test_engine_lambda_transport_function_error():
 
     with pytest.raises(EngineError, match="boom"):
         EngineClient(LambdaTransport("engine", FakeLambda())).call("graph.coverage", {})
+
+
+def test_register_secret_masks_exact_values_everywhere():
+    secret = "proxy-key-Zq81xLmN0pQ"  # noqa: S105
+    assert secret in f"x {secret}"  # not matched by any built-in pattern
+    assert redact(f"x {secret}") == f"x {secret}"
+    register_secret(secret)
+    register_secret("short")  # < 8 chars ignored
+    assert redact(f"x {secret} y short") == f"x {MASK} y short"
+    assert redact_obj({"a": [f"k={secret}"], "n": 1}) == {"a": [f"k={MASK}"], "n": 1}

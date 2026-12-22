@@ -10,6 +10,7 @@ import asyncio
 import dataclasses
 import os
 import random
+import time
 from collections import defaultdict
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
@@ -19,7 +20,7 @@ from typing import Any, Protocol
 from .llm.config import ModelPrice as ModelPrice
 from .llm.config import ProviderConfig, from_env, load_routing, prices
 from .llm.factory import build_provider
-from .llm.provider import AuthError, Provider, ProviderUnavailable, ThrottleError
+from .llm.provider import AuthError, Provider, ProviderError, ProviderUnavailable, ThrottleError
 from .llm.types import ChatRequest, ChatResponse, Done, StreamEvent, Tier
 
 NO_PROVIDER_HINT = (
@@ -51,11 +52,19 @@ class InMemoryBudget:
     def _day() -> str:
         return datetime.now(UTC).strftime("%Y-%m-%d")
 
+    def _prune(self, today: str) -> None:
+        for k in [k for k in self._used if k[1] != today]:
+            del self._used[k]
+
     def used(self, user_id: str) -> int:
-        return self._used[(user_id, self._day())]
+        today = self._day()
+        self._prune(today)
+        return self._used.get((user_id, today), 0)
 
     def add(self, user_id: str, tokens: int) -> None:
-        self._used[(user_id, self._day())] += tokens
+        today = self._day()
+        self._prune(today)
+        self._used[(user_id, today)] += tokens
 
 
 @dataclass
@@ -84,6 +93,9 @@ def _backoff(attempt: int, retry_after: float | None) -> float:
     return min(base * random.uniform(0.8, 1.2), 8.0)  # noqa: S311
 
 
+MAX_TRACKED_RUNS = 256
+
+
 class Router:
     def __init__(
         self,
@@ -94,7 +106,11 @@ class Router:
         factory: Callable[[ProviderConfig], Provider] = build_provider,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         max_attempts_per_provider: int = 3,
+        call_deadline_s: float = 300.0,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
+        self._deadline_s = call_deadline_s
+        self._clock = clock
         self._configs = list(providers)
         self._routing = routing
         self._budget = budget if budget is not None else InMemoryBudget()
@@ -154,14 +170,19 @@ class Router:
         if cap is not None and req.max_tokens > cap:
             req = dataclasses.replace(req, max_tokens=cap)
 
+        t0 = self._clock()
         last: Exception | None = None
         for cfg, model in cands:
             provider = self._provider(cfg)
             for attempt in range(self._max_attempts):
                 started = False
+                if self._clock() - t0 > self._deadline_s:
+                    raise ProviderUnavailable("call deadline exceeded")
                 try:
                     async for ev in provider.stream(req, model):
                         started = True
+                        if self._clock() - t0 > self._deadline_s:
+                            raise ProviderUnavailable("call deadline exceeded")
                         if isinstance(ev, Done):
                             self._record(cfg, model, ev.response, user_id, run_id, agent_id)
                         yield ev
@@ -171,12 +192,19 @@ class Router:
                         raise
                     last = e
                     break
-                except (ThrottleError, ProviderUnavailable) as e:
-                    if started:
+                except ProviderError as e:
+                    # unknown model (404): try the next candidate; anything else is not retryable here
+                    if isinstance(e, ThrottleError | ProviderUnavailable):
+                        if started:
+                            raise
+                        last = e
+                        if attempt + 1 < self._max_attempts:
+                            await self._sleep(_backoff(attempt, getattr(e, "retry_after", None)))
+                        continue
+                    if started or e.status != 404:
                         raise
                     last = e
-                    if attempt + 1 < self._max_attempts:
-                        await self._sleep(_backoff(attempt, getattr(e, "retry_after", None)))
+                    break
         raise NoProviderAvailable(f"all providers failed for tier {tier!r}: {type(last).__name__}") from last
 
     async def complete(
@@ -195,8 +223,13 @@ class Router:
         price = self._prices.get(model)
         cost = None
         if price is not None:
+            # Upper bound: input_tokens is total prompt tokens, billed here at the full input price even
+            # though cached tokens usually cost less.
             cost = (u.input_tokens * price.input + u.output_tokens * price.output) / 1_000_000
         self._budget.add(user_id, u.total)
+        if run_id not in self._calls:
+            while len(self._calls) >= MAX_TRACKED_RUNS:
+                del self._calls[next(iter(self._calls))]  # drop the oldest run
         self._calls[run_id].append(CallRecord(cfg.id, model, u.input_tokens, u.output_tokens, cost, agent_id))
 
     def run_usage(self, run_id: str) -> RunUsage:

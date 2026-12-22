@@ -21,6 +21,9 @@ class Secret:
 
     def __init__(self, value: str) -> None:
         self._value = value
+        from mye_kit.redact import register_secret
+
+        register_secret(value)
 
     def reveal(self) -> str:
         return self._value

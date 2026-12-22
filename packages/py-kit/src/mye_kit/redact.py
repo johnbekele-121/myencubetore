@@ -10,6 +10,7 @@ import json
 import logging
 import re
 import sys
+import threading
 from typing import Any
 
 MASK = "[REDACTED]"
@@ -22,7 +23,23 @@ _PATTERNS = [
 ]
 
 
+_SECRETS: set[str] = set()
+_SECRETS_LOCK = threading.Lock()
+
+
+def register_secret(value: str) -> None:
+    """Make redact()/redact_obj() mask exact occurrences of a configured secret (ignored if < 8 chars)."""
+    if isinstance(value, str) and len(value) >= 8:
+        with _SECRETS_LOCK:
+            _SECRETS.add(value)
+
+
 def redact(text: str) -> str:
+    with _SECRETS_LOCK:
+        secrets = sorted(_SECRETS, key=len, reverse=True)
+    for s in secrets:
+        if s in text:
+            text = text.replace(s, MASK)
     for pat in _PATTERNS:
         if pat.groups >= 2:
             text = pat.sub(lambda m: f"{m.group(1)}{m.group(2)}{MASK}", text)

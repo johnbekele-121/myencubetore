@@ -305,7 +305,7 @@ async def test_usage_with_cache_tokens() -> None:
     )
     p, _ = make(ok(body))
     u = (await collect(p))[-1].response.usage
-    assert (u.input_tokens, u.output_tokens, u.cache_read_tokens, u.cache_write_tokens) == (12, 42, 100, 30)
+    assert (u.input_tokens, u.output_tokens, u.cache_read_tokens, u.cache_write_tokens) == (142, 42, 100, 30)
 
 
 @pytest.mark.parametrize(
@@ -449,3 +449,72 @@ async def test_list_models_auth_error() -> None:
     p, _ = make(lambda r: httpx.Response(401, json={}))
     with pytest.raises(AuthError):
         await p.list_models()
+
+
+async def test_tool_choice_none_sent_only_with_tools() -> None:
+    p, rec = make(ok(sse(start(), mdelta("end_turn"), END)))
+    tool = ToolSpec("f", "d", {"type": "object"})
+    await collect(p, simple_req(tools=[tool], tool_choice="none"))
+    assert json.loads(rec.requests[0].content)["tool_choice"] == {"type": "none"}
+    await collect(p, simple_req(tools=[tool]))
+    assert "tool_choice" not in json.loads(rec.requests[1].content)
+    await collect(p, simple_req(tool_choice="none"))
+    assert "tool_choice" not in json.loads(rec.requests[2].content)
+
+
+async def test_empty_text_blocks_dropped_in_request_and_response() -> None:
+    body = sse(start(), text_start(0), stop(0), text_start(1), text_delta("hi", 1), stop(1),
+               mdelta("end_turn"), END)
+    p, rec = make(ok(body))
+    req = ChatRequest(
+        system="s",
+        messages=[Message.user("q"), Message("assistant", [TextBlock(""), ToolCall("c", "f", {})])],
+    )
+    evs = await collect(p, req)
+    sent = json.loads(rec.requests[0].content)["messages"][1]["content"]
+    assert [b["type"] for b in sent] == ["tool_use"]
+    assert evs[-1].response.content == [TextBlock("hi")]
+
+
+async def test_timeout_passed_to_request() -> None:
+    p, rec = make(ok(sse(start(), mdelta("end_turn"), END)))
+    p.cfg = ProviderConfig(id="a", protocol="anthropic", base_url="https://x", api_key=Secret(KEY),
+                           models={}, timeout_s=7.0)
+    await collect(p)
+    assert rec.requests[0].extensions["timeout"]["read"] == 7.0
+
+
+@pytest.mark.parametrize("status", [408])
+async def test_408_is_unavailable(status: int) -> None:
+    p, _ = make(lambda r: httpx.Response(status, json={"error": {"message": "slow"}}))
+    with pytest.raises(ProviderUnavailable):
+        await collect(p)
+
+
+async def test_model_not_found_marks_404_and_message_redacted() -> None:
+    p, _ = make(lambda r: httpx.Response(404, json={"error": {"message": "model: foo not found"}}))
+    with pytest.raises(ProviderError) as ei:
+        await collect(p)
+    assert ei.value.status == 404
+    p, _ = make(lambda r: httpx.Response(400, json={"error": {"message": "The model `x` does not exist"}}))
+    with pytest.raises(ProviderError) as ei:
+        await collect(p)
+    assert ei.value.status == 404
+    leak = "sk-ant-api03-abcdefghijklmnop"
+    p, _ = make(lambda r: httpx.Response(400, json={"error": {"message": f"bad key {leak}"}}))
+    with pytest.raises(ProviderError) as ei:
+        await collect(p)
+    assert leak not in str(ei.value) and "[REDACTED]" in str(ei.value)
+
+
+async def test_response_too_large() -> None:
+    big = "x" * 250_000
+    body = sse(start(), text_start(0), text_delta(big), text_delta(big), stop(0), END)
+    p, _ = make(ok(body))
+    with pytest.raises(ProviderError, match="response too large"):
+        await collect(p)
+    body = sse(start(), tool_start(0, "c", "f"), json_delta(0, "x" * 150_000), json_delta(0, "x" * 60_000),
+               stop(0), END)
+    p, _ = make(ok(body))
+    with pytest.raises(ProviderError, match="response too large"):
+        await collect(p)

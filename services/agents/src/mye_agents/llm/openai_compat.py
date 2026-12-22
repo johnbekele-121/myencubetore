@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from typing import Any
 
 import httpx
+from mye_kit.redact import redact
 
 from . import http as llm_http
 from .config import ProviderConfig
@@ -26,6 +27,9 @@ from .types import (
     ToolResult,
     Usage,
 )
+
+MAX_TEXT_CHARS = 400_000
+MAX_TOOL_ARG_CHARS = 200_000
 
 _FINISH: dict[str, StopReason] = {
     "stop": "end_turn",
@@ -99,6 +103,18 @@ def _retry_after(headers: httpx.Headers) -> float | None:
     return None
 
 
+def _error_markers(body: bytes) -> str:
+    """Lower-cased `code type` of the error object, for classification."""
+    try:
+        data = json.loads(body)
+    except ValueError:
+        return ""
+    err = data.get("error") if isinstance(data, dict) else None
+    if isinstance(err, dict):
+        return f"{err.get('code') or ''} {err.get('type') or ''}".lower()
+    return ""
+
+
 def _error_message(body: bytes) -> str:
     try:
         data = json.loads(body)
@@ -148,6 +164,8 @@ class OpenAICompatProvider:
                 }
                 for t in req.tools
             ]
+            if req.tool_choice == "none":
+                body["tool_choice"] = "none"
         return body
 
     def _http(self) -> httpx.AsyncClient:
@@ -159,6 +177,8 @@ class OpenAICompatProvider:
         raw = await resp.aread()
         status = resp.status_code
         if status == 429:
+            if "insufficient_quota" in _error_markers(raw[:4000]):
+                raise AuthError(f"quota exhausted for provider {self.id}", status=status)
             raise ThrottleError(
                 f"rate limited by provider {self.id}", status=status, retry_after=_retry_after(resp.headers)
             )
@@ -166,7 +186,12 @@ class OpenAICompatProvider:
             raise AuthError(f"authentication failed for provider {self.id}", status=status)
         if status >= 500:
             raise ProviderUnavailable(f"provider {self.id} unavailable (HTTP {status})", status=status)
-        detail = _error_message(raw[:4000])
+        if status == 408:
+            raise ProviderUnavailable(f"provider {self.id} timed out (HTTP {status})", status=status)
+        detail = redact(_error_message(raw[:4000]))
+        low = detail.lower()
+        if status != 404 and "model" in low and ("not found" in low or "does not exist" in low):
+            status = 404  # unknown model: the router skips to the next candidate
         raise ProviderError(f"provider {self.id} rejected the request: {detail}", status=status)
 
     # ---------- stream ----------
@@ -174,11 +199,12 @@ class OpenAICompatProvider:
         url = f"{self.cfg.base_url.rstrip('/')}/chat/completions"
         text_parts: list[str] = []
         calls: dict[int, _PendingCall] = {}
+        alias: dict[int, int] = {}  # wire index -> key in `calls` (differs when a proxy reuses indexes)
         usage = Usage()
         finish: str | None = None
         resp_model = ""
-        got_any = False
         finished = False
+        text_chars = 0
 
         try:
             async with self._http().stream(
@@ -219,20 +245,22 @@ class OpenAICompatProvider:
                     delta = choice.get("delta") or {}
                     content = delta.get("content")
                     if content:
-                        got_any = True
+                        text_chars += len(content)
+                        if text_chars > MAX_TEXT_CHARS:
+                            raise ProviderError("response too large")
                         text_parts.append(content)
                         yield TextDelta(content)
                     for tc in delta.get("tool_calls") or []:
-                        got_any = True
-                        idx = int(tc.get("index") or 0)
-                        p = calls.setdefault(idx, _PendingCall())
-                        if tc.get("id") and not p.id:
-                            p.id = tc["id"]
+                        p = self._pending_for(calls, alias, tc)
                         fn = tc.get("function") or {}
-                        if fn.get("name"):
-                            p.name += fn["name"]
+                        name = fn.get("name")
+                        if name:
+                            # some proxies repeat the full name on every delta: assign, don't append
+                            p.name = name if name == p.name else p.name + name
                         if fn.get("arguments"):
                             p.args += fn["arguments"]
+                            if len(p.args) > MAX_TOOL_ARG_CHARS:
+                                raise ProviderError("response too large")
                     if choice.get("finish_reason"):
                         finish = choice["finish_reason"]
                         finished = True
@@ -241,7 +269,7 @@ class OpenAICompatProvider:
         except httpx.TransportError as e:
             raise ProviderUnavailable(f"provider {self.id} connection failed: {type(e).__name__}") from e
 
-        if not finished and not got_any:
+        if not finished:
             raise ProviderUnavailable("stream ended early")
 
         tool_calls: list[ToolCall] = []
@@ -261,6 +289,33 @@ class OpenAICompatProvider:
         content.extend(tool_calls)
         yield Done(ChatResponse(content=content, stop_reason=stop, usage=usage, model=resp_model or model))
 
+    @staticmethod
+    def _pending_for(
+        calls: dict[int, _PendingCall], alias: dict[int, int], tc: dict[str, Any]
+    ) -> _PendingCall:
+        """Find or start the pending call a delta belongs to (tolerates missing/reused indexes)."""
+        tid = tc.get("id") or ""
+        raw_idx = tc.get("index")
+        nxt = max(calls) + 1 if calls else 0
+        if isinstance(raw_idx, int) and not isinstance(raw_idx, bool):
+            key = alias.get(raw_idx, raw_idx)
+            p = calls.get(key)
+            if p is None:
+                key = alias[raw_idx] = raw_idx if raw_idx not in calls else nxt
+                p = calls[key] = _PendingCall()
+            elif tid and p.id and tid != p.id:
+                alias[raw_idx] = nxt
+                p = calls[nxt] = _PendingCall()
+        else:
+            fn = tc.get("function") or {}
+            if calls and not tid and not fn.get("name"):
+                p = calls[max(calls)]  # bare argument fragment: continues the latest call
+            else:
+                p = calls[nxt] = _PendingCall()
+        if tid and not p.id:
+            p.id = tid
+        return p
+
     def _raise_stream_error(self, err: Any) -> None:
         if isinstance(err, dict):
             msg = _trunc(str(err.get("message") or err))
@@ -268,6 +323,8 @@ class OpenAICompatProvider:
         else:
             msg = _trunc(str(err))
             marker = msg.lower()
+        if "insufficient_quota" in marker:
+            raise AuthError(f"quota exhausted for provider {self.id}", status=429)
         if "rate_limit" in marker or "overloaded" in marker or "429" in marker:
             raise ThrottleError(msg, status=429)
         raise ProviderError(msg)

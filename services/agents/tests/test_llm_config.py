@@ -68,3 +68,11 @@ def test_load_routing_env_override(tmp_path, monkeypatch):
     p.write_text("order: [proxy]\n")
     monkeypatch.setenv("MYE_ROUTING", str(p))
     assert load_routing()["order"] == ["proxy"]
+
+
+def test_secret_registered_for_redaction():
+    from mye_kit.redact import redact
+
+    value = "custom-proxy-token-12345"
+    Secret(value)
+    assert value not in redact(f"failed with {value}")
