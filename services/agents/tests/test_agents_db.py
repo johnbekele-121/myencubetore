@@ -1,6 +1,7 @@
 import os
 import stat
 
+import pytest
 from mye_agents.agents_db import MIGRATIONS, AgentsDb
 
 
@@ -85,3 +86,27 @@ def test_concurrent_threads_share_the_connection():
     for t in ts:
         t.join()
     assert db.execute("SELECT tokens FROM budget_daily")[0][0] == 200
+
+
+def test_nested_transaction_is_a_savepoint(tmp_path) -> None:
+    db = AgentsDb(tmp_path / "agents.db")
+    db.execute("CREATE TABLE t (v TEXT)")
+    with db.transaction() as tx:
+        tx("INSERT INTO t VALUES ('outer')")
+        with db.transaction() as inner:
+            inner("INSERT INTO t VALUES ('inner')")
+        with pytest.raises(RuntimeError), db.transaction() as inner:
+            inner("INSERT INTO t VALUES ('dropped')")
+            raise RuntimeError("inner fails")
+    assert sorted(r[0] for r in db.execute("SELECT v FROM t")) == ["inner", "outer"]
+
+
+def test_nested_failure_propagates_and_rolls_back_outer(tmp_path) -> None:
+    db = AgentsDb(tmp_path / "agents.db")
+    db.execute("CREATE TABLE t (v TEXT)")
+    with pytest.raises(RuntimeError), db.transaction() as tx:
+        tx("INSERT INTO t VALUES ('outer')")
+        with db.transaction() as inner:
+            inner("INSERT INTO t VALUES ('inner')")
+            raise RuntimeError("boom")
+    assert db.execute("SELECT v FROM t") == []

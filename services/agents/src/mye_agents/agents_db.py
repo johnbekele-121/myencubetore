@@ -96,6 +96,7 @@ class AgentsDb:
         self.path = raw
         self._lock = threading.RLock()
         self._conn = sqlite3.connect(raw, check_same_thread=False, isolation_level=None)
+        self._depth = 0
         self._conn.execute("PRAGMA busy_timeout=5000")  # first, so concurrent opens wait instead of failing
         self._conn.execute("PRAGMA journal_mode=WAL")
         # NORMAL: the last commits may be lost on power loss; acceptable for settings and counters.
@@ -133,8 +134,24 @@ class AgentsDb:
     @contextmanager
     def transaction(self) -> Iterator[Callable[..., list[tuple[object, ...]]]]:
         """Atomic group of statements (BEGIN IMMEDIATE ... COMMIT, ROLLBACK on error). Re-entrant
-        calls to execute() from the same thread inside the block join the transaction."""
+        calls to execute() from the same thread inside the block join the transaction. A nested
+        transaction() (e.g. the vault inside a settings write) becomes a savepoint: its failure rolls
+        back only its own statements and re-raises, so the outer block decides."""
         with self._lock:
+            if self._conn.in_transaction:
+                self._depth += 1
+                sp = f"sp{self._depth}"
+                self._conn.execute(f"SAVEPOINT {sp}")
+                try:
+                    yield lambda sql, params=(): list(self._conn.execute(sql, params))
+                except BaseException:
+                    self._conn.execute(f"ROLLBACK TO {sp}")
+                    self._conn.execute(f"RELEASE {sp}")
+                    raise
+                finally:
+                    self._depth -= 1
+                self._conn.execute(f"RELEASE {sp}")
+                return
             self._conn.execute("BEGIN IMMEDIATE")
             try:
                 yield lambda sql, params=(): list(self._conn.execute(sql, params))
