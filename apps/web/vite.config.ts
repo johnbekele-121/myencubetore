@@ -26,7 +26,7 @@ export default defineConfig({
   preview: { host: "127.0.0.1", port: 4173 },
   build: { outDir: "dist", sourcemap: false, target: "es2022" },
   test: {
-    environment: "jsdom",
+    environment: "happy-dom",
     setupFiles: ["./src/test/setup.ts"],
     include: ["src/**/*.test.{ts,tsx}"],
     css: false,
