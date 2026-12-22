@@ -13,6 +13,7 @@
   },
   "dependencies": {
     "@mye/contracts": "workspace:*",
+    "@mye/engine": "workspace:*",
     "@mye/events": "workspace:*",
     "@mye/ui": "workspace:*",
     "react": "^19.3.1",
