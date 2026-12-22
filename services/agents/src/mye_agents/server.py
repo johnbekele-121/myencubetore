@@ -21,6 +21,7 @@ from collections.abc import Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from functools import cache
 from typing import Any
 
 from mye_kit.contracts import (
@@ -68,7 +69,8 @@ class ServerSettings:
     def __post_init__(self) -> None:
         if len(self.internal_token) < MIN_TOKEN_LENGTH:
             raise ValueError(
-                f"MYE_INTERNAL_TOKEN is required and must be at least {MIN_TOKEN_LENGTH} characters")
+                f"MYE_INTERNAL_TOKEN is required and must be at least {MIN_TOKEN_LENGTH} characters"
+            )
         if self.max_runs < 1:
             raise ValueError("MYE_MAX_RUNS must be >= 1")
         register_secret(self.internal_token)
@@ -113,15 +115,37 @@ class RunRecord:
 
     def status(self) -> RunStatus:
         return RunStatus(
-            run_id=self.run_id, idea_id=self.idea_id, state=self.state,  # type: ignore[arg-type]
-            started_at=self.started_at, ended_at=self.ended_at, version=self.version,
-            failed=self.failed, rejected=self.rejected, tokens_in=self.tokens_in,
-            tokens_out=self.tokens_out, cost_usd=self.cost_usd, cost_known=self.cost_known,
-            error=self.error)
+            run_id=self.run_id,
+            idea_id=self.idea_id,
+            state=self.state,  # type: ignore[arg-type]
+            started_at=self.started_at,
+            ended_at=self.ended_at,
+            version=self.version,
+            failed=self.failed,
+            rejected=self.rejected,
+            tokens_in=self.tokens_in,
+            tokens_out=self.tokens_out,
+            cost_usd=self.cost_usd,
+            cost_known=self.cost_known,
+            error=self.error,
+        )
 
     @property
     def active(self) -> bool:
         return self.state in ("queued", "running")
+
+
+_CATALOG_KEYS = ("id", "name", "initials", "color", "wave", "tier", "owns", "reads", "mandate")
+
+
+@cache
+def _persona_catalog() -> tuple[dict[str, Any], ...]:
+    """Public persona metadata from the spec frontmatter, in wave order then id. Built once; never includes
+    the prompt body, tools or evals."""
+    from .personas import load_all
+
+    specs = sorted((p.spec for p in load_all().values()), key=lambda s: (s.wave, s.id))
+    return tuple({k: getattr(s, k) for k in _CATALOG_KEYS} for s in specs)
 
 
 def _now() -> str:
@@ -184,7 +208,7 @@ class InternalAuth:
             if k == b"authorization":
                 prefix = b"bearer "
                 if v[: len(prefix)].lower() == prefix:
-                    supplied = v[len(prefix):].strip()
+                    supplied = v[len(prefix) :].strip()
                 break
         if not hmac.compare_digest(supplied, self._token):
             await _json(401, {"error": "unauthorized"})(scope, receive, send)
@@ -268,11 +292,16 @@ def _default_engine_factory(settings: ServerSettings) -> Any:
 
 
 class _State:
-    def __init__(self, settings: ServerSettings, router_factory: Callable[[], Any],
-                 sink_factory: Callable[[], Any], publisher: Any,
-                 engine_factory: Callable[[], Any],
-                 settings_service: SettingsService | None = None,
-                 reload_router: bool = True) -> None:
+    def __init__(
+        self,
+        settings: ServerSettings,
+        router_factory: Callable[[], Any],
+        sink_factory: Callable[[], Any],
+        publisher: Any,
+        engine_factory: Callable[[], Any],
+        settings_service: SettingsService | None = None,
+        reload_router: bool = True,
+    ) -> None:
         self.settings = settings
         self.settings_service = settings_service
         self.reload_router = reload_router
@@ -353,7 +382,8 @@ class _State:
             from .search.factory import DefaultSearchFactory, RouterBudget
 
             self.search_factory = DefaultSearchFactory(
-                svc, svc.vault, PageCache(), budget=RouterBudget(self.get_router))
+                svc, svc.vault, PageCache(), budget=RouterBudget(self.get_router)
+            )
         return self.search_factory.build(self.settings.user_id)
 
     def get_usage_store(self) -> Any:
@@ -416,9 +446,13 @@ async def _execute(state: _State, rec: RunRecord, req: RunRequest, concurrency: 
         extra = {} if concurrency is None else {"max_concurrency": concurrency}
         search, fetcher, _backend = state.run_tools()
         pipe = Pipeline(
-            router=state.get_router(), publisher=state.publisher, sink=state.sink_factory(),
-            tools=ToolDeps(engine=state.get_engine(), search=search, fetcher=fetcher,
-                           graph=FakeGraph()), usage_store=state.get_usage_store(), **extra)
+            router=state.get_router(),
+            publisher=state.publisher,
+            sink=state.sink_factory(),
+            tools=ToolDeps(engine=state.get_engine(), search=search, fetcher=fetcher, graph=FakeGraph()),
+            usage_store=state.get_usage_store(),
+            **extra,
+        )
         result = await pipe.run(req)
     except asyncio.CancelledError:
         _finish(rec, "error", RunError(code="internal", message="cancelled"))
@@ -436,16 +470,18 @@ async def _execute(state: _State, rec: RunRecord, req: RunRequest, concurrency: 
     rec.version = result.version if result.version >= 1 else None
     rec.failed = list(result.failed)
     rec.rejected = [
-        RejectedPatch(persona=r["persona"], error=redact(str(r.get("error")))[:500])
-        for r in result.rejected
+        RejectedPatch(persona=r["persona"], error=redact(str(r.get("error")))[:500]) for r in result.rejected
     ]
     rec.tokens_in, rec.tokens_out = result.usage.input_tokens, result.usage.output_tokens
     rec.cost_usd, rec.cost_known = result.cost_usd, result.cost_known
     if result.ok:
         _finish(rec, "done")
     else:
-        code = result.error_code if result.error_code in ("budget", "provider", "timeout", "validation") \
+        code = (
+            result.error_code
+            if result.error_code in ("budget", "provider", "timeout", "validation")
             else "internal"
+        )
         _finish(rec, "error", RunError(code=code, message=redact(result.error or "run failed")[:500]))  # type: ignore[arg-type]
 
 
@@ -488,19 +524,31 @@ def create_app(
         try:
             body = RunStartRequest.model_validate_json(raw)
         except ValidationError as e:
-            msgs = [f"{'.'.join(str(p) for p in err['loc'])}: {err['msg']}"
-                    for err in e.errors(include_input=False)]
+            msgs = [
+                f"{'.'.join(str(p) for p in err['loc'])}: {err['msg']}"
+                for err in e.errors(include_input=False)
+            ]
             return _json(422, {"error": "invalid request", "messages": msgs})
         if len(body.raw.strip()) < 10:
-            return _json(422, {"error": "invalid request",
-                               "messages": ["raw: need at least 10 non-whitespace-padded characters"]})
+            return _json(
+                422,
+                {
+                    "error": "invalid request",
+                    "messages": ["raw: need at least 10 non-whitespace-padded characters"],
+                },
+            )
         if body.personas is not None:
             from .personas import load_all
 
             unknown = sorted(set(body.personas) - set(load_all()))
             if unknown:
-                return _json(422, {"error": "invalid request",
-                                   "messages": [f"personas: unknown persona(s) {', '.join(unknown)}"]})
+                return _json(
+                    422,
+                    {
+                        "error": "invalid request",
+                        "messages": [f"personas: unknown persona(s) {', '.join(unknown)}"],
+                    },
+                )
         if state.settings_service is not None or not settings.fake_llm:
             await state.ensure_settings()
         max_runs, concurrency = state.run_limits()
@@ -508,8 +556,14 @@ def create_app(
             return _json(429, {"error": "busy"})
         run_id = f"run-{uuid.uuid4().hex[:12]}"
         rec = RunRecord(run_id=run_id, idea_id=body.idea_id, started_at=_now())
-        req = RunRequest(run_id=run_id, idea_id=body.idea_id, user_id=settings.user_id, raw_idea=body.raw,
-                         scenario=body.scenario.dump(), personas=body.personas)
+        req = RunRequest(
+            run_id=run_id,
+            idea_id=body.idea_id,
+            user_id=settings.user_id,
+            raw_idea=body.raw,
+            scenario=body.scenario.dump(),
+            personas=body.personas,
+        )
         state.track(rec)
         rec.task = asyncio.create_task(_execute(state, rec, req, concurrency), name=run_id)
         return _json(202, RunStartResponse(run_id=run_id, idea_id=body.idea_id).dump())
@@ -524,9 +578,14 @@ def create_app(
         if store is not None and status.tokens_in is None:
             stored = store.usage_for_run(run_id)
             if stored is not None:
-                status = status.model_copy(update={
-                    "tokens_in": stored.tokens_in, "tokens_out": stored.tokens_out,
-                    "cost_usd": stored.cost_usd, "cost_known": stored.cost_known})
+                status = status.model_copy(
+                    update={
+                        "tokens_in": stored.tokens_in,
+                        "tokens_out": stored.tokens_out,
+                        "cost_usd": stored.cost_usd,
+                        "cost_known": stored.cost_known,
+                    }
+                )
         return _json(200, status.dump())
 
     async def cancel_run(request: Request) -> Response:
@@ -539,17 +598,31 @@ def create_app(
             _settle_cancelled(state, rec)
         return _json(200, rec.status().dump())
 
+    async def list_personas(request: Request) -> Response:
+        try:
+            catalog = _persona_catalog()
+        except Exception as e:  # broken spec files: report the type only, never the file contents
+            log.warning("persona catalog unavailable: %s", type(e).__name__)
+            return _json(500, {"error": "persona catalog unavailable"})
+        return _json(200, list(catalog))
+
     # ---------- settings ----------
     def _validation_error(e: ValidationError) -> Response:
-        msgs = [f"{'.'.join(str(p) for p in err['loc'])}: {err['msg']}"
-                for err in e.errors(include_input=False)]
+        msgs = [
+            f"{'.'.join(str(p) for p in err['loc'])}: {err['msg']}" for err in e.errors(include_input=False)
+        ]
         return _json(422, {"error": "invalid request", "messages": msgs})
 
     def _settings_failure(e: Exception) -> Response:
         """Every failure of a settings route is a JSON response, never plain text."""
         if isinstance(e, SettingsError):
-            return _json(e.status, {"error": "invalid request" if e.status == 422 else str(e.messages[0]),
-                                    "messages": e.messages})
+            return _json(
+                e.status,
+                {
+                    "error": "invalid request" if e.status == 422 else str(e.messages[0]),
+                    "messages": e.messages,
+                },
+            )
         if _is_vault_error(e):
             return _json(503, {"error": "vault unavailable", "messages": [_safe_message(e)]})
         if isinstance(e, TimeoutError):
@@ -560,7 +633,10 @@ def create_app(
         return _json(500, {"error": "internal error", "messages": [type(e).__name__]})
 
     async def _settings_call(
-        request: Request, model: Any, fn: Callable[[SettingsService, Any], Any], status: int = 200,
+        request: Request,
+        model: Any,
+        fn: Callable[[SettingsService, Any], Any],
+        status: int = 200,
         body_required: bool = True,
     ) -> Response:
         parsed: Any = None
@@ -577,8 +653,10 @@ def create_app(
         try:
             svc = await state.ensure_settings()
             if svc is None:
-                return _json(503, {"error": "vault unavailable",
-                                   "messages": [state.settings_error or "vault unavailable"]})
+                return _json(
+                    503,
+                    {"error": "vault unavailable", "messages": [state.settings_error or "vault unavailable"]},
+                )
             result = fn(svc, parsed)
             if asyncio.iscoroutine(result):
                 result = await result
@@ -588,11 +666,13 @@ def create_app(
 
     async def get_settings(request: Request) -> Response:
         return await _settings_call(
-            request, None, lambda svc, _: svc.load(settings.user_id), body_required=False)
+            request, None, lambda svc, _: svc.load(settings.user_id), body_required=False
+        )
 
     async def create_provider(request: Request) -> Response:
         return await _settings_call(
-            request, ProviderWrite, lambda svc, b: svc.upsert_provider(settings.user_id, b, create=True), 201)
+            request, ProviderWrite, lambda svc, b: svc.upsert_provider(settings.user_id, b, create=True), 201
+        )
 
     async def update_provider(request: Request) -> Response:
         """Replace a provider's settings. An omitted `apiKey` keeps the stored key; omitted `headers` /
@@ -609,12 +689,14 @@ def create_app(
     async def delete_provider(request: Request) -> Response:
         pid = request.path_params["provider_id"]
         return await _settings_call(
-            request, None, lambda svc, _: svc.delete_provider(settings.user_id, pid), body_required=False)
+            request, None, lambda svc, _: svc.delete_provider(settings.user_id, pid), body_required=False
+        )
 
     async def test_provider(request: Request) -> Response:
         pid = request.path_params["provider_id"]
         return await _settings_call(
-            request, None, lambda svc, _: svc.test_provider(settings.user_id, pid), body_required=False)
+            request, None, lambda svc, _: svc.test_provider(settings.user_id, pid), body_required=False
+        )
 
     async def put_tiers(request: Request) -> Response:
         return await _settings_call(request, TierMap, lambda svc, b: svc.set_tiers(settings.user_id, b))
@@ -636,8 +718,9 @@ def create_app(
             try:
                 _search, _fetcher, backend = state.run_tools()
                 if backend == "off":
-                    _log.warning("web search is off: research findings will be estimates; "
-                                 "add a search key in settings")
+                    _log.warning(
+                        "web search is off: research findings will be estimates; add a search key in settings"
+                    )
             except Exception:  # settings unreadable at startup must not stop the server
                 _log.warning("could not determine the web search backend at startup")
         try:
@@ -665,6 +748,7 @@ def create_app(
         Route("/v1/runs", start_run, methods=["POST"]),
         Route("/v1/runs/{run_id}", get_run, methods=["GET"]),
         Route("/v1/runs/{run_id}/cancel", cancel_run, methods=["POST"]),
+        Route("/v1/personas", list_personas, methods=["GET"]),
         Route("/v1/settings", get_settings, methods=["GET"]),
         Route("/v1/settings/providers", create_provider, methods=["POST"]),
         Route("/v1/settings/providers/{provider_id}", update_provider, methods=["PUT"]),
@@ -675,8 +759,13 @@ def create_app(
         Route("/v1/settings/search", put_search, methods=["PUT"]),
         Mount("/", app=create_profile_app()),
     ]
-    app = Starlette(routes=routes, lifespan=lifespan,
-                    middleware=[Middleware(HostCheck, port=settings.port),
-                                Middleware(InternalAuth, token=settings.internal_token)])
+    app = Starlette(
+        routes=routes,
+        lifespan=lifespan,
+        middleware=[
+            Middleware(HostCheck, port=settings.port),
+            Middleware(InternalAuth, token=settings.internal_token),
+        ],
+    )
     app.state.mye = state
     return app
