@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
 import type { Scenario } from "@mye/contracts";
 import { Badge, Button, Chip, EmptyState, ErrorState, Spinner, useToast } from "@mye/ui";
@@ -21,20 +21,31 @@ const errorParts = (e: unknown): { message: string; details: string[] } =>
 export default function WorkspacePage() {
   const ideas = useQuery<Idea[]>(IDEAS_KEY, (signal) => api.ideas.list({ signal }));
   const [formOpen, setFormOpen] = useState(false);
-  const [openError, setOpenError] = useState<string>("");
+  const [opening, setOpening] = useState(false);
+  const openingRef = useRef(false);
+  const ctlRef = useRef<AbortController | null>(null);
   const navigate = useNavigate();
+
+  useEffect(() => () => ctlRef.current?.abort(), []);
 
   const sorted = ideas.data ? [...ideas.data].sort((a, b) => (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : 0)) : undefined;
 
   async function open(idea: Idea) {
+    if (openingRef.current) return;
+    openingRef.current = true;
+    setOpening(true);
+    const ctl = new AbortController();
+    ctlRef.current = ctl;
+    let target = `/ideas/${encodeURIComponent(idea.id)}/report`;
     try {
-      const runs = await api.runs.list(idea.id);
+      const runs = await api.runs.list(idea.id, { signal: ctl.signal });
       const active = runs.find((r) => r.state === "queued" || r.state === "running");
-      if (active) return navigate(`/ideas/${encodeURIComponent(idea.id)}/desk?run=${encodeURIComponent(active.runId)}`);
+      if (active) target = `/ideas/${encodeURIComponent(idea.id)}/desk?run=${encodeURIComponent(active.runId)}`;
     } catch {
       /* fall through to the report */
     }
-    navigate(`/ideas/${encodeURIComponent(idea.id)}/report`);
+    if (ctl.signal.aborted) return; // unmounted
+    navigate(target);
   }
 
   return (
@@ -46,7 +57,6 @@ export default function WorkspacePage() {
         </Button>
       </div>
 
-      {openError ? <p className="ws-err" role="alert">{openError}</p> : null}
       {formOpen ? <NewIdeaForm onCancel={() => setFormOpen(false)} /> : null}
 
       {ideas.loading ? (
@@ -61,7 +71,7 @@ export default function WorkspacePage() {
         <ul className="ws-list" aria-label="Ideas">
           {sorted.map((idea) => (
             <li key={idea.id}>
-              <button type="button" className="ws-item" onClick={() => { setOpenError(""); void open(idea); }}>
+              <button type="button" className="ws-item" disabled={opening} onClick={() => void open(idea)}>
                 <span className="ws-raw">{idea.raw}</span>
                 <span className="ws-meta">
                   <Badge tone="accent">{STAGE_LABEL[idea.stage] ?? idea.stage}</Badge>
@@ -77,6 +87,8 @@ export default function WorkspacePage() {
 }
 
 function NewIdeaForm({ onCancel }: { onCancel: () => void }) {
+  const rawRef = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => rawRef.current?.focus(), []);
   const [raw, setRaw] = useState("");
   const [market, setMarket] = useState<string>("US");
   const [other, setOther] = useState("");
@@ -123,6 +135,7 @@ function NewIdeaForm({ onCancel }: { onCancel: () => void }) {
       <label htmlFor="ws-raw">Your idea</label>
       <textarea
         id="ws-raw"
+        ref={rawRef}
         value={created?.raw ?? raw}
         readOnly={!!created}
         maxLength={RAW_MAX}

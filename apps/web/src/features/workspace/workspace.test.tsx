@@ -66,6 +66,20 @@ describe("Workspace", () => {
     await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent("/report"));
   });
 
+  it("double click opens once: one runs.list call and one navigation", async () => {
+    const f = setup({ "GET /v1/ideas": [makeIdea()], "GET /v1/runs": [makeRunStatus()] });
+    const btn = await screen.findByRole("button", { name: /Example idea/ });
+    await userEvent.dblClick(btn);
+    await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent("/report"));
+    expect(f.calls.filter((c) => c.method === "GET" && c.url.startsWith("/v1/runs"))).toHaveLength(1);
+  });
+
+  it("moves focus to the idea textarea when the form opens", async () => {
+    setup({ "GET /v1/ideas": [] });
+    await userEvent.click(await screen.findByRole("button", { name: "New idea" }));
+    expect(screen.getByLabelText("Your idea")).toHaveFocus();
+  });
+
   it("shows an empty state", async () => {
     setup({ "GET /v1/ideas": [] });
     expect(await screen.findByText("No ideas yet")).toBeInTheDocument();
