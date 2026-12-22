@@ -42,7 +42,7 @@ All routed to the R5 fix workers; deferrals are listed below when they report.
 - `node tools/smoke-local.mjs --settings`: OK (healthy 635 ms; save 51 ms, test 38 ms, run 137 ms; report v3; 6 chat calls, all with the bearer).
 - `node tools/smoke-local.mjs`: OK (RSS node 259 MB, python 76 MB).
 - Security scans, same commands as CI: gitleaks (38 commits) no leaks · osv-scanner no issues · pnpm audit none · cargo-deny ok · semgrep 0 findings · zizmor 0 · actionlint ok · ruff S clean.
-- GitHub CI: not run (Actions blocked by billing). No PR merges until it runs green.
+- GitHub CI: green on every PR once billing was fixed (#4–#9, #11; 12/12 checks each). CI caught one bug the local runs missed: `smoke --settings` printed OK but exited 1 (fixed in 40a87af).
 - Manual real-key proxy check: not done (optional in the phase doc).
 
 ## Deferred (with reasons)
@@ -53,3 +53,8 @@ All routed to the R5 fix workers; deferrals are listed below when they report.
 - Brave/Tavily responses are capped after decoding (trusted vendor APIs), not with identity encoding.
 - `vault_meta` is created by the vault (`CREATE TABLE IF NOT EXISTS`) rather than an AgentsDb migration.
 - `ruff format --check` still not in CI (35 files to reformat; separate PR).
+
+## Merged
+
+- #3 CI gates and procedure · #4 contract · #5 vault · #6 settings · #7 search · #8 budget · #9 smoke and docs (stack merged into `p3/settings-contract`) · #11 brings the stack to `main` (235b47e).
+- Exit gate re-run fresh on `main` @ 235b47e: `pnpm check` exit 0 (pytest 612, api 117, events 30, engine 10, contracts 9, chat 2, cargo 31) · phase-3 tests 260 · `smoke --settings` exit 0 · `smoke` exit 0 (RSS node 284 MB, python 86 MB).
