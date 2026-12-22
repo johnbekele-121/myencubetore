@@ -1,7 +1,8 @@
 """Async, model-agnostic router: tier -> [(provider, model)] with backoff, fallback, budget and cost.
 
-Providers come from `llm.config.from_env` (env vars + routing.yaml defaults). No vendor SDKs; the
-only network code lives in the `llm/` adapters. Keys stay inside `Secret` and are never logged.
+Providers come from `llm.config.from_env` (env vars + routing.yaml defaults) or, at runtime, from saved
+settings via `Router.reconfigure` (atomic swap; in-flight calls finish on the snapshot they started with).
+No vendor SDKs; the only network code lives in the `llm/` adapters. Keys stay inside `Secret`.
 """
 
 from __future__ import annotations
@@ -15,13 +16,16 @@ from collections import defaultdict
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
 from .llm.config import ModelPrice as ModelPrice
 from .llm.config import ProviderConfig, from_env, load_routing, prices
 from .llm.factory import build_provider
 from .llm.provider import AuthError, Provider, ProviderError, ProviderUnavailable, ThrottleError
 from .llm.types import ChatRequest, ChatResponse, Done, StreamEvent, Tier
+
+if TYPE_CHECKING:
+    from mye_kit.contracts import Limits, TierMap
 
 NO_PROVIDER_HINT = (
     "no LLM provider configured: set ANTHROPIC_API_KEY, or OPENAI_API_KEY, "
@@ -96,6 +100,18 @@ def _backoff(attempt: int, retry_after: float | None) -> float:
 MAX_TRACKED_RUNS = 256
 
 
+@dataclass(frozen=True)
+class _Snapshot:
+    """Everything a call needs, swapped as one object so a call never sees a half-applied change."""
+
+    configs: tuple[ProviderConfig, ...]
+    by_id: Mapping[str, ProviderConfig]
+    tiers: TierMap | None
+    prices: Mapping[str, ModelPrice]  # routing.yaml fallback prices by model id
+    limit: int
+    instances: dict[str, tuple[ProviderConfig, Provider]] = field(default_factory=dict)
+
+
 class Router:
     def __init__(
         self,
@@ -111,14 +127,12 @@ class Router:
     ) -> None:
         self._deadline_s = call_deadline_s
         self._clock = clock
-        self._configs = list(providers)
         self._routing = routing
         self._budget = budget if budget is not None else InMemoryBudget()
         self._factory = factory
         self._sleep = sleep
         self._max_attempts = max(1, max_attempts_per_provider)
-        self._prices = prices(routing)
-        self._instances: dict[str, Provider] = {}
+        self._snap = self._snapshot(list(providers), None, None, {})
         self._calls: dict[str, list[CallRecord]] = defaultdict(list)
 
     @classmethod
@@ -134,19 +148,58 @@ class Router:
         env = env if env is not None else os.environ
         return cls(from_env(env, routing), routing=routing, budget=budget, **kw)
 
+    # ---------- configuration ----------
+    def _snapshot(
+        self, providers: list[ProviderConfig], tiers: TierMap | None, limits: Limits | None,
+        instances: dict[str, tuple[ProviderConfig, Provider]],
+    ) -> _Snapshot:
+        by_id = {c.id: c for c in providers}
+        limit = limits.daily_token_budget if limits is not None else int(
+            (self._routing.get("budget") or {}).get("dailyTokensPerUser", 0) or 0)
+        return _Snapshot(tuple(providers), by_id, tiers, prices(self._routing), limit, instances)
+
+    def reconfigure(
+        self, providers: list[ProviderConfig], *, tiers: TierMap | None = None, limits: Limits | None = None
+    ) -> None:
+        """Swap provider configs, saved tier map and limits for new calls. Provider instances whose config is
+        unchanged are kept; changed or removed ones are dropped (the shared HTTP client is reused by the
+        factory). Calls already running keep the snapshot they started with."""
+        old = self._snap.instances
+        by_id = {c.id: c for c in providers}
+        keep = {pid: (c, p) for pid, (c, p) in list(old.items()) if by_id.get(pid) == c}
+        self._snap = self._snapshot(list(providers), tiers, limits, keep)
+
+    @property
+    def _configs(self) -> list[ProviderConfig]:
+        return list(self._snap.configs)
+
     # ---------- selection ----------
-    def candidates(self, tier: Tier) -> list[tuple[ProviderConfig, str]]:
+    @staticmethod
+    def _candidates(snap: _Snapshot, tier: Tier) -> list[tuple[ProviderConfig, str]]:
         out: list[tuple[ProviderConfig, str]] = []
-        for cfg in self._configs:
+        if snap.tiers is not None:
+            route = getattr(snap.tiers, tier)
+            chain = [(route.provider_id, route.model), *((f.provider_id, f.model) for f in route.fallbacks)]
+            for pid, model in chain:
+                cfg = snap.by_id.get(pid)
+                if cfg is not None and (cfg, model) not in out:
+                    out.append((cfg, model))
+            return out
+        for cfg in snap.configs:
             model = cfg.model_for(tier)
             if model:
                 out.append((cfg, model))
         return out
 
-    def _provider(self, cfg: ProviderConfig) -> Provider:
-        p = self._instances.get(cfg.id)
-        if p is None:
-            p = self._instances[cfg.id] = self._factory(cfg)
+    def candidates(self, tier: Tier) -> list[tuple[ProviderConfig, str]]:
+        return self._candidates(self._snap, tier)
+
+    def _provider(self, snap: _Snapshot, cfg: ProviderConfig) -> Provider:
+        hit = snap.instances.get(cfg.id)
+        if hit is not None and hit[0] == cfg:
+            return hit[1]
+        p = self._factory(cfg)
+        snap.instances[cfg.id] = (cfg, p)
         return p
 
     def _tier_max(self, tier: Tier) -> int | None:
@@ -154,16 +207,17 @@ class Router:
         return int(v) if v else None
 
     def _limit(self) -> int:
-        return int((self._routing.get("budget") or {}).get("dailyTokensPerUser", 0) or 0)
+        return self._snap.limit
 
     # ---------- calls ----------
     async def stream(
         self, tier: Tier, req: ChatRequest, *, user_id: str, run_id: str, agent_id: str = ""
     ) -> AsyncIterator[StreamEvent]:
-        limit = self._limit()
+        snap = self._snap  # one snapshot for the whole call
+        limit = snap.limit
         if limit > 0 and self._budget.used(user_id) >= limit:
             raise BudgetExceeded(f"daily token budget of {limit} reached")
-        cands = self.candidates(tier)
+        cands = self._candidates(snap, tier)
         if not cands:
             raise NoProviderAvailable(NO_PROVIDER_HINT)
         cap = self._tier_max(tier)
@@ -173,7 +227,7 @@ class Router:
         t0 = self._clock()
         last: Exception | None = None
         for cfg, model in cands:
-            provider = self._provider(cfg)
+            provider = self._provider(snap, cfg)
             for attempt in range(self._max_attempts):
                 started = False
                 if self._clock() - t0 > self._deadline_s:
@@ -184,7 +238,7 @@ class Router:
                         if self._clock() - t0 > self._deadline_s:
                             raise ProviderUnavailable("call deadline exceeded")
                         if isinstance(ev, Done):
-                            self._record(cfg, model, ev.response, user_id, run_id, agent_id)
+                            self._record(snap, cfg, model, ev.response, user_id, run_id, agent_id)
                         yield ev
                     return
                 except AuthError as e:
@@ -216,11 +270,17 @@ class Router:
         raise NoProviderAvailable("stream ended without a Done event")
 
     # ---------- accounting ----------
+    @staticmethod
+    def _price(snap: _Snapshot, cfg: ProviderConfig, model: str) -> ModelPrice | None:
+        """Per-model price: provider's own (ModelInfo) first, then routing.yaml; None = cost unknown."""
+        return cfg.prices.get(model) or snap.prices.get(model)
+
     def _record(
-        self, cfg: ProviderConfig, model: str, resp: ChatResponse, user_id: str, run_id: str, agent_id: str
+        self, snap: _Snapshot, cfg: ProviderConfig, model: str, resp: ChatResponse, user_id: str, run_id: str,
+        agent_id: str,
     ) -> None:
         u = resp.usage
-        price = self._prices.get(model)
+        price = self._price(snap, cfg, model)
         cost = None
         if price is not None:
             # Upper bound: input_tokens is total prompt tokens, billed here at the full input price even

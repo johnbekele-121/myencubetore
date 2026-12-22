@@ -21,7 +21,17 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
-from mye_kit.contracts import RejectedPatch, RunError, RunStartRequest, RunStartResponse, RunStatus
+from mye_kit.contracts import (
+    Limits,
+    ProviderWrite,
+    RejectedPatch,
+    RunError,
+    RunStartRequest,
+    RunStartResponse,
+    RunStatus,
+    SearchWrite,
+    TierMap,
+)
 from mye_kit.redact import redact, register_secret
 from pydantic import ValidationError
 from starlette.applications import Starlette
@@ -34,6 +44,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 from .fakes import FakeFetcher, FakeGraph, FakeSearch, fake_engine
 from .llm.http import aclose_shared
 from .orchestrator import Pipeline, RunRequest, ToolDeps
+from .settings import SettingsError, SettingsService
 
 VERSION = "0.1.0"
 MIN_TOKEN_LENGTH = 32
@@ -177,10 +188,31 @@ class InternalAuth:
         await self.app(scope, receive, send)
 
 
-def _default_router_factory(settings: ServerSettings) -> Any:
+def _default_router_factory(settings: ServerSettings, svc: Callable[[], SettingsService]) -> Any:
+    """Router from saved settings > env > defaults; later changes arrive through `reconfigure`."""
     from .pipeline import build_router
+    from .router import Router
 
-    return build_router(settings.fake_llm)
+    if settings.fake_llm:
+        return build_router(True)
+    service = svc()
+    router = Router([], routing=service.routing)
+    _reconfigure(router, service, settings.user_id)
+    return router
+
+
+def _reconfigure(router: Any, service: SettingsService, user_id: str) -> None:
+    providers, tiers, limits = service.router_config(user_id)
+    router.reconfigure(providers, tiers=tiers, limits=limits)
+
+
+def _default_settings_service() -> SettingsService:
+    from .agents_db import AgentsDb
+    from .llm.config import load_routing
+    from .vault import Vault  # lazy: pulls in the crypto dependency only when settings are used
+
+    db = AgentsDb()
+    return SettingsService(db, Vault(db), os.environ, load_routing())
 
 
 def _default_sink_factory(settings: ServerSettings) -> Any:
@@ -206,8 +238,13 @@ def _default_engine_factory(settings: ServerSettings) -> Any:
 class _State:
     def __init__(self, settings: ServerSettings, router_factory: Callable[[], Any],
                  sink_factory: Callable[[], Any], publisher: Any,
-                 engine_factory: Callable[[], Any]) -> None:
+                 engine_factory: Callable[[], Any],
+                 settings_service: SettingsService | None = None,
+                 reload_router: bool = True) -> None:
         self.settings = settings
+        self.settings_service = settings_service
+        self.reload_router = reload_router
+        self._subscribed = False
         self.router_factory = router_factory
         self.sink_factory = sink_factory
         self.publisher = _TerminalTracker(publisher)
@@ -216,9 +253,34 @@ class _State:
         self.engine: Any = None
         self.runs: OrderedDict[str, RunRecord] = OrderedDict()
 
+    def get_settings(self) -> SettingsService:
+        """The settings service (built lazily from MYE_AGENTS_DB_PATH + the vault unless injected)."""
+        if self.settings_service is None:
+            self.settings_service = _default_settings_service()
+        if not self._subscribed:
+            self._subscribed = True
+            self.settings_service.subscribe(self._on_settings_changed)
+        return self.settings_service
+
+    def _on_settings_changed(self, user_id: str) -> None:
+        if self.router is not None and self.reload_router and user_id == self.settings.user_id:
+            _reconfigure(self.router, self.settings_service, user_id)  # type: ignore[arg-type]
+
+    def run_limits(self) -> tuple[int, int | None]:
+        """(max concurrent runs, pipeline concurrency or None for the default). Saved limits win; with no
+        settings service in play (fake/offline tests) the ServerSettings value applies."""
+        if self.settings_service is None and self.settings.fake_llm:
+            return self.settings.max_runs, None
+        svc = self.get_settings()
+        s = svc.load(self.settings.user_id)
+        max_runs = s.limits.max_runs if s.source.limits == "saved" else self.settings.max_runs
+        return max_runs, s.limits.max_concurrency
+
     def get_router(self) -> Any:
         if self.router is None:
             self.router = self.router_factory()
+            if self.reload_router:
+                self.get_settings()  # subscribes the hot-reload hook
         return self.router
 
     def get_engine(self) -> Any:
@@ -265,13 +327,14 @@ def _publish_error_once(state: _State, rec: RunRecord, code: str, message: str) 
         state.publisher.publish(rec.run_id, "run.error", code=code, message=message)
 
 
-async def _execute(state: _State, rec: RunRecord, req: RunRequest) -> None:
+async def _execute(state: _State, rec: RunRecord, req: RunRequest, concurrency: int | None = None) -> None:
     rec.state = "running"
     try:
+        extra = {} if concurrency is None else {"max_concurrency": concurrency}
         pipe = Pipeline(
             router=state.get_router(), publisher=state.publisher, sink=state.sink_factory(),
             tools=ToolDeps(engine=state.get_engine(), search=FakeSearch(), fetcher=FakeFetcher(),
-                           graph=FakeGraph()))
+                           graph=FakeGraph()), **extra)
         result = await pipe.run(req)
     except asyncio.CancelledError:
         _finish(rec, "error", RunError(code="internal", message="cancelled"))
@@ -316,14 +379,19 @@ def create_app(
     publisher: Any | None = None,
     sink_factory: Callable[[], Any] | None = None,
     engine_factory: Callable[[], Any] | None = None,
+    settings_service: SettingsService | None = None,
 ) -> Starlette:
-    """provider_factory returns a Router (lazy, once); sink_factory returns a PatchSink per run."""
+    """provider_factory returns a Router (lazy, once); sink_factory returns a PatchSink per run.
+    settings_service is built lazily (agents.db + vault) when not injected."""
+    state: _State
     state = _State(
         settings,
-        provider_factory or (lambda: _default_router_factory(settings)),
+        provider_factory or (lambda: _default_router_factory(settings, state.get_settings)),
         sink_factory or (lambda: _default_sink_factory(settings)),
         publisher if publisher is not None else _default_publisher_factory(settings),
         engine_factory or (lambda: _default_engine_factory(settings)),
+        settings_service=settings_service,
+        reload_router=settings_service is not None or (provider_factory is None and not settings.fake_llm),
     )
 
     async def health(request: Request) -> Response:
@@ -336,7 +404,8 @@ def create_app(
         try:
             body = RunStartRequest.model_validate_json(raw)
         except ValidationError as e:
-            msgs = [f"{'.'.join(str(p) for p in err['loc'])}: {err['msg']}" for err in e.errors()]
+            msgs = [f"{'.'.join(str(p) for p in err['loc'])}: {err['msg']}"
+                    for err in e.errors(include_input=False)]
             return _json(422, {"error": "invalid request", "messages": msgs})
         if len(body.raw.strip()) < 10:
             return _json(422, {"error": "invalid request",
@@ -348,14 +417,15 @@ def create_app(
             if unknown:
                 return _json(422, {"error": "invalid request",
                                    "messages": [f"personas: unknown persona(s) {', '.join(unknown)}"]})
-        if state.active_count() >= settings.max_runs:
+        max_runs, concurrency = state.run_limits()
+        if state.active_count() >= max_runs:
             return _json(429, {"error": "busy"})
         run_id = f"run-{uuid.uuid4().hex[:12]}"
         rec = RunRecord(run_id=run_id, idea_id=body.idea_id, started_at=_now())
         req = RunRequest(run_id=run_id, idea_id=body.idea_id, user_id=settings.user_id, raw_idea=body.raw,
                          scenario=body.scenario.dump(), personas=body.personas)
         state.track(rec)
-        rec.task = asyncio.create_task(_execute(state, rec, req), name=run_id)
+        rec.task = asyncio.create_task(_execute(state, rec, req, concurrency), name=run_id)
         return _json(202, RunStartResponse(run_id=run_id, idea_id=body.idea_id).dump())
 
     async def get_run(request: Request) -> Response:
@@ -373,6 +443,73 @@ def create_app(
             await asyncio.gather(rec.task, return_exceptions=True)
             _settle_cancelled(state, rec)
         return _json(200, rec.status().dump())
+
+    # ---------- settings ----------
+    def _validation_error(e: ValidationError) -> Response:
+        msgs = [f"{'.'.join(str(p) for p in err['loc'])}: {err['msg']}"
+                for err in e.errors(include_input=False)]
+        return _json(422, {"error": "invalid request", "messages": msgs})
+
+    async def _settings_call(
+        request: Request, model: Any, fn: Callable[[SettingsService, Any], Any], status: int = 200,
+        body_required: bool = True,
+    ) -> Response:
+        parsed: Any = None
+        if body_required:
+            raw = await _read_body(request)
+            if raw is None:
+                return _json(413, {"error": "body too large"})
+            try:
+                parsed = model.model_validate_json(raw)
+            except ValidationError as e:
+                return _validation_error(e)
+        try:
+            result = fn(state.get_settings(), parsed)
+            if asyncio.iscoroutine(result):
+                result = await result
+        except SettingsError as e:
+            return _json(e.status, {"error": "invalid request" if e.status == 422 else str(e.messages[0]),
+                                    "messages": e.messages})
+        return _json(status, result.dump())
+
+    async def get_settings(request: Request) -> Response:
+        return await _settings_call(
+            request, None, lambda svc, _: svc.load(settings.user_id), body_required=False)
+
+    async def create_provider(request: Request) -> Response:
+        return await _settings_call(
+            request, ProviderWrite, lambda svc, b: svc.upsert_provider(settings.user_id, b, create=True), 201)
+
+    async def update_provider(request: Request) -> Response:
+        """Replace a provider's settings. An omitted `apiKey` keeps the stored key; omitted `headers` /
+        `models` / `toolMode` keep their stored values."""
+        pid = request.path_params["provider_id"]
+
+        def apply(svc: SettingsService, b: ProviderWrite) -> Any:
+            if b.id != pid:
+                raise SettingsError(422, "id: must match the id in the URL")
+            return svc.upsert_provider(settings.user_id, b, create=False)
+
+        return await _settings_call(request, ProviderWrite, apply)
+
+    async def delete_provider(request: Request) -> Response:
+        pid = request.path_params["provider_id"]
+        return await _settings_call(
+            request, None, lambda svc, _: svc.delete_provider(settings.user_id, pid), body_required=False)
+
+    async def test_provider(request: Request) -> Response:
+        pid = request.path_params["provider_id"]
+        return await _settings_call(
+            request, None, lambda svc, _: svc.test_provider(settings.user_id, pid), body_required=False)
+
+    async def put_tiers(request: Request) -> Response:
+        return await _settings_call(request, TierMap, lambda svc, b: svc.set_tiers(settings.user_id, b))
+
+    async def put_limits(request: Request) -> Response:
+        return await _settings_call(request, Limits, lambda svc, b: svc.set_limits(settings.user_id, b))
+
+    async def put_search(request: Request) -> Response:
+        return await _settings_call(request, SearchWrite, lambda svc, b: svc.set_search(settings.user_id, b))
 
     @asynccontextmanager
     async def lifespan(app: Starlette):
@@ -404,6 +541,14 @@ def create_app(
         Route("/v1/runs", start_run, methods=["POST"]),
         Route("/v1/runs/{run_id}", get_run, methods=["GET"]),
         Route("/v1/runs/{run_id}/cancel", cancel_run, methods=["POST"]),
+        Route("/v1/settings", get_settings, methods=["GET"]),
+        Route("/v1/settings/providers", create_provider, methods=["POST"]),
+        Route("/v1/settings/providers/{provider_id}", update_provider, methods=["PUT"]),
+        Route("/v1/settings/providers/{provider_id}", delete_provider, methods=["DELETE"]),
+        Route("/v1/settings/providers/{provider_id}/test", test_provider, methods=["POST"]),
+        Route("/v1/settings/tiers", put_tiers, methods=["PUT"]),
+        Route("/v1/settings/limits", put_limits, methods=["PUT"]),
+        Route("/v1/settings/search", put_search, methods=["PUT"]),
         Mount("/", app=create_profile_app()),
     ]
     app = Starlette(routes=routes, lifespan=lifespan,
