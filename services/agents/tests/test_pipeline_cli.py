@@ -111,7 +111,7 @@ def test_unconfigured_engine_transport_message():
 
 
 def test_real_run_uses_unconfigured_engine_and_hides_keys(monkeypatch, capsys):
-    key = "sk-ant-api03-SYNTHETICKEYabcdef1234"
+    key = "sk-ant-api03-FAKE000000000000"
     monkeypatch.setenv("ANTHROPIC_API_KEY", key)
     seen = {}
     real = pipeline.Router.from_env
@@ -141,7 +141,7 @@ def test_real_run_uses_unconfigured_engine_and_hides_keys(monkeypatch, capsys):
 def test_summary_prints_rejected_and_redacts(monkeypatch, capsys):
     from mye_agents.orchestrator import RunResult
 
-    key = "sk-ant-api03-SYNTHETICKEYabcdef1234"
+    key = "sk-ant-api03-FAKE000000000000"
 
     async def fake_run(self, req):
         return RunResult(run_id=req.run_id, ok=False, version=2, error=f"bad {key}", error_code="internal",

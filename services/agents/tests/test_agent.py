@@ -186,7 +186,7 @@ async def test_budget_exceeded_reraised(bus):
 
 
 async def test_secret_args_masked_in_summary(bus):
-    secret = "sk-ant-api03-SUPERSECRETVALUE"  # noqa: S105
+    secret = "sk-ant-api03-FAKE000000000000"  # noqa: S105
     prov = FakeProvider({"market": [
         {"tool_calls": [{"name": "web_search", "input": {"query": "q", "api_key": secret,
                                                         "nested": {"authToken": secret}}}]},
@@ -332,7 +332,7 @@ async def test_publisher_failure_does_not_fail_run(bus):
 
 
 async def test_summary_redacts_secrets_in_values(bus):
-    secret = "sk-ant-api03-SUPERSECRETVALUE"  # noqa: S105
+    secret = "sk-ant-api03-FAKE000000000000"  # noqa: S105
     prov = FakeProvider({"market": [
         {"tool_calls": [{"name": "web_search", "input": {"query": f"find {secret}"}}]}, {"text": "d"}]})
     await AgentLoop(FakeRouter(prov), bus).run(get("market"), inputs(), make_ctx(bus))

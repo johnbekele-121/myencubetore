@@ -75,7 +75,7 @@ def test_engine_lambda_transport_function_error():
 
 
 def test_register_secret_masks_exact_values_everywhere():
-    secret = "proxy-key-Zq81xLmN0pQ"  # noqa: S105
+    secret = "fake-proxy-credential-0000"  # noqa: S105
     assert secret in f"x {secret}"  # not matched by any built-in pattern
     assert redact(f"x {secret}") == f"x {secret}"
     register_secret(secret)
