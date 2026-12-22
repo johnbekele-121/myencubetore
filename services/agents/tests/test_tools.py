@@ -48,7 +48,8 @@ async def test_search_and_fetch_async(ctx):
     res = await run_tool("web_search", ctx, {"query": "the fox"}, ALL)
     assert res["results"][0]["url"] == "https://x.test/a"
     page = await run_tool("fetch_source", ctx, {"url": "https://x.test/a"}, ALL)
-    assert page["title"] == "Page"
+    assert page["url"] == "https://x.test/a" and "Title: Page" in page["content"]
+    assert page["content"].startswith("<untrusted-web-content source=")
 
 
 async def test_cite_requires_fetch_and_verbatim_quote(ctx):

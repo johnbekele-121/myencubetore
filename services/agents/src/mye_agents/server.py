@@ -49,6 +49,7 @@ from .orchestrator import Pipeline, RunRequest, ToolDeps
 from .settings import SettingsError, SettingsService
 
 log = logging.getLogger(__name__)
+_log = log
 VERSION = "0.1.0"
 MIN_TOKEN_LENGTH = 32
 MAX_TRACKED_RUNS = 256
@@ -283,6 +284,8 @@ class _State:
         self.router: Any = None
         self.engine: Any = None
         self.runs: OrderedDict[str, RunRecord] = OrderedDict()
+        self.search_factory: Any = None
+        self._offline_fetcher: Any = None
 
     async def ensure_settings(self) -> SettingsService | None:
         """Build the settings service once (blocking keychain/db work runs in a thread). Returns None and
@@ -328,6 +331,27 @@ class _State:
         if self.router is None:
             self.router = self.router_factory()
         return self.router
+
+    def run_tools(self) -> tuple[Any, Any, str]:
+        """(search, fetcher, backend) for the next run: real backends from settings, fakes offline."""
+        svc = self.settings_service
+        if self.settings.fake_llm and svc is None:
+            return FakeSearch(), FakeFetcher(), "fake"
+        from .page_cache import PageCache
+
+        if svc is None:  # the vault could not open: env-only providers, so no saved search keys either
+            from .search.backends import OffSearch
+            from .search.fetch import HttpFetcher
+
+            if self._offline_fetcher is None:
+                self._offline_fetcher = HttpFetcher(PageCache())
+            return OffSearch(), self._offline_fetcher, "off"
+        if self.search_factory is None:
+            from .search.factory import DefaultSearchFactory, RouterBudget
+
+            self.search_factory = DefaultSearchFactory(
+                svc, svc.vault, PageCache(), budget=RouterBudget(self.get_router))
+        return self.search_factory.build(self.settings.user_id)
 
     def get_engine(self) -> Any:
         if self.engine is None:
@@ -377,9 +401,10 @@ async def _execute(state: _State, rec: RunRecord, req: RunRequest, concurrency: 
     rec.state = "running"
     try:
         extra = {} if concurrency is None else {"max_concurrency": concurrency}
+        search, fetcher, _backend = state.run_tools()
         pipe = Pipeline(
             router=state.get_router(), publisher=state.publisher, sink=state.sink_factory(),
-            tools=ToolDeps(engine=state.get_engine(), search=FakeSearch(), fetcher=FakeFetcher(),
+            tools=ToolDeps(engine=state.get_engine(), search=search, fetcher=fetcher,
                            graph=FakeGraph()), **extra)
         result = await pipe.run(req)
     except asyncio.CancelledError:
@@ -585,6 +610,14 @@ def create_app(
             await start()
         if state.settings_service is not None or not settings.fake_llm:
             await state.ensure_settings()  # keychain access happens off the event loop, once
+        if not settings.fake_llm:
+            try:
+                _search, _fetcher, backend = state.run_tools()
+                if backend == "off":
+                    _log.warning("web search is off: research findings will be estimates; "
+                                 "add a search key in settings")
+            except Exception:  # settings unreadable at startup must not stop the server
+                _log.warning("could not determine the web search backend at startup")
         try:
             yield
         finally:

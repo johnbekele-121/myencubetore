@@ -2,7 +2,9 @@
 
 The raw URL never appears in a path. Pages over `max_bytes_per_page` (UTF-8 bytes) are truncated
 at that limit (cut on a character boundary), so a huge page still caches its useful head.
-Not wired into fetch_source yet (phase 3).
+Entries expire after `ttl_s` (7 days, by file mtime for plain text and by the stored fetch time for pages).
+`put_page`/`get_page` store a small JSON document (final URL, fetch time, content type, title, text) so a
+cache hit can be re-validated by the fetcher.
 """
 
 from __future__ import annotations
@@ -11,12 +13,16 @@ import asyncio
 import contextlib
 import gzip
 import hashlib
+import json
 import os
 import tempfile
+import time
+from collections.abc import Callable
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
 _DEFAULT_PORTS = {"http": 80, "https": 443}
+DEFAULT_TTL_S = 7 * 24 * 3600
 
 
 def _repo_root() -> Path:
@@ -36,7 +42,10 @@ def normalise_url(url: str) -> str:
 
 
 class PageCache:
-    def __init__(self, root: Path | None = None, max_bytes_per_page: int = 2_000_000) -> None:
+    def __init__(self, root: Path | None = None, max_bytes_per_page: int = 2_000_000, *,
+                 ttl_s: float = DEFAULT_TTL_S, clock: Callable[[], float] = time.time) -> None:
+        self.ttl_s = ttl_s
+        self._clock = clock
         self.root = root if root is not None else _repo_root() / ".mye-local" / "sources"
         self.max_bytes_per_page = max_bytes_per_page
 
@@ -54,7 +63,10 @@ class PageCache:
 
     def get(self, url: str) -> str | None:
         try:
-            with gzip.open(self._path(self.key(url)), "rb") as f:
+            path = self._path(self.key(url))
+            if self._clock() - path.stat().st_mtime > self.ttl_s:
+                return None
+            with gzip.open(path, "rb") as f:
                 data = f.read(self.max_bytes_per_page + 1)
             if len(data) > self.max_bytes_per_page:
                 return None
@@ -78,6 +90,44 @@ class PageCache:
                 os.unlink(tmp)
             raise
         return key
+
+    def put_page(self, url: str, *, final_url: str, content_type: str, title: str, text: str,
+                 truncated: bool = False) -> str:
+        """Store a fetched page with its provenance; text is cut (on a character boundary) to fit the cap."""
+        doc = {"v": 1, "url": url, "final_url": final_url, "fetched_at": self._clock(),
+               "content_type": content_type, "title": title, "truncated": truncated, "text": text}
+        raw = json.dumps(doc, ensure_ascii=False)
+        excess = len(raw.encode("utf-8")) - self.max_bytes_per_page
+        if excess > 0:
+            keep = max(0, len(text.encode("utf-8")) - excess - 64)
+            doc["text"] = text.encode("utf-8")[:keep].decode("utf-8", errors="ignore")
+            doc["truncated"] = True
+            raw = json.dumps(doc, ensure_ascii=False)
+        return self.put(url, raw)
+
+    def get_page(self, url: str) -> dict[str, object] | None:
+        """The stored page document, or None when missing, corrupt, from an old layout or expired."""
+        raw = self.get(url)
+        if raw is None:
+            return None
+        try:
+            doc = json.loads(raw)
+            if not isinstance(doc, dict) or doc.get("v") != 1:
+                return None
+            if self._clock() - float(doc["fetched_at"]) > self.ttl_s:
+                return None
+            for k in ("final_url", "content_type", "title", "text"):
+                if not isinstance(doc[k], str):
+                    return None
+        except (ValueError, KeyError, TypeError):
+            return None
+        return doc
+
+    async def aget_page(self, url: str) -> dict[str, object] | None:
+        return await asyncio.to_thread(self.get_page, url)
+
+    async def aput_page(self, url: str, **kw: object) -> str:
+        return await asyncio.to_thread(lambda: self.put_page(url, **kw))  # type: ignore[arg-type]
 
     async def aget(self, url: str) -> str | None:
         return await asyncio.to_thread(self.get, url)

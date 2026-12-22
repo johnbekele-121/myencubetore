@@ -193,6 +193,11 @@ class SettingsService:
         )
 
     # ---------- for the router ----------
+    @property
+    def vault(self) -> SecretVault:
+        """The vault holding provider and search keys (shared with the search factory)."""
+        return self._vault
+
     def _view(self, user_id: str) -> tuple[list[dict[str, Any]], list[ProviderConfig]]:
         """(saved provider entries, env providers not shadowed by a saved one). Saved wins on an id clash."""
         saved = self._saved_providers(user_id)
