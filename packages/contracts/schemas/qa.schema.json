@@ -1,0 +1,119 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://myencubetore.dev/schemas/qa.schema.json",
+  "title": "Qa",
+  "description": "Founder Q&A: questions proposed by personas via ask_founder, the founder's answers and the evaluator verdict. services/api owns persistence; services/agents evaluates. Only $defs are used.",
+  "$defs": {
+    "Id": { "type": "string", "pattern": "^[A-Za-z0-9_.:-]{1,64}$" },
+    "IdeaId": { "type": "string", "pattern": "^[a-z0-9-]{3,64}$" },
+    "Rubric": {
+      "type": "array",
+      "minItems": 4,
+      "maxItems": 4,
+      "items": { "type": "string", "maxLength": 200 },
+      "description": "Exactly four yes/no checks an answer is scored against"
+    },
+    "ProposedQuestion": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["by", "dimension", "question", "why", "rubric"],
+      "description": "A question queued by a persona's ask_founder tool. Carried on the run.done event (events.schema.json) so Node can persist it as a Question.",
+      "properties": {
+        "by": { "$ref": "report.schema.json#/$defs/PersonaId" },
+        "dimension": { "type": "string", "maxLength": 600 },
+        "question": { "type": "string", "maxLength": 600 },
+        "why": { "type": "string", "maxLength": 600 },
+        "rubric": { "$ref": "#/$defs/Rubric" }
+      }
+    },
+    "CheckResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["check", "passed", "note"],
+      "properties": {
+        "check": { "type": "string", "maxLength": 200 },
+        "passed": { "type": "boolean" },
+        "note": { "type": "string", "maxLength": 400 }
+      }
+    },
+    "AnswerVerdict": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["questionId", "checks", "verdict", "summary"],
+      "properties": {
+        "questionId": { "$ref": "#/$defs/Id" },
+        "checks": { "type": "array", "minItems": 4, "maxItems": 4, "items": { "$ref": "#/$defs/CheckResult" } },
+        "verdict": { "enum": ["accepted", "rejected", "partial"] },
+        "summary": { "type": "string", "maxLength": 600 },
+        "patchVersion": { "type": "integer", "minimum": 1, "description": "Report version produced by the resulting patch, if any" }
+      }
+    },
+    "AnswerRecord": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["answer", "answeredAt"],
+      "properties": {
+        "answer": { "type": "string", "minLength": 1, "maxLength": 4000 },
+        "answeredAt": { "type": "string", "format": "date-time" },
+        "verdict": { "$ref": "#/$defs/AnswerVerdict" }
+      }
+    },
+    "Question": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "ideaId", "by", "dimension", "question", "why", "rubric", "status", "createdAt"],
+      "properties": {
+        "id": { "$ref": "#/$defs/Id" },
+        "ideaId": { "$ref": "#/$defs/IdeaId" },
+        "by": { "$ref": "report.schema.json#/$defs/PersonaId" },
+        "dimension": { "type": "string", "maxLength": 600 },
+        "question": { "type": "string", "maxLength": 600 },
+        "why": { "type": "string", "maxLength": 600 },
+        "rubric": { "$ref": "#/$defs/Rubric" },
+        "status": { "enum": ["open", "answered", "accepted", "rejected"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "answer": { "$ref": "#/$defs/AnswerRecord" }
+      }
+    },
+    "AnswerRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["questionId", "answer"],
+      "description": "Body of POST /v1/ideas/:id/answers.",
+      "properties": {
+        "questionId": { "$ref": "#/$defs/Id" },
+        "answer": { "type": "string", "minLength": 1, "maxLength": 4000 }
+      }
+    },
+    "QuestionList": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ideaId", "questions"],
+      "properties": {
+        "ideaId": { "$ref": "#/$defs/IdeaId" },
+        "questions": { "type": "array", "maxItems": 500, "items": { "$ref": "#/$defs/Question" } }
+      }
+    },
+    "EvaluateAnswerRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ideaId", "question", "answer", "report"],
+      "description": "Node to Python internal call: score an answer against the rubric.",
+      "properties": {
+        "ideaId": { "$ref": "#/$defs/IdeaId" },
+        "question": { "$ref": "#/$defs/Question" },
+        "answer": { "type": "string", "minLength": 1, "maxLength": 4000 },
+        "report": { "$ref": "report.schema.json" }
+      }
+    },
+    "EvaluateAnswerResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["verdict"],
+      "properties": {
+        "verdict": { "$ref": "#/$defs/AnswerVerdict" },
+        "patch": { "$ref": "patch.schema.json" }
+      }
+    }
+  }
+}

@@ -38,6 +38,18 @@ export type { UiAction } from "../gen/ts/ui-action.js";
 export type { BuilderGraph, Node as GraphNode, Edge as GraphEdge, NodeType, Tier } from "../gen/ts/graph.js";
 export type { PersonaSpec } from "../gen/ts/persona.js";
 export type { EngineCall, Requirement, CoverageRow } from "../gen/ts/engine.js";
+export type {
+  Question,
+  ProposedQuestion,
+  AnswerRequest,
+  AnswerVerdict,
+  AnswerRecord,
+  QuestionList,
+  EvaluateAnswerRequest,
+  EvaluateAnswerResponse,
+} from "../gen/ts/qa.js";
+export type { ChatMode, ChatTurnRequest, ChatTurnAccepted, ChatMessage, ChatSession } from "../gen/ts/chat.js";
+export type { Stage, StageChangeRequest, StageState, PrototypeSpec, BuildPlan, LaunchBundle } from "../gen/ts/stages.js";
 
 export * from "./anchors.js";
 export * from "./events.js";

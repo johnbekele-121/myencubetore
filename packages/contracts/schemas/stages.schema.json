@@ -1,0 +1,153 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://myencubetore.dev/schemas/stages.schema.json",
+  "title": "Stages",
+  "description": "Idea lifecycle stages, gates and stage artefacts (prototype spec, build plan, launch bundle). Only $defs are used.",
+  "$defs": {
+    "IdeaId": { "type": "string", "pattern": "^[a-z0-9-]{3,64}$" },
+    "Stage": { "enum": ["idea", "diligence", "prototype", "build", "launch"] },
+    "StageChangeRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["to"],
+      "properties": { "to": { "$ref": "#/$defs/Stage" } }
+    },
+    "StageState": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ideaId", "stage", "gate"],
+      "properties": {
+        "ideaId": { "$ref": "#/$defs/IdeaId" },
+        "stage": { "$ref": "#/$defs/Stage" },
+        "gate": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["passed", "reasons"],
+          "properties": {
+            "overall": { "type": "number" },
+            "threshold": { "type": "number" },
+            "passed": { "type": "boolean" },
+            "reasons": { "type": "array", "maxItems": 10, "items": { "type": "string", "maxLength": 300 } }
+          }
+        }
+      }
+    },
+    "PrototypeSpec": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ideaId", "version", "summary", "features", "screens"],
+      "properties": {
+        "ideaId": { "$ref": "#/$defs/IdeaId" },
+        "version": { "type": "integer", "minimum": 1 },
+        "summary": { "type": "string", "maxLength": 2000 },
+        "features": {
+          "type": "array",
+          "maxItems": 50,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "title", "description", "priority"],
+            "properties": {
+              "id": { "type": "string", "pattern": "^[A-Za-z0-9_.:-]{1,64}$" },
+              "title": { "type": "string", "maxLength": 200 },
+              "description": { "type": "string", "maxLength": 1000 },
+              "priority": { "enum": ["must", "should", "could"] }
+            }
+          }
+        },
+        "screens": {
+          "type": "array",
+          "maxItems": 30,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "name", "purpose", "elements"],
+            "properties": {
+              "id": { "type": "string", "pattern": "^[A-Za-z0-9_.:-]{1,64}$" },
+              "name": { "type": "string", "maxLength": 120 },
+              "purpose": { "type": "string", "maxLength": 600 },
+              "elements": { "type": "array", "maxItems": 30, "items": { "type": "string", "maxLength": 200 } }
+            }
+          }
+        }
+      }
+    },
+    "BuildPlan": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ideaId", "version", "phases", "stack", "staffing"],
+      "properties": {
+        "ideaId": { "$ref": "#/$defs/IdeaId" },
+        "version": { "type": "integer", "minimum": 1 },
+        "phases": {
+          "type": "array",
+          "maxItems": 12,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "name", "goal", "weeks", "deliverables"],
+            "properties": {
+              "id": { "type": "string", "pattern": "^[A-Za-z0-9_.:-]{1,64}$" },
+              "name": { "type": "string", "maxLength": 120 },
+              "goal": { "type": "string", "maxLength": 600 },
+              "weeks": { "type": "integer", "minimum": 1, "maximum": 52 },
+              "deliverables": { "type": "array", "maxItems": 20, "items": { "type": "string", "maxLength": 200 } }
+            }
+          }
+        },
+        "stack": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["layer", "choice", "why"],
+            "properties": {
+              "layer": { "type": "string", "maxLength": 60 },
+              "choice": { "type": "string", "maxLength": 120 },
+              "why": { "type": "string", "maxLength": 400 }
+            }
+          }
+        },
+        "staffing": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["role", "count", "source"],
+            "properties": {
+              "role": { "type": "string", "maxLength": 80 },
+              "count": { "type": "integer", "minimum": 0, "maximum": 50 },
+              "source": { "enum": ["founder", "hire", "contract", "agent"] }
+            }
+          }
+        },
+        "finance": { "type": "object", "additionalProperties": true, "description": "engine_finance output, stored as returned by the engine" }
+      }
+    },
+    "LaunchBundle": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ideaId", "createdAt", "files", "format"],
+      "properties": {
+        "ideaId": { "$ref": "#/$defs/IdeaId" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "files": {
+          "type": "array",
+          "maxItems": 200,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["path", "bytes"],
+            "properties": {
+              "path": { "type": "string", "minLength": 1, "maxLength": 300, "pattern": "^(?!/)(?!.*\\.\\.)[A-Za-z0-9_.@ /-]+$", "description": "Relative path: no leading slash, no '..'" },
+              "bytes": { "type": "integer", "minimum": 0 }
+            }
+          }
+        },
+        "format": { "enum": ["zip", "markdown"] }
+      }
+    }
+  }
+}

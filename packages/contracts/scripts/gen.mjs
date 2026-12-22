@@ -19,6 +19,7 @@ for (const f of files) {
     bannerComment: banner,
     unreachableDefinitions: true,
     strictIndexSignatures: true,
+    maxItems: 10, // tuple-expand only small bounded arrays (default 20 blows up generated size)
     style: { printWidth: 110, singleQuote: false },
   });
   await writeFile(join(outDir, f.replace(".schema.json", ".ts")), ts);

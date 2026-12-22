@@ -87,6 +87,12 @@ export type RunEvent = {
        */
       costKnown?: boolean;
       /**
+       * Questions queued by ask_founder during the run; services/api persists them as Questions
+       *
+       * @maxItems 50
+       */
+      questions?: ProposedQuestion[];
+      /**
        * Patches the API rejected (same shape as runs.schema.json RejectedPatch)
        */
       rejected?: {
@@ -118,6 +124,13 @@ export type RunEvent = {
  * via the `definition` "Mode".
  */
 export type Mode = "chat" | "agent" | "multi" | "nav" | "computer" | "pipeline";
+/**
+ * Exactly four yes/no checks an answer is scored against
+ *
+ * @minItems 4
+ * @maxItems 4
+ */
+export type Rubric = [string, string, string, string];
 
 /**
  * One step the navigator or computer-use agent asks the web app to perform. Targets are semantic anchors (data-anchor), never CSS selectors.
@@ -329,4 +342,25 @@ export interface Source {
    * S3 key of the fetched page snapshot
    */
   cacheKey?: string;
+}
+/**
+ * A question queued by a persona's ask_founder tool. Carried on the run.done event (events.schema.json) so Node can persist it as a Question.
+ */
+export interface ProposedQuestion {
+  by:
+    | "intake"
+    | "market"
+    | "customer"
+    | "intel"
+    | "compliance"
+    | "tech"
+    | "bizdev"
+    | "cfo"
+    | "redteam"
+    | "founder"
+    | "ic";
+  dimension: string;
+  question: string;
+  why: string;
+  rubric: Rubric;
 }
