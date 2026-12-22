@@ -2,6 +2,19 @@
 // Never logs request bodies or headers: settings calls carry API keys.
 import type {
   AnswerVerdict,
+  BuilderGraph,
+  CoverageAgentContext,
+  CoverageRow,
+  DroppedCounts,
+  GraphEdge as ContractGraphEdge,
+  GraphNode as ContractGraphNode,
+  ProfileAgentContext,
+  ProfileCoverage,
+  ProfileFact,
+  ProfileFacts,
+  ProfileImportLog,
+  ProfileImportResult,
+  Tier,
   Limits,
   PersonaId,
   Provider,
@@ -21,7 +34,7 @@ import type {
   TierMap,
 } from "@mye/contracts";
 
-export type { ReportDiff };
+export type { ReportDiff, CoverageRow };
 
 /** POST /v1/ideas/:id/answers response. */
 export interface AnswerResult {
@@ -102,110 +115,14 @@ export interface SettingsView {
 }
 
 
-/* ---------- builder profile (local shapes: no contract schema for profile payloads yet; mirror services/profile) ---------- */
+/* ---------- builder profile (shapes from packages/contracts profile.schema.json) ---------- */
 
-export type ProfileTier = "profile" | "private" | "style";
-export type FactStatus = "pending" | "confirmed";
-
-/** A proposed or confirmed fact. `text` of private-tier facts is the owner's own; agents only get derived numbers. */
-export interface ProfileFact {
-  id: string;
-  text: string;
-  nodeType: string;
-  tier: ProfileTier;
-  confidence: "low" | "med" | "high";
-  status: FactStatus;
-  source: string;
-  level?: number;
-  props?: Record<string, string | number | boolean>;
-}
-
-/** Counts per sensitivity category. Dropped text is never returned. */
-export type DroppedCounts = Record<string, number>;
-
-export interface ProfileImportResult {
-  dropped: DroppedCounts;
-  facts: ProfileFact[];
-  invalid: number;
-}
-
-export interface ProfileImportLog {
-  source: string;
-  at: string;
-  chars: number;
-  kept: number;
-  dropped: DroppedCounts;
-  facts: number;
-}
-
-export interface ProfileFacts {
-  facts: ProfileFact[];
-  imports: ProfileImportLog[];
-}
-
-export interface GraphNode {
-  id: string;
-  type: string;
-  label: string;
-  tier: ProfileTier;
-  conf: string;
-  status: string;
-  src: string;
-  level?: number;
-  props?: Record<string, string | number | boolean>;
-}
-
-export interface GraphEdge {
-  s: string;
-  rel: string;
-  t: string;
-}
-
-export interface ProfileGraph {
-  userId: string;
-  version: number;
-  nodes: GraphNode[];
-  edges: GraphEdge[];
-}
-
-export interface CoverageRow {
-  capability: string;
-  need: number;
-  have: number;
-  /** The engine says `gap` for what the UI calls missing. */
-  status: "covered" | "partial" | "gap" | "unknown";
-  /** Graph node ids providing the evidence. */
-  via: string[];
-  plan?: "you" | "learn" | "outsource" | "advisor" | "partner" | "confirm";
-}
-
-/** The context agents receive from the graph engine (see engines/graph-engine AgentContext). */
-export interface CoverageAgentContext {
-  graphVersion: number;
-  covered: { capability: string; evidence: string[] }[];
-  gaps: { capability: string; status: string; plan?: string | null }[];
-  constraints: { id: string }[];
-  capacity: { hoursPerWeek: number; hoursConfirmed: boolean };
-  financeDerived: Record<string, number | boolean>;
-  planningStyle: string[];
-  neverUsed: string[];
-}
-
-export interface ProfileCoverage {
-  rows: CoverageRow[];
-  founderFit: number;
-  agentContext: CoverageAgentContext;
-}
-
-/** GET /v1/profile/agent-context: exactly what personas see. */
-export interface ProfileAgentContext {
-  graphVersion: number;
-  /** Profile-tier nodes only; props reduced to capabilities and blocking. */
-  nodes: GraphNode[];
-  edges: GraphEdge[];
-  financeDerived: Record<string, number | boolean>;
-  coverage?: CoverageAgentContext;
-}
+export type { ProfileFact, ProfileImportResult, ProfileImportLog, ProfileFacts, DroppedCounts, CoverageAgentContext, ProfileCoverage, ProfileAgentContext };
+export type ProfileTier = Tier;
+export type FactStatus = ProfileFact["status"];
+export type GraphNode = ContractGraphNode;
+export type GraphEdge = ContractGraphEdge;
+export type ProfileGraph = BuilderGraph;
 
 export interface ProfileScenario {
   market: string;

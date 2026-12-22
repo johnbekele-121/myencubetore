@@ -14,7 +14,7 @@ export function droppedSummary(dropped: DroppedCounts): string {
   const parts: [string, number][] = [];
   let total = 0;
   for (const [k, v] of Object.entries(dropped)) {
-    if (!Number.isFinite(v) || v <= 0) continue;
+    if (v === undefined || !Number.isFinite(v) || v <= 0) continue;
     total += v;
     parts.push([/^[a-z][a-z_ -]{0,23}$/.test(k) ? k : "other", v]);
   }

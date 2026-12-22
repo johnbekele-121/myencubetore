@@ -1,0 +1,190 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://myencubetore.dev/schemas/profile.schema.json",
+  "title": "ProfilePayloads",
+  "description": "Builder-profile payloads for /v1/profile/* (Python services/profile -> Node proxy -> web). Only the $defs are used. Graph responses are graph.schema.json BuilderGraph. No identity attributes exist in any shape here.",
+  "$defs": {
+    "FactNodeType": {
+      "enum": ["Skill", "Domain", "Role", "Org", "Education", "Asset", "Finance", "Constraint", "Goal", "Idea", "Preference", "Unknown"],
+      "description": "Types extraction may produce. Person and Place are never extracted."
+    },
+    "FactProps": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Reduced node props. value and metric appear on Finance facts only, blocking on Constraint facts, capabilities on profile-tier facts.",
+      "properties": {
+        "value": { "type": "number", "minimum": 0, "maximum": 1000000000 },
+        "metric": { "enum": ["net_monthly", "expenses_monthly", "startup_budget", "reserve"] },
+        "blocking": { "type": "boolean" },
+        "capabilities": { "type": "array", "maxItems": 3, "items": { "type": "string", "maxLength": 64 } }
+      }
+    },
+    "Fact": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "text", "nodeType", "tier", "confidence", "status", "source"],
+      "description": "A proposed or confirmed fact. text of private-tier facts is the owner's own; agents only get derived numbers.",
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-z0-9_]{2,48}$" },
+        "text": { "type": "string", "minLength": 2, "maxLength": 300 },
+        "nodeType": { "$ref": "#/$defs/FactNodeType" },
+        "tier": { "$ref": "graph.schema.json#/$defs/Tier" },
+        "confidence": { "enum": ["low", "med", "high"] },
+        "status": { "enum": ["pending", "confirmed"] },
+        "source": { "type": "string", "maxLength": 40 },
+        "level": { "type": "number", "minimum": 0, "maximum": 3 },
+        "props": { "$ref": "#/$defs/FactProps" }
+      }
+    },
+    "DroppedCounts": {
+      "type": "object",
+      "description": "Counts per sensitivity category. Dropped text is never returned.",
+      "maxProperties": 32,
+      "propertyNames": { "maxLength": 40 },
+      "additionalProperties": { "type": "integer", "minimum": 0 }
+    },
+    "ImportRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["text"],
+      "properties": {
+        "text": { "type": "string", "minLength": 1, "maxLength": 50000 },
+        "source": { "type": "string", "minLength": 1, "maxLength": 60, "default": "paste" }
+      }
+    },
+    "ImportResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["dropped", "facts", "invalid"],
+      "properties": {
+        "dropped": { "$ref": "#/$defs/DroppedCounts" },
+        "facts": { "type": "array", "maxItems": 60, "items": { "$ref": "#/$defs/Fact" } },
+        "invalid": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "ImportLogEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source", "at", "chars", "kept", "dropped", "facts"],
+      "properties": {
+        "source": { "type": "string", "maxLength": 40 },
+        "at": { "type": "string", "maxLength": 40, "description": "ISO-8601 UTC timestamp" },
+        "chars": { "type": "integer", "minimum": 0 },
+        "kept": { "type": "integer", "minimum": 0, "description": "Sentences kept after the sensitivity filter" },
+        "dropped": { "$ref": "#/$defs/DroppedCounts" },
+        "facts": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "FactList": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["facts", "imports"],
+      "properties": {
+        "facts": { "type": "array", "maxItems": 500, "items": { "$ref": "#/$defs/Fact" } },
+        "imports": { "type": "array", "maxItems": 10, "items": { "$ref": "#/$defs/ImportLogEntry" } }
+      }
+    },
+    "MergeRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ids", "text"],
+      "properties": {
+        "ids": { "type": "array", "minItems": 2, "maxItems": 20, "items": { "type": "string", "maxLength": 64 } },
+        "text": { "type": "string", "minLength": 2, "maxLength": 300 }
+      }
+    },
+    "OkResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ok"],
+      "properties": { "ok": { "const": true } }
+    },
+    "FinanceDerived": {
+      "type": "object",
+      "description": "Numbers and flags returned by the finance engine; never raw private values.",
+      "maxProperties": 16,
+      "additionalProperties": { "type": ["number", "boolean"] }
+    },
+    "CoverageAgentContext": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The context agents receive from the graph engine (engines/graph-engine AgentContext). Evidence is node ids only.",
+      "required": ["graphVersion", "covered", "gaps", "constraints", "capacity", "financeDerived", "planningStyle", "neverUsed"],
+      "properties": {
+        "graphVersion": { "type": "integer", "minimum": 1 },
+        "covered": {
+          "type": "array", "maxItems": 100,
+          "items": {
+            "type": "object", "additionalProperties": false, "required": ["capability", "evidence"],
+            "properties": {
+              "capability": { "type": "string", "maxLength": 64 },
+              "evidence": { "type": "array", "maxItems": 100, "items": { "type": "string", "maxLength": 64 } }
+            }
+          }
+        },
+        "gaps": {
+          "type": "array", "maxItems": 100,
+          "items": {
+            "type": "object", "additionalProperties": false, "required": ["capability", "status"],
+            "properties": {
+              "capability": { "type": "string", "maxLength": 64 },
+              "status": { "enum": ["partial", "gap", "unknown"], "description": "The engine says gap for what the UI calls missing." },
+              "plan": { "enum": ["you", "learn", "outsource", "advisor", "partner", "confirm", null] }
+            }
+          }
+        },
+        "constraints": {
+          "type": "array", "maxItems": 100,
+          "items": { "type": "object", "additionalProperties": false, "required": ["id"], "properties": { "id": { "type": "string", "maxLength": 64 } } }
+        },
+        "capacity": {
+          "type": "object", "additionalProperties": false, "required": ["hoursPerWeek", "hoursConfirmed"],
+          "properties": { "hoursPerWeek": { "type": "number", "minimum": 0 }, "hoursConfirmed": { "type": "boolean" } }
+        },
+        "financeDerived": { "$ref": "#/$defs/FinanceDerived" },
+        "planningStyle": { "type": "array", "maxItems": 50, "items": { "type": "string", "maxLength": 160 } },
+        "neverUsed": { "type": "array", "maxItems": 20, "items": { "type": "string", "maxLength": 40 } }
+      }
+    },
+    "CoverageResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["rows", "founderFit", "agentContext"],
+      "description": "GET /v1/profile/coverage (the engine graph.coverage output).",
+      "properties": {
+        "rows": { "type": "array", "maxItems": 100, "items": { "$ref": "engine.schema.json#/$defs/CoverageRow" } },
+        "founderFit": { "type": "number", "minimum": 0, "maximum": 10, "description": "0-10, rounded to 0.1 by the engine" },
+        "agentContext": { "$ref": "#/$defs/CoverageAgentContext" }
+      }
+    },
+    "AgentContext": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["graphVersion", "nodes", "edges", "financeDerived"],
+      "description": "GET /v1/profile/agent-context: exactly what personas see. Profile-tier nodes only; props reduced to capabilities and blocking.",
+      "properties": {
+        "graphVersion": { "type": "integer", "minimum": 1 },
+        "nodes": { "type": "array", "maxItems": 500, "items": { "$ref": "graph.schema.json#/$defs/Node" } },
+        "edges": { "type": "array", "maxItems": 2000, "items": { "$ref": "graph.schema.json#/$defs/Edge" } },
+        "financeDerived": { "$ref": "#/$defs/FinanceDerived" },
+        "coverage": { "$ref": "#/$defs/CoverageAgentContext" }
+      }
+    },
+    "ProfileGraph": { "$ref": "graph.schema.json" },
+    "Error": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["error"],
+      "description": "Profile routes return {error:{code,message}} (Python app and Node proxy alike).",
+      "properties": {
+        "error": {
+          "type": "object", "additionalProperties": false, "required": ["code", "message"],
+          "properties": {
+            "code": { "type": "string", "pattern": "^[a-z_]{2,32}$" },
+            "message": { "type": "string", "maxLength": 300 }
+          }
+        }
+      }
+    }
+  }
+}

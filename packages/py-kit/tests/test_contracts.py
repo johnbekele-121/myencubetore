@@ -377,3 +377,11 @@ def test_run_done_questions_validate_against_schema():
     short = [{**q, "rubric": ["a"]}]
     bad = bus.publish("r1", "run.done", tokensIn=1, tokensOut=1, costUsd=0.0, questions=short)
     assert schemas.errors("events", bad)
+
+
+def test_def_errors_helper_resolves_defs_and_cross_file_refs():
+    assert schemas.def_errors("runs", "RunStartResponse", {"runId": "r1", "ideaId": "shiftplate"}) == []
+    assert schemas.def_errors("runs", "RunStartResponse", {"runId": "r1"})
+    assert schemas.def_errors("profile", "Error", {"error": {"code": "not_found", "message": "x"}}) == []
+    bad = {"graphVersion": 0, "nodes": [], "edges": [], "financeDerived": {}}
+    assert schemas.def_errors("profile", "AgentContext", bad)

@@ -54,3 +54,13 @@ def errors(name: str, payload: Any) -> list[str]:
         f"{'/'.join(str(p) for p in e.absolute_path) or '<root>'}: {e.message}"
         for e in validator(name).iter_errors(payload)
     ]
+
+
+def def_errors(name: str, definition: str, payload: Any) -> list[str]:
+    """Validate against `$defs/<definition>` of schema `name`; returns messages (empty list = valid)."""
+    ref = {"$ref": f"{BASE_URI}{name}.schema.json#/$defs/{definition}"}
+    v = Draft202012Validator(ref, registry=_registry())
+    return [
+        f"{'/'.join(str(p) for p in e.absolute_path) or '<root>'}: {e.message}"
+        for e in v.iter_errors(payload)
+    ]

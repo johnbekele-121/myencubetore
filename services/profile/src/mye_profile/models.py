@@ -1,5 +1,5 @@
 # ruff: noqa: E501
-"""Local payload models for the profile service (no contract schema exists yet; see the WP3 report).
+"""Local payload models for the profile service (wire shapes: packages/contracts/schemas/profile.schema.json; services/profile/tests/test_contract.py checks real responses against it).
 
 Node, Edge and Graph shapes follow packages/contracts/schemas/graph.schema.json and are emitted as plain
 dicts. These models cover the import pipeline: extraction output (validated) and request bodies.
