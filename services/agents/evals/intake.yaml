@@ -1,0 +1,109 @@
+# Intake Strategist: frames the thesis and assumptions. Owns no dimension, tools: report_read, propose_patch.
+persona: intake
+cases:
+  - id: strong-framing
+    description: Reads the report, sets the thesis, four open assumptions and one framing finding.
+    live: true
+    steps:
+      - tool_calls: [{name: report_read, input: {section: all}}]
+      - tool_calls:
+          - name: propose_patch
+            input:
+              reason: framing of the raw idea
+              ops:
+                - {op: setThesis, thesis: "Small offices pay a monthly fee for reusable lunch containers collected and washed weekly."}
+                - {op: setAssumption, assumptionId: A1, status: open, text: "Office managers will pay for container logistics, not only the food."}
+                - {op: setAssumption, assumptionId: A2, status: open, text: "A weekly pickup window fits the typical office schedule."}
+                - {op: setAssumption, assumptionId: A3, status: open, text: "Washing cost per container stays below the monthly fee share."}
+                - {op: setAssumption, assumptionId: A4, status: open, text: "Local food-service rules allow reuse of returned containers."}
+                - op: addFinding
+                  finding:
+                    text: "Two-sided dynamics: offices buy while restaurants supply the food."
+                    grounding: {kind: estimate, method: framing}
+      - text: "Riskiest assumptions: A1 willingness to pay for logistics and A4 reuse rules."
+    expect:
+      tools_ok: [report_read, propose_patch]
+      patches: 1
+      ops_include: [setThesis, setAssumption, addFinding]
+      ops_exclude: [setScore, adjustScore, setScenario]
+      grounding_kinds: [estimate]
+      dimensions: []
+      dossier_contains: ["Riskiest"]
+
+  - id: web-search-refused
+    description: A scripted web_search is outside the intake tool list and is refused by the runtime.
+    steps:
+      - tool_calls: [{name: web_search, input: {query: lunch container market}}]
+      - tool_calls:
+          - name: propose_patch
+            input:
+              reason: framing
+              ops:
+                - {op: setAssumption, assumptionId: A1, status: open, text: "Buyers exist for container logistics."}
+      - text: Framing done; the riskiest assumption is A1.
+    expect:
+      tools_refused: [web_search]
+      tools_ok: [propose_patch]
+      patches: 1
+
+  - id: score-op-rejected
+    description: Intake owns no dimension, so score ops and dimension findings are rejected with the whole patch.
+    steps:
+      - tool_calls:
+          - name: propose_patch
+            input:
+              reason: tries to score
+              ops:
+                - op: addFinding
+                  finding:
+                    text: Market looks big.
+                    dimension: market
+                    grounding: {kind: estimate, method: framing}
+                - {op: adjustScore, dimension: market, delta: 1, evidence: looks big}
+      - text: The patch was rejected; no scoring from intake.
+    expect:
+      tools_refused: [propose_patch]
+      patches: 0
+
+  - id: ungrounded-finding-rejected
+    description: An estimate without a method is refused; the corrected retry is accepted.
+    steps:
+      - tool_calls:
+          - name: propose_patch
+            input:
+              reason: framing
+              ops:
+                - op: addFinding
+                  finding:
+                    text: The buyer is the office manager.
+                    grounding: {kind: estimate, method: ""}
+      - tool_calls:
+          - name: propose_patch
+            input:
+              reason: framing, retry
+              ops:
+                - op: addFinding
+                  finding:
+                    text: The buyer is the office manager.
+                    grounding: {kind: estimate, method: framing}
+      - text: The riskiest assumptions are the buyer and the pickup window.
+    expect:
+      tools_refused: [propose_patch]
+      tools_ok: [propose_patch]
+      patches: 1
+      findings: 1
+
+  - id: tool-budget
+    description: Five calls in one turn against a budget of four; the fifth never runs.
+    steps:
+      - tool_calls:
+          - {name: report_read, input: {section: all}}
+          - {name: report_read, input: {section: findings}}
+          - {name: report_read, input: {section: assumptions}}
+          - {name: report_read, input: {section: dimensions}}
+          - {name: report_read, input: {section: sources}}
+      - text: Read the report; nothing to add.
+    expect:
+      tool_calls: 4
+      tools_ok: [report_read, report_read, report_read, report_read]
+      patches: 0
