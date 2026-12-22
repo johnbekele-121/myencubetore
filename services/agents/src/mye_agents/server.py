@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import hmac
+import logging
 import os
 import uuid
 from collections import OrderedDict
@@ -45,6 +46,8 @@ from .fakes import FakeFetcher, FakeGraph, FakeSearch, fake_engine
 from .llm.http import aclose_shared
 from .orchestrator import Pipeline, RunRequest, ToolDeps
 from .settings import SettingsError, SettingsService
+
+_log = logging.getLogger(__name__)
 
 VERSION = "0.1.0"
 MIN_TOKEN_LENGTH = 32
@@ -252,6 +255,7 @@ class _State:
         self.router: Any = None
         self.engine: Any = None
         self.runs: OrderedDict[str, RunRecord] = OrderedDict()
+        self.search_factory: Any = None
 
     def get_settings(self) -> SettingsService:
         """The settings service (built lazily from MYE_AGENTS_DB_PATH + the vault unless injected)."""
@@ -282,6 +286,18 @@ class _State:
             if self.reload_router:
                 self.get_settings()  # subscribes the hot-reload hook
         return self.router
+
+    def run_tools(self) -> tuple[Any, Any, str]:
+        """(search, fetcher, backend) for the next run: real backends from settings, fakes offline."""
+        if self.settings.fake_llm and self.settings_service is None:
+            return FakeSearch(), FakeFetcher(), "fake"
+        if self.search_factory is None:
+            from .page_cache import PageCache
+            from .search.factory import DefaultSearchFactory
+
+            svc = self.get_settings()
+            self.search_factory = DefaultSearchFactory(svc, svc.vault, PageCache())
+        return self.search_factory.build(self.settings.user_id)
 
     def get_engine(self) -> Any:
         if self.engine is None:
@@ -331,9 +347,10 @@ async def _execute(state: _State, rec: RunRecord, req: RunRequest, concurrency: 
     rec.state = "running"
     try:
         extra = {} if concurrency is None else {"max_concurrency": concurrency}
+        search, fetcher, _backend = state.run_tools()
         pipe = Pipeline(
             router=state.get_router(), publisher=state.publisher, sink=state.sink_factory(),
-            tools=ToolDeps(engine=state.get_engine(), search=FakeSearch(), fetcher=FakeFetcher(),
+            tools=ToolDeps(engine=state.get_engine(), search=search, fetcher=fetcher,
                            graph=FakeGraph()), **extra)
         result = await pipe.run(req)
     except asyncio.CancelledError:
@@ -516,6 +533,14 @@ def create_app(
         start: Callable[[], Awaitable[None]] | None = getattr(state.publisher, "start", None)
         if start is not None:
             await start()
+        if not settings.fake_llm:
+            try:
+                _search, _fetcher, backend = state.run_tools()
+                if backend == "off":
+                    _log.warning("web search is off: research findings will be estimates; "
+                                 "add a search key in settings")
+            except Exception:  # settings unreadable at startup must not stop the server
+                _log.warning("could not determine the web search backend at startup")
         try:
             yield
         finally:

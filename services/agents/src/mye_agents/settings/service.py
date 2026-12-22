@@ -158,6 +158,11 @@ class SettingsService:
         )
 
     # ---------- for the router ----------
+    @property
+    def vault(self) -> SecretVault:
+        """The vault holding provider and search keys (shared with the search factory)."""
+        return self._vault
+
     def provider_configs(self, user_id: str) -> list[ProviderConfig]:
         saved = self._saved_providers(user_id)
         return self._saved_configs(user_id, saved) if saved else self._env_configs()

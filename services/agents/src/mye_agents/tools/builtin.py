@@ -10,6 +10,7 @@ from typing import Any
 from mye_kit.contracts import PatchAuthor, ReportPatch, Source
 from pydantic import ValidationError
 
+from ..search.errors import FetchError
 from .patch_schema import EXAMPLE_HINT, OPS_ITEM_SCHEMA
 from .registry import ToolContext, ToolError, format_errors, tool, validate_patch
 
@@ -29,13 +30,24 @@ def _norm(text: str) -> str:
                       "max_results": {"type": "integer", "minimum": 1, "maximum": 10}},
        "required": ["query"]})
 async def web_search(ctx: ToolContext, a: dict[str, Any]) -> dict[str, Any]:
-    return {"results": await ctx.search.search(a["query"], int(a.get("max_results", 5)))}
+    try:
+        results = await ctx.search.search(a["query"], int(a.get("max_results", 5)))
+    except FetchError as e:
+        raise ToolError(str(e)) from None
+    out: dict[str, Any] = {"results": results}
+    note = getattr(ctx.search, "note", None)
+    if note:
+        out["note"] = note
+    return out
 
 
 @tool("fetch_source", "Fetch a URL and return its readable text (truncated) so you can quote it.",
       {"properties": {"url": _URL}, "required": ["url"]})
 async def fetch_source(ctx: ToolContext, a: dict[str, Any]) -> dict[str, Any]:
-    page = await ctx.fetcher.fetch(a["url"])
+    try:
+        page = await ctx.fetcher.fetch(a["url"])
+    except FetchError as e:
+        raise ToolError(f"fetch failed: {e}") from None
     ctx.fetched[a["url"]] = page
     return {"url": page["url"], "title": page.get("title", ""), "text": page.get("text", "")[:6000]}
 
