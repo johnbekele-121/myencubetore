@@ -1,4 +1,9 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { expect, test, type Page } from "@playwright/test";
+// @ts-expect-error plain ESM helpers without type declarations
+import { MOCK_QUESTION, MOCK_THESIS } from "../../../tools/mock-llm.mjs";
 
 const TEST_KEY = "sk-test-0000000000000000";
 const anchor = (a: string) => `[data-anchor="${a}"]`;
@@ -10,7 +15,7 @@ async function pageText(page: Page): Promise<string> {
   return page.evaluate(() => document.body.innerText + "\n" + [...document.querySelectorAll("input, textarea")].map((e) => (e as HTMLInputElement).value).join("\n"));
 }
 
-test("MVP flow: settings -> idea -> run -> report -> versions", async ({ page }) => {
+test("MVP flow: settings -> idea -> run -> report -> versions -> Q&A -> profile -> chat -> gate -> stages -> export", async ({ page }) => {
   const mockUrl = process.env.MYE_E2E_MOCK_URL;
   expect(mockUrl, "global setup did not start the mock model server").toBeTruthy();
 
@@ -89,4 +94,135 @@ test("MVP flow: settings -> idea -> run -> report -> versions", async ({ page })
   await expect.poll(() => page.getByRole("list", { name: "Versions" }).getByRole("listitem").count()).toBeGreaterThanOrEqual(2);
   await page.locator(anchor("btn:show-change")).click();
   await expect(page.getByLabel(/^Changes from version \d+ to \d+$/)).toBeVisible();
+
+  const ideaId = /\/ideas\/([^/]+)\//.exec(page.url())?.[1] ?? "";
+  expect(ideaId).not.toBe("");
+
+  // 6. Q&A: the customer persona asked one question during the run; answer it, see the verdict and the report update.
+  await page.locator(anchor("stage:qa")).click();
+  await expect(page).toHaveURL(/\/qa$/);
+  const card = page.locator('li[data-anchor^="qa:"]').first();
+  await expect(card.getByText(MOCK_QUESTION.question)).toBeVisible();
+  await expect(card.getByText("open", { exact: true })).toBeVisible();
+  await card.getByLabel("Your answer").fill("I interviewed twelve local shop owners; nine said they would list surplus weekly, and three said no.");
+  await card.getByRole("button", { name: "Submit answer" }).click(); // model call: the evaluator
+  await expect(card.getByText("Verdict: accepted")).toBeVisible({ timeout: 60_000 });
+  await expect(card.getByRole("list", { name: "Checks" }).getByText("Pass")).toHaveCount(4);
+  await expect(card.getByText(/Report updated to v\d+/)).toBeVisible();
+  await expect(card.getByText("accepted", { exact: true }).first()).toBeVisible();
+
+  // 7. Profile: import generic text, review the extracted facts, confirm one and see founder fit move.
+  await page.locator(anchor("tab:profile")).click();
+  await expect(page.getByRole("heading", { name: "Builder profile", level: 1 })).toBeVisible();
+  const fit = async (): Promise<number> => {
+    await page.locator(anchor("tab:profile-coverage")).click();
+    const el = page.getByTestId("founder-fit");
+    await expect(el).toBeVisible();
+    return Number.parseFloat((await el.innerText()).split("/")[0] ?? "NaN");
+  };
+  const fitBefore = await fit();
+  expect(Number.isFinite(fitBefore)).toBe(true);
+  await page.locator(anchor("tab:profile-import")).click();
+  await page.getByLabel("Text to import").fill("I build backend software in Python. I know logistics and marketplace operations.");
+  await page.locator(anchor("btn:import-profile")).click(); // model call: extraction (after the sensitivity filter)
+  await expect(page.getByText("No sentences were dropped.")).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByText("2 facts proposed for review.")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Pending review (2)" })).toBeVisible();
+  await page.getByRole("button", { name: "Confirm: Builds backend software in Python" }).click();
+  await expect(page.getByRole("heading", { name: "Confirmed facts (1)" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Pending review (1)" })).toBeVisible();
+  await expect.poll(fit, { timeout: 30_000 }).toBeGreaterThan(fitBefore);
+  await page.locator(anchor("tab:profile-context")).click();
+  await expect(page.getByText("Builds backend software in Python").first()).toBeVisible();
+
+  // 8. Chat in four modes (the panel stays open; one message per mode, one visible reply).
+  await page.locator(anchor("stage:report")).click();
+  await expect(page.locator(anchor("kpi:overall"))).toBeVisible();
+  await page.locator(anchor("btn:open-chat")).click();
+  const chat = page.getByRole("complementary", { name: "Chat" });
+  const log = chat.getByRole("log", { name: "Conversation" });
+  const ask = async (mode: string, message: string) => {
+    await chat.locator(anchor(`tab:chat-mode-${mode}`)).click();
+    await chat.locator(anchor("btn:chat-input")).fill(message);
+    await chat.locator(anchor("btn:send-chat")).click();
+  };
+  await ask("chat", "What does the report say about the thesis?");
+  await expect(log.getByText("Mock assistant reply", { exact: false })).toBeVisible({ timeout: 60_000 });
+  await expect(chat.locator(anchor("btn:send-chat"))).toBeDisabled(); // empty box again, ready for the next turn
+
+  await ask("agent", "How big is the market?"); // persona "Auto": the router picks one
+  await expect(log.getByText("Mock market reply", { exact: false })).toBeVisible({ timeout: 60_000 });
+
+  await ask("multi", "Where is this idea weakest?"); // personas "(auto)": the router picks several
+  await expect(log.getByText("Mock customer reply", { exact: false })).toBeVisible({ timeout: 60_000 });
+  await expect(log.getByText("Mock tech reply", { exact: false })).toBeVisible();
+
+  await ask("nav", "Open settings and test the connection of my mock provider.");
+  await expect(log.getByText("I will open Settings", { exact: false })).toBeVisible({ timeout: 60_000 });
+  const steps = chat.getByRole("region", { name: "Navigator steps" });
+  await expect(steps.getByText("Open Settings")).toBeVisible();
+  await expect(steps.getByText("Test the provider connection")).toBeVisible();
+  await expect(steps.getByText("done").first()).toBeVisible(); // read-only navigate step ran without asking
+  const confirm = chat.getByRole("alertdialog");
+  await expect(confirm).toBeVisible(); // the write step asks first
+  await expect(page).toHaveURL(/\/settings$/);
+  await expect(page.getByText("Connection ok")).toHaveCount(0); // nothing was sent before Allow
+  await confirm.locator(anchor("btn:chat-allow")).click();
+  await expect(page.getByText("Connection ok")).toBeVisible();
+  await expect(steps.getByText("done")).toHaveCount(2);
+  await chat.locator(anchor("btn:close-chat")).click();
+
+  // 9. Gate: the mock personas moved every dimension above the gate, so the report can be approved.
+  await page.locator(anchor("stage:report")).click();
+  await expect(page).toHaveURL(/\/report$/);
+  await expect(page.getByText("Passes the gate")).toBeVisible();
+  await page.locator(anchor("btn:approve-prototype")).click();
+  await expect(page.getByText(/Already past due diligence \(stage: prototype\)/)).toBeVisible();
+
+  // 10. Prototype -> Build plan -> Launch (each generation is a model call).
+  await page.locator(anchor("stage:prototype")).click();
+  await expect(page).toHaveURL(/\/prototype$/);
+  await page.locator(anchor("btn:generate-prototype")).click();
+  await expect(page.getByText("Surplus listing").first()).toBeVisible({ timeout: 90_000 });
+  await expect(page.getByText("Listings").first()).toBeVisible();
+  await page.locator(anchor("btn:move-stage")).click();
+  await expect(page.getByText("Stage: Build plan")).toBeVisible();
+
+  await page.locator(anchor("stage:plan")).click();
+  await expect(page).toHaveURL(/\/plan$/);
+  await page.locator(anchor("btn:generate-plan")).click();
+  await expect(page.getByText("Pilot build").first()).toBeVisible({ timeout: 90_000 });
+  await expect(page.getByText("React").first()).toBeVisible();
+  await page.locator(anchor("btn:move-stage")).click();
+  await expect(page.getByText("Stage: Launch")).toBeVisible();
+
+  // 11. Export: zip and markdown bundle through the UI.
+  await page.locator(anchor("stage:launch")).click();
+  await expect(page).toHaveURL(/\/launch$/);
+  const files = page.getByRole("region", { name: "Bundle files" });
+  await expect(files).toBeVisible();
+  const paths = await files.locator(".st-title").allInnerTexts();
+  expect(paths.length).toBeGreaterThan(0);
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mye-e2e-dl-"));
+  try {
+    const download = async (a: string) => {
+      const [d] = await Promise.all([page.waitForEvent("download"), page.locator(anchor(a)).click()]);
+      const file = path.join(dir, d.suggestedFilename());
+      await d.saveAs(file);
+      return { name: d.suggestedFilename(), data: fs.readFileSync(file) };
+    };
+    const zip = await download("btn:export-zip");
+    expect(zip.name).toBe(`${ideaId}-launch.zip`);
+    expect(zip.data.length).toBeGreaterThan(100);
+    expect(zip.data.subarray(0, 2).toString("latin1")).toBe("PK");
+    const raw = zip.data.toString("latin1");
+    for (const p of paths) expect(raw, `zip lists ${p}`).toContain(p); // entry names are stored uncompressed
+    const md = await download("btn:export-markdown");
+    expect(md.name).toBe(`${ideaId}-launch.md`);
+    expect(md.data.length).toBeGreaterThan(0);
+    expect(md.data.toString("utf8")).toContain(MOCK_THESIS);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

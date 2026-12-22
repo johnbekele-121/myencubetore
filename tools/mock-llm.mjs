@@ -1,12 +1,28 @@
 #!/usr/bin/env node
-// Dependency-free OpenAI-compatible mock model server for `smoke-local.mjs --settings`.
-// Deterministic: intake and market get one valid propose_patch each (same shapes as the offline fake), every
-// other persona gets a short text. Requires `Authorization: Bearer <apiKey>`. Records auth header NAMES only.
+// Dependency-free OpenAI-compatible mock model server for `smoke-local.mjs --settings` and the web e2e flow.
+// Deterministic, keyed by what the request asks (tool names, system prompt): every analyst persona gets one valid
+// propose_patch (finding + max score adjustment on the dimensions it owns), the customer persona also asks one
+// founder question, and the one-shot calls (answer evaluation, prototype, build plan, profile extraction, chat
+// router, navigator, chat reply) get fixed valid output. Requires `Authorization: Bearer <apiKey>`. Records auth header NAMES only.
 import http from "node:http";
 import { fileURLToPath } from "node:url";
 
 const MODELS = ["mock-small", "mock-large"];
 
+const finding = (persona, dimension, id) => ({
+  op: "addFinding",
+  finding: {
+    id, persona, dimension,
+    text: `Synthetic mock finding from the ${persona} persona.`,
+    grounding: { kind: "estimate", method: "mock model" },
+  },
+});
+// Dimensions each persona owns (dimensions.yaml). Every owner gets one finding and the largest allowed score
+// adjustment (+2 on the neutral prior 5.0 = 7.0), so the overall clears the 6.5 gate deterministically.
+const OWNS = {
+  market: ["market"], customer: ["problem", "customer"], intel: ["competition"], compliance: ["regulatory"],
+  tech: ["feasibility"], bizdev: ["gtm"], cfo: ["economics"], founder: ["founder"],
+};
 const PATCHES = {
   intake: {
     reason: "mock intake",
@@ -16,39 +32,111 @@ const PATCHES = {
       { op: "setAssumption", assumptionId: "A2", status: "open", text: "Synthetic mock assumption 2." },
     ],
   },
-  market: {
-    reason: "mock market",
-    ops: [{
-      op: "addFinding",
-      finding: {
-        id: "f-market-market", persona: "market", dimension: "market",
-        text: "Synthetic mock finding from the market analyst.",
-        grounding: { kind: "estimate", method: "mock model" },
-      },
-    }],
-  },
+  ...Object.fromEntries(Object.entries(OWNS).map(([persona, dims]) => [persona, {
+    reason: `mock ${persona}`,
+    ops: dims.flatMap((d) => [
+      finding(persona, d, `f-${persona}-${d}`),
+      { op: "adjustScore", dimension: d, delta: 2, evidence: "mock model" },
+    ]),
+  }])),
+};
+// One grilling question, from the customer persona (answered in the Q&A step of the e2e flow).
+export const MOCK_QUESTION = {
+  question: "Which buyers have you spoken to about assumption A1, and what did they say?",
+  why: "Assumption A1 has the weakest evidence in the report.",
+  dimension: "customer",
+  rubric: [
+    "Names a concrete buyer segment",
+    "Reports what they said, not what the founder hopes",
+    "Includes a number such as interviews held",
+    "States what would change the founder's mind",
+  ],
+};
+export const MOCK_THESIS = PATCHES.intake.ops[0].thesis;
+const ASKS = { customer: MOCK_QUESTION };
+
+const PERSONA_HEADS = [
+  [/Intake Strategist/i, "intake"], [/Market Analyst/i, "market"], [/Customer Voice/i, "customer"],
+  [/Competitive Intel/i, "intel"], [/Compliance Analyst/i, "compliance"], [/Technical Architect/i, "tech"],
+  [/Business Developer/i, "bizdev"], [/Financial Modeler/i, "cfo"], [/Founder Fit/i, "founder"],
+  [/Red Team/i, "redteam"], [/Investment Committee/i, "ic"],
+];
+
+// Model replies for the one-shot structured calls (answer evaluator, stages, profile extraction, navigator).
+const EVALUATION = {
+  checks: [
+    { passed: true, note: "Names the buyer segment." },
+    { passed: true, note: "Reports what was said." },
+    { passed: true, note: "Gives the interview count." },
+    { passed: true, note: "States a falsifier." },
+  ],
+  verdict: "accepted",
+  summary: "Mock evaluation: the answer resolves the concern.",
+  findings: [{ text: "Founder reports buyer interviews supporting the customer pull.", dimension: "customer" }],
+  assumptions: [{ id: "A1", status: "pass" }],
+};
+const PROTOTYPE = {
+  summary: "A mock prototype that tests whether buyers will reserve surplus goods.",
+  features: [
+    { title: "Surplus listing", description: "Sellers post surplus goods with a pickup window.", priority: "must" },
+    { title: "Nearby search", description: "Buyers see listings within walking distance.", priority: "should" },
+  ],
+  screens: [
+    { name: "Listings", purpose: "Browse nearby surplus.", elements: ["map", "filter bar"] },
+    { name: "Reserve", purpose: "Reserve an item.", elements: ["reserve button"] },
+  ],
+};
+const PLAN = {
+  phases: [
+    { name: "Pilot build", goal: "Ship the listing and reserve flows.", weeks: 6, deliverables: ["Listing flow", "Reserve flow"] },
+    { name: "Local pilot", goal: "Run a pilot with ten sellers.", weeks: 4, deliverables: ["Pilot report"] },
+  ],
+  stack: [{ layer: "Frontend", choice: "React", why: "Fast to build and widely known." }],
+};
+const EXTRACTION = {
+  facts: [
+    { ref: "f1", text: "Builds backend software in Python", nodeType: "Skill", confidence: "high", level: 3, capabilities: ["product_eng", "cloud"] },
+    { ref: "f2", text: "Knows logistics and marketplace operations", nodeType: "Domain", confidence: "med", capabilities: ["ops"] },
+  ],
+  edges: [],
+};
+const NAV = {
+  message: "I will open Settings and test the mock provider connection.",
+  steps: [
+    { kind: "navigate", anchor: "tab:settings", label: "Open Settings", requiresConfirm: false },
+    { kind: "click", anchor: "btn:test-connection:mock", label: "Test the provider connection", requiresConfirm: true },
+  ],
 };
 
 const textOf = (c) => (typeof c === "string" ? c : Array.isArray(c) ? c.map((p) => p?.text ?? "").join("") : "");
+const systemOf = (body) => (body.messages ?? []).filter((m) => m.role === "system").map((m) => textOf(m.content)).join("\n");
 
 function personaOf(body) {
-  const sys = (body.messages ?? []).filter((m) => m.role === "system").map((m) => textOf(m.content)).join("\n");
-  const head = sys.slice(0, 400);
-  if (/Intake Strategist/i.test(head)) return "intake";
-  if (/Market Analyst/i.test(head)) return "market";
-  return undefined;
+  const head = systemOf(body).slice(0, 400);
+  return PERSONA_HEADS.find(([rx]) => rx.test(head))?.[1];
 }
 
-/** Decide the reply: { text } or { call: {name, args} }. */
+const called = (msgs, name) => msgs.some((m) => m.role === "assistant" && (m.tool_calls ?? []).some((c) => c.function?.name === name));
+
+/** Decide the reply: { text } or { call: {name, args} }, keyed by tool names and system prompt, never by order of arrival. */
 function decide(body) {
   const tools = (body.tools ?? []).map((t) => t.function?.name);
   const msgs = body.messages ?? [];
+  const sys = systemOf(body);
+  if (tools.includes("submit_evaluation")) return { call: { name: "submit_evaluation", args: EVALUATION } };
+  if (tools.includes("submit_prototype")) return { call: { name: "submit_prototype", args: PROTOTYPE } };
+  if (tools.includes("submit_plan")) return { call: { name: "submit_plan", args: PLAN } };
+  if (/^You turn a builder's notes into a small graph/.test(sys)) return { text: JSON.stringify(EXTRACTION) };
+  if (/^You route a founder's question/.test(sys)) return { text: "market, customer, tech" };
+  if (/You are the navigator of the myencubetore web app/.test(sys)) return { text: JSON.stringify(NAV) };
+  if (/^You are the assistant of myencubetore/.test(sys)) return { text: "Mock assistant reply: the report digest is available and I can answer from it." };
   const persona = personaOf(body);
-  const patched = msgs.some((m) => m.role === "assistant" && (m.tool_calls ?? []).some((c) => c.function?.name === "propose_patch"));
-  if (persona && PATCHES[persona] && tools.includes("propose_patch") && !patched) {
-    return { call: { name: "propose_patch", args: PATCHES[persona] } };
+  if (persona && sys.includes("## Chat mode")) return { text: `Mock ${persona} reply: here is a short answer from this persona.` };
+  if (persona) {
+    if (ASKS[persona] && tools.includes("ask_founder") && !called(msgs, "ask_founder")) return { call: { name: "ask_founder", args: ASKS[persona] } };
+    if (PATCHES[persona] && tools.includes("propose_patch") && !called(msgs, "propose_patch")) return { call: { name: "propose_patch", args: PATCHES[persona] } };
+    return { text: `${persona} summary: mock run complete.` };
   }
-  if (persona) return { text: `${persona} summary: mock run complete.` };
   if (tools.includes("ping") && !msgs.some((m) => m.role === "tool")) return { call: { name: "ping", args: {} } };
   return { text: "ok" };
 }

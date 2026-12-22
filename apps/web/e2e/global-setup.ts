@@ -31,7 +31,9 @@ export default async function globalSetup(): Promise<void> {
   const mock = await startMockLlm({ apiKey: TEST_KEY });
   const ports = { node: await freePort(), agents: await freePort() };
   const env = Object.fromEntries(
-    Object.entries(process.env).filter(([k]) => !/^(ANTHROPIC_|OPENAI_|MYE_LLM_)/.test(k) && k !== "MYE_FAKE_LLM"),
+    Object.entries(process.env).filter(
+      ([k]) => !/^(ANTHROPIC_|OPENAI_|MYE_LLM_)/.test(k) && k !== "MYE_FAKE_LLM",
+    ),
   );
   let platform: { nodeUrl: string; stop: () => Promise<void> };
   try {
@@ -43,6 +45,8 @@ export default async function globalSetup(): Promise<void> {
       baseEnv: env,
       env: {
         MYE_AGENTS_DB_PATH: path.join(tmp, "agents.db"),
+        // without this the builder profile persists in .mye-local/ and leaks between runs
+        MYE_PROFILE_DB_PATH: path.join(tmp, "profile.db"),
         MYE_VAULT_BACKEND: "file",
         MYE_MASTER_KEY_PATH: path.join(tmp, "master.key"),
         MYE_WEB_DIST: path.join(webRoot, "dist"),
