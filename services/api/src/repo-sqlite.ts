@@ -133,6 +133,14 @@ export class SqliteRepo implements Repo {
     return r ? { id: r.id, ideaId: r.idea_id, userId: r.user_id, state: r.state, status: JSON.parse(r.status_json), createdAt: r.created_at, updatedAt: r.updated_at } : null;
   }
 
+  /** Removes a run row and its events (a chat turn that never started). */
+  deleteRun(runId: string): void {
+    this.db.transaction(() => {
+      this.q("DELETE FROM events WHERE run_id = ?").run(runId);
+      this.q("DELETE FROM runs WHERE id = ?").run(runId);
+    })();
+  }
+
   /** Newest first. Chat turns (status.kind = "chat") are not runs of the idea and are left out. */
   listRunsForIdea(userId: string, ideaId: string, limit = 50): RunRecord[] {
     const rows = this.q(

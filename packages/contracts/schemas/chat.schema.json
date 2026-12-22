@@ -2,56 +2,336 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://myencubetore.dev/schemas/chat.schema.json",
   "title": "Chat",
-  "description": "Chat turns and sessions (services/chat). Streaming reuses run events (events.schema.json) on GET /v1/runs/{id}/events, where the run id is ChatTurnAccepted.turnId (or runId for multi mode): text.delta {agentId} carries assistant/persona tokens (agentId is a PersonaId, or 'assistant' / 'navigator'); agent.started and agent.done bracket each persona; ui.action carries navigator steps (mode nav); report.patch.proposed and report.version.created appear for multi mode; run.done is the terminal event of every turn and run.error reports failure. No chat-specific event types. Only $defs are used.",
+  "description": "Chat turns and sessions (services/chat). Streaming reuses run events (events.schema.json) on GET /v1/runs/{id}/events, where the run id is ChatTurnAccepted.turnId (also returned as runId, in every mode): text.delta {agentId} carries assistant/persona tokens (agentId is a PersonaId, or 'assistant' / 'navigator'); agent.started and agent.done bracket each answering agent; tool.call and tool.result appear in agent and multi modes; ui.action carries navigator steps (mode nav); report.patch.proposed appears in agent and multi modes as a suggestion only (chat never writes the report, so report.version.created never appears); run.done is the terminal event of every turn and run.error reports failure. No chat-specific event types. ChatTurnForward is the internal Node -> Python payload of POST /internal/chat/turns. Only $defs are used.",
   "$defs": {
-    "Id": { "type": "string", "pattern": "^[A-Za-z0-9_.:-]{1,64}$" },
-    "ChatMode": { "enum": ["chat", "agent", "multi", "nav"] },
+    "Id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_.:-]{1,64}$"
+    },
+    "ChatMode": {
+      "enum": [
+        "chat",
+        "agent",
+        "multi",
+        "nav"
+      ]
+    },
     "ChatTurnRequest": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["mode", "message"],
+      "required": [
+        "mode",
+        "message"
+      ],
       "properties": {
-        "sessionId": { "$ref": "#/$defs/Id" },
-        "ideaId": { "type": "string", "pattern": "^[a-z0-9-]{3,64}$" },
-        "mode": { "$ref": "#/$defs/ChatMode" },
-        "personaIds": { "type": "array", "uniqueItems": true, "maxItems": 11, "items": { "$ref": "report.schema.json#/$defs/PersonaId" } },
-        "message": { "type": "string", "minLength": 1, "maxLength": 4000 }
+        "sessionId": {
+          "$ref": "#/$defs/Id"
+        },
+        "ideaId": {
+          "type": "string",
+          "pattern": "^[a-z0-9-]{3,64}$"
+        },
+        "mode": {
+          "$ref": "#/$defs/ChatMode"
+        },
+        "personaIds": {
+          "type": "array",
+          "uniqueItems": true,
+          "maxItems": 11,
+          "items": {
+            "$ref": "report.schema.json#/$defs/PersonaId"
+          }
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4000
+        }
       }
     },
     "ChatTurnAccepted": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["sessionId", "turnId"],
+      "required": [
+        "sessionId",
+        "turnId"
+      ],
       "properties": {
-        "sessionId": { "$ref": "#/$defs/Id" },
-        "turnId": { "$ref": "#/$defs/Id" },
-        "runId": { "type": "string", "description": "Orchestrator run id (multi mode)" }
+        "sessionId": {
+          "$ref": "#/$defs/Id"
+        },
+        "turnId": {
+          "$ref": "#/$defs/Id"
+        },
+        "runId": {
+          "type": "string",
+          "description": "Run id for GET /v1/runs/{runId}/events; always equal to turnId"
+        }
       }
     },
     "ChatMessage": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "sessionId", "role", "mode", "content", "createdAt"],
+      "required": [
+        "id",
+        "sessionId",
+        "role",
+        "mode",
+        "content",
+        "createdAt"
+      ],
       "properties": {
-        "id": { "$ref": "#/$defs/Id" },
-        "sessionId": { "$ref": "#/$defs/Id" },
-        "role": { "enum": ["user", "assistant", "persona", "navigator"] },
-        "personaId": { "$ref": "report.schema.json#/$defs/PersonaId" },
-        "mode": { "$ref": "#/$defs/ChatMode" },
-        "content": { "type": "string", "maxLength": 20000 },
-        "createdAt": { "type": "string", "format": "date-time" },
-        "actions": { "type": "array", "maxItems": 20, "items": { "$ref": "ui-action.schema.json" } }
+        "id": {
+          "$ref": "#/$defs/Id"
+        },
+        "sessionId": {
+          "$ref": "#/$defs/Id"
+        },
+        "role": {
+          "enum": [
+            "user",
+            "assistant",
+            "persona",
+            "navigator"
+          ]
+        },
+        "personaId": {
+          "$ref": "report.schema.json#/$defs/PersonaId"
+        },
+        "mode": {
+          "$ref": "#/$defs/ChatMode"
+        },
+        "content": {
+          "type": "string",
+          "maxLength": 20000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "actions": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "$ref": "ui-action.schema.json"
+          }
+        }
       }
     },
     "ChatSession": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "createdAt", "messages"],
+      "required": [
+        "id",
+        "createdAt",
+        "messages"
+      ],
       "properties": {
-        "id": { "$ref": "#/$defs/Id" },
-        "ideaId": { "type": "string", "pattern": "^[a-z0-9-]{3,64}$" },
-        "createdAt": { "type": "string", "format": "date-time" },
-        "messages": { "type": "array", "maxItems": 1000, "items": { "$ref": "#/$defs/ChatMessage" } }
+        "id": {
+          "$ref": "#/$defs/Id"
+        },
+        "ideaId": {
+          "type": "string",
+          "pattern": "^[a-z0-9-]{3,64}$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "messages": {
+          "type": "array",
+          "maxItems": 1000,
+          "items": {
+            "$ref": "#/$defs/ChatMessage"
+          }
+        }
+      }
+    },
+    "ReportDigest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "stage",
+        "report"
+      ],
+      "description": "Bounded digest of an idea and its latest report, built by Node for the models. Free text in it is untrusted.",
+      "properties": {
+        "ideaRaw": {
+          "type": "string",
+          "maxLength": 4000
+        },
+        "stage": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "report": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "version"
+          ],
+          "properties": {
+            "version": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "overall": {
+              "type": "number"
+            },
+            "thesis": {
+              "type": "string",
+              "maxLength": 600
+            },
+            "scenario": {
+              "$ref": "report.schema.json#/$defs/Scenario"
+            },
+            "gate": {
+              "type": "number"
+            },
+            "dimensions": {
+              "type": "array",
+              "maxItems": 200,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "key",
+                  "label",
+                  "score",
+                  "owner"
+                ],
+                "properties": {
+                  "key": {
+                    "type": "string"
+                  },
+                  "label": {
+                    "type": "string"
+                  },
+                  "score": {
+                    "type": "number"
+                  },
+                  "owner": {
+                    "$ref": "report.schema.json#/$defs/PersonaId"
+                  }
+                }
+              }
+            },
+            "findings": {
+              "type": "array",
+              "maxItems": 15,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "id",
+                  "persona",
+                  "text",
+                  "grounding"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "persona": {
+                    "$ref": "report.schema.json#/$defs/PersonaId"
+                  },
+                  "dimension": {
+                    "type": "string"
+                  },
+                  "text": {
+                    "type": "string",
+                    "maxLength": 240
+                  },
+                  "grounding": {
+                    "enum": [
+                      "cited",
+                      "graph",
+                      "estimate"
+                    ]
+                  }
+                }
+              }
+            },
+            "findingCount": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "openAssumptions": {
+              "type": "array",
+              "maxItems": 10,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "id",
+                  "text"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "text": {
+                    "type": "string",
+                    "maxLength": 200
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "ChatTurnForward": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "turnId",
+        "request"
+      ],
+      "description": "Internal Node -> Python body of POST /internal/chat/turns. request.sessionId is always set; context is present when the session is bound to an idea; history holds the latest messages of the session, oldest first.",
+      "properties": {
+        "turnId": {
+          "$ref": "#/$defs/Id"
+        },
+        "request": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/ChatTurnRequest"
+            },
+            {
+              "required": [
+                "sessionId"
+              ]
+            }
+          ]
+        },
+        "context": {
+          "$ref": "#/$defs/ReportDigest"
+        },
+        "history": {
+          "type": "array",
+          "maxItems": 12,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "role",
+              "content"
+            ],
+            "properties": {
+              "role": {
+                "enum": [
+                  "user",
+                  "assistant"
+                ]
+              },
+              "content": {
+                "type": "string",
+                "maxLength": 2000
+              }
+            }
+          }
+        }
       }
     }
   }

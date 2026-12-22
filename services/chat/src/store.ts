@@ -27,15 +27,17 @@ export interface ChatStore {
   getSession(userId: string, id: string): SessionRec | null;
   /** Newest first. `ideaId` undefined = sessions not bound to an idea. */
   listSessions(userId: string, ideaId: string | undefined, limit: number): SessionRec[];
-  /** Oldest first; the most recent `limit` messages. */
-  messages(sessionId: string, limit: number): ChatMessage[];
+  /** Oldest first; the most recent `limit` messages, optionally only those before message `beforeId`. */
+  messages(sessionId: string, limit: number, beforeId?: string): ChatMessage[];
   /** One atomic step: optional new session, the turn (state running) and the user's message. */
   begin(input: { session?: SessionRec; turn: TurnRec; message: ChatMessage }): void;
   /** Undo `begin` when the turn could not be started (also drops the session if `dropSession`). */
   rollback(turnId: string, dropSession: boolean): void;
   getTurn(id: string): TurnRec | null;
-  /** A running turn of the session created at or after `since` (older ones are considered dead). */
-  runningTurn(sessionId: string, since: string): TurnRec | null;
+  /** The running turn of a session, if any. */
+  runningTurn(sessionId: string): TurnRec | null;
+  /** Every running turn (of one session when given), oldest first. */
+  runningTurns(sessionId?: string): TurnRec[];
   /** Ends a running turn and stores its messages atomically. Returns false if the turn was not running. */
   finish(turnId: string, state: "done" | "error", messages: ChatMessage[]): boolean;
 }
@@ -56,8 +58,13 @@ export class InMemoryChatStore implements ChatStore {
       .slice(0, limit)
       .map((s) => ({ ...s }));
   }
-  messages(sessionId: string, limit: number): ChatMessage[] {
-    return (this.msgs.get(sessionId) ?? []).slice(-limit).map((m) => ({ ...m }));
+  messages(sessionId: string, limit: number, beforeId?: string): ChatMessage[] {
+    let list = this.msgs.get(sessionId) ?? [];
+    if (beforeId !== undefined) {
+      const i = list.findIndex((m) => m.id === beforeId);
+      list = i < 0 ? [] : list.slice(0, i);
+    }
+    return list.slice(-limit).map((m) => ({ ...m }));
   }
   begin({ session, turn, message }: { session?: SessionRec; turn: TurnRec; message: ChatMessage }) {
     if (session) this.sessions.set(session.id, { ...session });
@@ -80,9 +87,11 @@ export class InMemoryChatStore implements ChatStore {
     const t = this.turns.get(id);
     return t ? { ...t } : null;
   }
-  runningTurn(sessionId: string, since: string) {
-    for (const t of this.turns.values()) if (t.sessionId === sessionId && t.state === "running" && t.createdAt >= since) return { ...t };
-    return null;
+  runningTurn(sessionId: string) {
+    return this.runningTurns(sessionId)[0] ?? null;
+  }
+  runningTurns(sessionId?: string) {
+    return [...this.turns.values()].filter((t) => t.state === "running" && (sessionId === undefined || t.sessionId === sessionId)).map((t) => ({ ...t }));
   }
   finish(turnId: string, state: "done" | "error", messages: ChatMessage[]) {
     const t = this.turns.get(turnId);

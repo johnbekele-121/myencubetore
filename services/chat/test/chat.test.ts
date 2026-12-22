@@ -26,6 +26,10 @@ function setup(opts: { reply?: () => Response | Promise<Response>; idea?: IdeaCo
   const store = new InMemoryChatStore();
   const sent: Sent[] = [];
   const runs: unknown[] = [];
+  const unregistered: string[] = [];
+  const cancels: string[] = [];
+  const failed: [string, string][] = [];
+  const runStates = new Map<string, string>();
   const events: StoredEventLike[] = [];
   let n = 0;
   const deps: ChatDeps = {
@@ -34,8 +38,18 @@ function setup(opts: { reply?: () => Response | Promise<Response>; idea?: IdeaCo
     agentsUrl: "http://127.0.0.1:4600/",
     loadIdea: async (_u, id) => (id === "demo-idea" ? (opts.idea === undefined ? IDEA : opts.idea) : null),
     registerRun: (t) => runs.push(t),
+    unregisterRun: (id) => void unregistered.push(id),
+    runState: (id) => runStates.get(id) ?? "running",
+    failRun: (id, code, message) => {
+      failed.push([id, code]);
+      emit(id, [{ type: "run.error", code, message }]);
+    },
     eventsSince: (runId, after, limit) => events.filter((e) => e.runId === runId && e.seq > after).slice(0, limit),
     fetch: (async (url: string, init: RequestInit) => {
+      if (url.endsWith("/cancel")) {
+        cancels.push(url);
+        return new Response("{}", { status: 200 });
+      }
       sent.push({ url, auth: new Headers(init.headers).get("authorization"), body: JSON.parse(init.body as string) });
       return opts.reply ? opts.reply() : new Response(JSON.stringify({ turnId: "x" }), { status: 202 });
     }) as unknown as typeof fetch,
@@ -44,17 +58,17 @@ function setup(opts: { reply?: () => Response | Promise<Response>; idea?: IdeaCo
     ...(opts.clock ? { now: opts.clock } : {}),
   };
   const chat = createChat(deps);
-  const post = (body: unknown, raw = false) =>
-    chat.app.request("/v1/chat/turns", { method: "POST", headers: { "content-type": "application/json" }, body: raw ? (body as string) : JSON.stringify(body) });
   let seq = 0;
-  /** Emulates Python's events landing in the relay (stored first, then the listener fires). */
-  const emit = (runId: string, evs: Record<string, unknown>[]) => {
+  function emit(runId: string, evs: Record<string, unknown>[]) {
     const stored = evs.map((e) => ({ runId, seq: seq++, ts: "2026-01-01T00:00:00.000Z", ...e }) as unknown as StoredEventLike & { runId: string });
     events.push(...stored);
     chat.onEvents(stored as { runId: string; type: string }[]);
-  };
+  }
+  const post = (body: unknown, raw = false) =>
+    chat.app.request("/v1/chat/turns", { method: "POST", headers: { "content-type": "application/json" }, body: raw ? (body as string) : JSON.stringify(body) });
+  /** Emulates Python's events landing in the relay (stored first, then the listener fires). */
   const done = { type: "run.done", tokensIn: 1, tokensOut: 1, costUsd: 0 };
-  return { chat, deps, store, sent, runs, post, emit, done };
+  return { chat, deps, store, sent, runs, unregistered, cancels, failed, runStates, events, post, emit, done };
 }
 
 const json = async (r: Response) => (await r.json()) as any;
@@ -65,7 +79,7 @@ describe("POST /v1/chat/turns", () => {
     const res = await t.post({ mode: "chat", ideaId: "demo-idea", message: "Is it big enough?" });
     expect(res.status).toBe(202);
     const acc = await json(res);
-    expect(acc).toEqual({ sessionId: "chs-1", turnId: "turn-2" });
+    expect(acc).toEqual({ sessionId: "chs-1", turnId: "turn-2", runId: "turn-2" });
     expect(t.sent).toHaveLength(1);
     const s = t.sent[0]!;
     expect(s.url).toBe("http://127.0.0.1:4600/internal/chat/turns");
@@ -88,6 +102,7 @@ describe("POST /v1/chat/turns", () => {
     const res = await t.post({ mode: "multi", personaIds: ["market", "customer"], message: "Ask all" });
     expect(res.status).toBe(202);
     expect(await json(res)).toEqual({ sessionId: "chs-1", turnId: "turn-2", runId: "turn-2" });
+    expect(await json(await t.post({ mode: "chat", message: "plain" }))).toMatchObject({ runId: expect.stringMatching(/^turn-/) });
     expect(t.sent[0]!.body.context).toBeUndefined();
     expect(t.sent[0]!.body.request.personaIds).toEqual(["market", "customer"]);
     expect(t.runs[0]).toMatchObject({ ideaId: undefined });
@@ -111,12 +126,18 @@ describe("POST /v1/chat/turns", () => {
     expect(sess.messages.map((m: any) => [m.role, m.content])).toEqual([["user", "one"], ["assistant", "Hello there."], ["user", "three"]]);
   });
 
-  it("treats a turn older than the stale window as dead", async () => {
+  it("fails a turn older than the stale window with a synthetic timeout run.error and frees the session", async () => {
     let now = new Date("2026-01-01T00:00:00Z");
     const t = setup({ staleTurnMs: 60_000, clock: () => now });
-    const { sessionId } = await json(await t.post({ mode: "chat", message: "one" }));
-    now = new Date(now.getTime() + 61_000);
+    const { sessionId, turnId } = await json(await t.post({ mode: "chat", message: "one" }));
+    now = new Date(now.getTime() + 30_000);
+    expect((await t.post({ mode: "chat", sessionId, message: "early" })).status).toBe(409); // not stale yet
+    now = new Date(now.getTime() + 31_000);
     expect((await t.post({ mode: "chat", sessionId, message: "two" })).status).toBe(202);
+    expect(t.failed).toEqual([[turnId, "timeout"]]);
+    expect(t.store.getTurn(turnId)!.state).toBe("error");
+    expect(t.events.find((e) => e.type === "run.error")).toMatchObject({ code: "timeout", runId: turnId });
+    expect(t.cancels).toEqual([`http://127.0.0.1:4600/internal/chat/turns/${turnId}/cancel`]);
   });
 
   it.each([
@@ -156,19 +177,35 @@ describe("POST /v1/chat/turns", () => {
     expect(res.status).toBe(expected);
     expect(await json(await t.chat.app.request("/v1/chat/sessions"))).toEqual([]);
     expect(t.store.getTurn("turn-2")).toBeNull();
+    expect(t.unregistered).toEqual(["turn-2"]); // the registered run row is removed too
+    expect(t.cancels).toEqual([]);
   });
 
-  it("rolls back and answers 503 when agents are unreachable, keeping an existing session intact", async () => {
+  it("ends the turn as an error (rows kept) and cancels at agents when the forward is ambiguous", async () => {
     let fail = false;
-    const t = setup({ reply: () => (fail ? Promise.reject(new Error("down")) : new Response("{}", { status: 202 })) });
+    const t = setup({ reply: () => (fail ? Promise.reject(new Error("timeout")) : new Response("{}", { status: 202 })) });
     const { sessionId, turnId } = await json(await t.post({ mode: "chat", message: "first" }));
     t.emit(turnId, [{ type: "text.delta", agentId: "assistant", text: "a" }, t.done]);
     fail = true;
     expect((await t.post({ mode: "chat", sessionId, message: "second" })).status).toBe(503);
+    const bad = t.runs[1] as { turnId: string };
+    expect(t.store.getTurn(bad.turnId)!.state).toBe("error");
+    expect(t.failed).toEqual([[bad.turnId, "internal"]]);
+    expect(t.unregistered).toEqual([]);
+    expect(t.events.some((e) => e.runId === bad.turnId && e.type === "run.error")).toBe(true);
+    expect(t.cancels).toEqual([`http://127.0.0.1:4600/internal/chat/turns/${bad.turnId}/cancel`]);
     const sess = await json(await t.chat.app.request(`/v1/chat/sessions/${sessionId}`));
-    expect(sess.messages.map((m: any) => m.content)).toEqual(["first", "a"]);
+    expect(sess.messages.map((m: any) => m.content)).toEqual(["first", "a", "second"]);
     fail = false;
     expect((await t.post({ mode: "chat", sessionId, message: "third" })).status).toBe(202); // not stuck busy
+  });
+
+  it("measures the Python body in bytes, not characters", async () => {
+    const wide: IdeaContext = { ...IDEA, report: { ...REPORT, dimensions: Array.from({ length: 400 }, (_, i) => ({ key: `d${i}`, label: "日".repeat(40), weight: 1, score: 50, owner: "market" as const })) } };
+    expect(JSON.stringify(wide.report!.dimensions).length).toBeLessThan(56_000); // fits by characters ...
+    const t = setup({ idea: wide });
+    await t.post({ mode: "chat", ideaId: "demo-idea", message: "hi" });
+    expect(t.sent[0]!.body.context.report).toBeUndefined(); // ... but not by bytes
   });
 
   it("drops history, then the report digest, when the body would exceed Python's limit", async () => {
@@ -276,5 +313,59 @@ describe("misc", () => {
     expect(d.report.findings[0].text.length).toBeLessThanOrEqual(240);
     expect(d.report.findingCount).toBe(40);
     expect(reportDigest({ ...IDEA, report: null, overall: null })).toEqual({ ideaRaw: IDEA.raw, stage: "dd", report: { version: 2 } });
+  });
+});
+
+describe("reconcile and paging", () => {
+  it("finishes a turn whose run already ended (missed listener) on the next request or session read", async () => {
+    const t = setup();
+    const a = await json(await t.post({ mode: "chat", message: "one" }));
+    // events stored and run row terminal, but the listener never fired
+    t.events.push({ runId: a.turnId, seq: 0, type: "text.delta", agentId: "assistant", text: "late answer" } as never, { runId: a.turnId, seq: 1, type: "run.done" } as never);
+    t.runStates.set(a.turnId, "done");
+    const sess = await json(await t.chat.app.request(`/v1/chat/sessions/${a.sessionId}`));
+    expect(sess.messages.map((m: any) => m.content)).toEqual(["one", "late answer"]);
+    expect(t.store.getTurn(a.turnId)!.state).toBe("done");
+
+    const b = await json(await t.post({ mode: "chat", message: "two" }));
+    t.events.push({ runId: b.turnId, seq: 0, type: "run.error", code: "internal", message: "x" } as never);
+    t.runStates.set(b.turnId, "error");
+    expect((await t.post({ mode: "chat", sessionId: b.sessionId, message: "again" })).status).toBe(202); // reconcile at the top
+    expect(t.store.getTurn(b.turnId)!.state).toBe("error");
+  });
+
+  it("reconcile() is idempotent and leaves live turns alone", async () => {
+    const t = setup();
+    const { turnId } = await json(await t.post({ mode: "chat", message: "one" }));
+    t.chat.reconcile();
+    t.chat.reconcile();
+    expect(t.store.getTurn(turnId)!.state).toBe("running");
+    expect(t.failed).toEqual([]);
+  });
+
+  it("returns the last 200 messages of a session and pages back with ?before=", async () => {
+    const t = setup();
+    const { sessionId, turnId } = await json(await t.post({ mode: "chat", message: "m0" }));
+    t.emit(turnId, [t.done]);
+    const base = { sessionId, mode: "chat" as const, createdAt: "2026-01-01T00:00:00.000Z" };
+    for (let i = 1; i <= 249; i++) {
+      t.store.begin({ turn: { id: `x${i}`, sessionId, userId: "local", mode: "chat", state: "done", createdAt: base.createdAt }, message: { id: `m${i}`, role: "user", content: `m${i}`, ...base } });
+    }
+    const latest = await json(await t.chat.app.request(`/v1/chat/sessions/${sessionId}`));
+    expect(latest.messages).toHaveLength(200);
+    expect(latest.messages.at(-1).content).toBe("m249");
+    const older = await json(await t.chat.app.request(`/v1/chat/sessions/${sessionId}?before=${latest.messages[0].id}`));
+    expect(older.messages.map((m: any) => m.content).slice(0, 2)).toEqual(["m0", "m1"]);
+    expect(older.messages.length).toBeGreaterThan(0);
+    expect((await t.chat.app.request(`/v1/chat/sessions/${sessionId}?before=bad%20id`)).status).toBe(400);
+    expect((await json(await t.chat.app.request(`/v1/chat/sessions/${sessionId}?before=nope`))).messages).toEqual([]);
+  });
+
+  it("stores a short 'No answer.' when an agent produced no text", () => {
+    const evs: StoredEventLike[] = [{ seq: 0, type: "agent.started", agentId: "assistant" }, { seq: 1, type: "run.done" }];
+    const out = answersFromEvents({ sessionId: "s", mode: "chat" }, evs, () => "m", "now");
+    expect(out.messages.map((m) => m.content)).toEqual(["No answer."]);
+    const nav = answersFromEvents({ sessionId: "s", mode: "nav" }, [{ seq: 0, type: "agent.started", agentId: "navigator" }, { seq: 1, type: "run.done" }], () => "m", "now");
+    expect(nav.messages[0]).toMatchObject({ role: "navigator", content: "No answer." });
   });
 });

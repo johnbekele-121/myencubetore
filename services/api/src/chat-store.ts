@@ -24,7 +24,7 @@ const toMessage = (r: MsgRow): ChatMessage => ({
   ...(r.actions_json ? { actions: JSON.parse(r.actions_json) as NonNullable<ChatMessage["actions"]> } : {}),
 });
 
-/** SQLite implementation of services/chat's ChatStore, on the api's database (tables: migration 2). */
+/** SQLite implementation of services/chat's ChatStore, on the api's database (chat_* tables, see db/migrations.ts). */
 export class SqliteChatStore implements ChatStore {
   private readonly cache = new Map<string, Database.Statement>();
   constructor(private readonly db: Database.Database) {}
@@ -54,8 +54,14 @@ export class SqliteChatStore implements ChatStore {
     return rows.map((r) => ({ id: r.id, userId: r.user_id, ...(r.idea_id ? { ideaId: r.idea_id } : {}), createdAt: r.created_at }));
   }
 
-  messages(sessionId: string, limit: number): ChatMessage[] {
-    const rows = this.q("SELECT * FROM (SELECT rowid AS rid, * FROM chat_messages WHERE session_id = ? ORDER BY rowid DESC LIMIT ?) ORDER BY rid").all(sessionId, limit) as MsgRow[];
+  messages(sessionId: string, limit: number, beforeId?: string): ChatMessage[] {
+    const rows = (
+      beforeId === undefined
+        ? this.q("SELECT * FROM (SELECT rowid AS rid, * FROM chat_messages WHERE session_id = ? ORDER BY rowid DESC LIMIT ?) ORDER BY rid").all(sessionId, limit)
+        : this.q(
+            "SELECT * FROM (SELECT rowid AS rid, * FROM chat_messages WHERE session_id = ? AND rowid < (SELECT rowid FROM chat_messages WHERE id = ? AND session_id = ?) ORDER BY rowid DESC LIMIT ?) ORDER BY rid",
+          ).all(sessionId, beforeId, sessionId, limit)
+    ) as MsgRow[];
     return rows.map(toMessage);
   }
 
@@ -89,9 +95,17 @@ export class SqliteChatStore implements ChatStore {
     return r ? { id: r.id, sessionId: r.session_id, userId: r.user_id, mode: r.mode, state: r.state, createdAt: r.created_at } : null;
   }
 
-  runningTurn(sessionId: string, since: string): TurnRec | null {
-    const r = this.q("SELECT id FROM chat_turns WHERE session_id = ? AND state = 'running' AND created_at >= ? LIMIT 1").get(sessionId, since) as { id: string } | undefined;
-    return r ? this.getTurn(r.id) : null;
+  runningTurn(sessionId: string): TurnRec | null {
+    return this.runningTurns(sessionId)[0] ?? null;
+  }
+
+  runningTurns(sessionId?: string): TurnRec[] {
+    const rows = (
+      sessionId === undefined
+        ? this.q("SELECT id FROM chat_turns WHERE state = 'running' ORDER BY rowid").all()
+        : this.q("SELECT id FROM chat_turns WHERE state = 'running' AND session_id = ? ORDER BY rowid").all(sessionId)
+    ) as { id: string }[];
+    return rows.flatMap((r) => this.getTurn(r.id) ?? []);
   }
 
   finish(turnId: string, state: "done" | "error", messages: ChatMessage[]): boolean {

@@ -29,6 +29,7 @@ from typing import Annotated, Any, Literal
 
 from mye_kit.contracts import PERSONA_IDS, Model, UiAction
 from mye_kit.redact import redact
+from mye_kit.schemas import load_schema
 from pydantic import Field, ValidationError
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
@@ -44,10 +45,15 @@ from .tools.registry import ToolContext, ToolError
 
 log = logging.getLogger(__name__)
 
-MAX_MESSAGE_CHARS = 4000
+# Payload limits come from chat.schema.json (the contract); tests assert the models agree with it.
+_CHAT_DEFS = load_schema("chat")["$defs"]
+MAX_MESSAGE_CHARS: int = _CHAT_DEFS["ChatTurnRequest"]["properties"]["message"]["maxLength"]
+_HISTORY_SCHEMA = _CHAT_DEFS["ChatTurnForward"]["properties"]["history"]
+MAX_HISTORY: int = _HISTORY_SCHEMA["maxItems"]
+MAX_HISTORY_CHARS: int = _HISTORY_SCHEMA["items"]["properties"]["content"]["maxLength"]
+MAX_IDEA_RAW: int = _CHAT_DEFS["ReportDigest"]["properties"]["ideaRaw"]["maxLength"]
 MAX_BODY_BYTES = 64 * 1024
 MAX_ACTIVE_TURNS = 4
-MAX_HISTORY = 12
 MAX_ACTIONS = 12  # schema allows 20 per message
 MAX_AUTO_PICK = 5
 MULTI_CONCURRENCY = 3
@@ -59,11 +65,19 @@ MAX_SUGGESTED_OPS = 8
 
 # Pipeline-stage roles are not offered by auto-pick; they can still be chosen explicitly.
 AUTO_EXCLUDED = frozenset({"intake", "ic"})
+CHAT_DROPPED_TOOLS = frozenset({"ask_founder"})
+CHAT_TOOL_DESCRIPTIONS = {
+    "propose_patch": (
+        "Suggest a report change to the founder. In chat nothing is applied: your suggestion is shown as "
+        "text. ops follow patch.schema.json (addFinding, removeFinding, setAssumption, setThesis, "
+        "setScenario, addSource)."
+    )
+}
 DEFAULT_AGENT = "market"
 DEFAULT_MULTI: tuple[str, ...] = ("market", "customer", "tech")
 
 # ---------------------------------------------------------------------------------------------------------
-# request model (Node -> Python envelope; mirrors chat.schema.json ChatTurnRequest plus turn id and context)
+# request model: chat.schema.json ChatTurnForward (Node -> Python)
 
 
 class _TurnRequest(Model):
@@ -76,13 +90,13 @@ class _TurnRequest(Model):
 
 class _HistoryItem(Model):
     role: Literal["user", "assistant"]
-    content: Annotated[str, Field(max_length=2000)]
+    content: Annotated[str, Field(max_length=MAX_HISTORY_CHARS)]
 
 
 class TurnBody(Model):
     turn_id: Annotated[str, Field(pattern=r"^[A-Za-z0-9_.:-]{1,64}$")]
     request: _TurnRequest
-    # Digest of the idea's latest report built by Node: ideaRaw, stage, report{version, overall, thesis, ...}.
+    # ReportDigest (chat.schema.json): ideaRaw, stage, report{version, overall, thesis, ...}.
     context: dict[str, Any] | None = None
     history: Annotated[list[_HistoryItem], Field(max_length=MAX_HISTORY)] = Field(default_factory=list)
 
@@ -142,7 +156,7 @@ NAV_SYSTEM = (
 
 _SEG = r"[A-Za-z0-9_.-]+"
 ANCHOR_SHAPES: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
-    (label, re.compile(rf"^{rx}$"))
+    (label, re.compile(rx))
     for label, rx in (
         (
             "stage:<workspace|desk|report|versions|qa|prototype|plan|launch>",
@@ -171,18 +185,18 @@ ANCHOR_SHAPES: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
 )
 
 # Buttons that only move or preview; every other button, and every answer submit, writes or sends.
-_FREE_BTN = re.compile(r"^btn:(new-idea|show-change|edit-score-[A-Za-z0-9_.-]+)$")
+_FREE_BTN = re.compile(r"btn:(new-idea|show-change|edit-score-[A-Za-z0-9_.-]+)")
 
 
 def anchor_in_registry(anchor: str) -> bool:
-    return any(rx.match(anchor) for _label, rx in ANCHOR_SHAPES)
+    return any(rx.fullmatch(anchor) for _label, rx in ANCHOR_SHAPES)
 
 
 def anchor_writes(anchor: str) -> bool:
     """True when acting on this anchor writes state or sends something outward (needs confirmation)."""
     if anchor.startswith("qa-submit:"):
         return True
-    return anchor.startswith("btn:") and not _FREE_BTN.match(anchor)
+    return anchor.startswith("btn:") and not _FREE_BTN.fullmatch(anchor)
 
 
 def plan_actions(raw_steps: Any) -> list[dict[str, Any]]:
@@ -235,8 +249,8 @@ def parse_nav_reply(text: str) -> tuple[str, list[dict[str, Any]]]:
 
 
 def _esc(text: str) -> str:
-    """Neutralise closing tags so untrusted text cannot end its own wrapper."""
-    return re.sub(r"</(?=[A-Za-z])", "<\\/", text)
+    """Escape `<` so untrusted text cannot open or close a wrapper tag."""
+    return text.replace("<", "&lt;")
 
 
 def compose_user_block(body: TurnBody) -> str:
@@ -244,7 +258,7 @@ def compose_user_block(body: TurnBody) -> str:
     parts: list[str] = []
     raw = ctx.get("ideaRaw")
     if isinstance(raw, str) and raw.strip():
-        parts.append(f'<idea untrusted="true">\n{_esc(raw[:4000])}\n</idea>')
+        parts.append(f'<idea untrusted="true">\n{_esc(raw[:MAX_IDEA_RAW])}\n</idea>')
     report = ctx.get("report")
     if isinstance(report, dict):
         parts.append(
@@ -359,17 +373,28 @@ class ChatService:
                 "error": "invalid request",
                 "messages": [f"personaIds: unknown {', '.join(unknown)}"],
             }
+        if body.turn_id in self.tasks:
+            return 409, {"error": "duplicate", "messages": ["this turn id is already running"]}
         if body.request.session_id in self.sessions:
             return 409, {"error": "busy", "messages": ["this session already has a turn in progress"]}
         if len(self.tasks) >= MAX_ACTIVE_TURNS:
             return 429, {"error": "busy", "messages": ["too many chat turns in progress"]}
-        try:
-            self.deps.get_router().check_budget(self.deps.user_id)
-        except BudgetExceeded as e:
-            return 429, {"error": "budget", "messages": [str(e)[:200]]}
-        except AttributeError:  # a router double without check_budget
-            pass
+        check = getattr(self.deps.get_router(), "check_budget", None)  # router doubles may lack it
+        if check is not None:
+            try:
+                check(self.deps.user_id)
+            except BudgetExceeded as e:
+                return 429, {"error": "budget", "messages": [str(e)[:200]]}
         return None
+
+    async def cancel(self, turn_id: str) -> bool:
+        """Cancel a running turn (it publishes run.error code `cancelled`). False if it is not running."""
+        task = self.tasks.get(turn_id)
+        if task is None:
+            return False
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        return True
 
     def start(self, body: TurnBody) -> None:
         self.sessions[body.request.session_id] = body.turn_id
@@ -412,7 +437,7 @@ class ChatService:
                 outcome = await self._dispatch(body, router, pub)
         except asyncio.CancelledError:
             pub.release()
-            self._pub(turn_id, "run.error", code="internal", message="cancelled")
+            self._pub(turn_id, "run.error", code="cancelled", message="cancelled")
             self._forget(router, turn_id)
             raise
         except BudgetExceeded as e:
@@ -540,7 +565,13 @@ class ChatService:
 
     def _chat_personas(self, ids: list[str]) -> dict[str, Persona]:
         base = self._all_personas()
-        return {pid: Persona(base[pid].spec, base[pid].prompt + CHAT_PERSONA_SUFFIX) for pid in ids}
+        out: dict[str, Persona] = {}
+        for pid in ids:
+            spec = base[pid].spec
+            # no ask_founder in chat (it would queue Q&A questions that are dropped); no new tools
+            spec = spec.model_copy(update={"tools": [t for t in spec.tools if t not in CHAT_DROPPED_TOOLS]})
+            out[pid] = Persona(spec, base[pid].prompt + CHAT_PERSONA_SUFFIX)
+        return out
 
     async def _pick(
         self, body: TurnBody, router: Any, allowed: list[str], limit: int, default: list[str]
@@ -615,7 +646,8 @@ class ChatService:
             scenario=scenario,
             base_version=version,
         )
-        result = await AgentLoop(router, pub).run(persona, inputs, ctx)
+        loop = AgentLoop(router, pub, tool_descriptions=CHAT_TOOL_DESCRIPTIONS)
+        result = await loop.run(persona, inputs, ctx)
         self._finish_agent(tid, pub, result)
         return _Outcome([pid], failed=[] if result.ok else [pid])
 
@@ -645,6 +677,7 @@ class ChatService:
             tools=self._tool_deps(),
             max_concurrency=MULTI_CONCURRENCY,
             personas=personas,
+            loop_factory=lambda r, p: AgentLoop(r, p, tool_descriptions=CHAT_TOOL_DESCRIPTIONS),
         )
         req = RunRequest(
             run_id=tid,
@@ -654,18 +687,11 @@ class ChatService:
             scenario=scenario,
             personas=ids,
         )
-        snap = report if report else {}
-        if not report:
-            pipe.tools = ToolDeps(
-                engine=pipe.tools.engine,
-                search=pipe.tools.search,
-                fetcher=pipe.tools.fetcher,
-                graph=pipe.tools.graph,
-            )
         try:
-            results = await pipe.run_wave(req, sorted(ids), snap, version, {})
-        finally:
+            results = await pipe.run_wave(req, sorted(ids), report or {}, version, {})
+        except BaseException:
             pub.release()
+            raise
         failed: list[str] = []
         for pid in sorted(ids):
             r = results[pid]
@@ -675,6 +701,7 @@ class ChatService:
             text = describe_patches(r.patches)
             if text:
                 self._pub(tid, "text.delta", agentId=pid, text=text)
+        pub.release()  # agent.done goes out after the suggestions, inside each agent's bracket
         if len(failed) == len(ids):
             raise WaveStop("internal", "no persona answered")
         return _Outcome(ids, failed=failed)
@@ -750,4 +777,11 @@ def chat_routes(state: Any) -> list[Route]:
         service.start(body)
         return _json(202, {"turnId": body.turn_id})
 
-    return [Route("/internal/chat/turns", start_turn, methods=["POST"])]
+    async def cancel_turn(request: Request) -> Response:
+        turn_id = request.path_params["turn_id"]
+        return _json(200, {"turnId": turn_id, "cancelled": await service.cancel(turn_id)})
+
+    return [
+        Route("/internal/chat/turns", start_turn, methods=["POST"]),
+        Route("/internal/chat/turns/{turn_id}/cancel", cancel_turn, methods=["POST"]),
+    ]

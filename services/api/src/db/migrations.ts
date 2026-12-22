@@ -47,14 +47,14 @@ export const MIGRATIONS: readonly string[] = [
    CREATE INDEX events_by_run_seq ON events (run_id, seq);
    CREATE INDEX events_by_ts ON events (ts);`,
   // 2: chat sessions, turns and messages (services/chat). A turn id doubles as its run id in \`runs\` / \`events\`.
-  `CREATE TABLE chat_sessions (
+  `CREATE TABLE IF NOT EXISTS chat_sessions (
      id TEXT PRIMARY KEY,
      user_id TEXT NOT NULL,
      idea_id TEXT,
      created_at TEXT NOT NULL
    );
-   CREATE INDEX chat_sessions_by_user_idea ON chat_sessions (user_id, idea_id);
-   CREATE TABLE chat_turns (
+   CREATE INDEX IF NOT EXISTS chat_sessions_by_user_idea ON chat_sessions (user_id, idea_id);
+   CREATE TABLE IF NOT EXISTS chat_turns (
      id TEXT PRIMARY KEY,
      session_id TEXT NOT NULL,
      user_id TEXT NOT NULL,
@@ -62,8 +62,8 @@ export const MIGRATIONS: readonly string[] = [
      state TEXT NOT NULL,
      created_at TEXT NOT NULL
    );
-   CREATE INDEX chat_turns_by_session ON chat_turns (session_id, state);
-   CREATE TABLE chat_messages (
+   CREATE INDEX IF NOT EXISTS chat_turns_by_session ON chat_turns (session_id, state);
+   CREATE TABLE IF NOT EXISTS chat_messages (
      id TEXT PRIMARY KEY,
      session_id TEXT NOT NULL,
      turn_id TEXT NOT NULL,
@@ -74,8 +74,8 @@ export const MIGRATIONS: readonly string[] = [
      actions_json TEXT,
      created_at TEXT NOT NULL
    );
-   CREATE INDEX chat_messages_by_session ON chat_messages (session_id);
-   CREATE INDEX chat_messages_by_turn ON chat_messages (turn_id);`,
+   CREATE INDEX IF NOT EXISTS chat_messages_by_session ON chat_messages (session_id);
+   CREATE INDEX IF NOT EXISTS chat_messages_by_turn ON chat_messages (turn_id);`,
 ];
 
 export function migrate(db: Database.Database, migrations: readonly string[] = MIGRATIONS): void {

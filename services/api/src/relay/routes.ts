@@ -183,7 +183,9 @@ export function relayRoutes(deps: RelayRoutesDeps) {
   app.post("/v1/runs/:runId/cancel", async (c) => {
     const runId = c.req.param("runId");
     if (!RUN_ID.test(runId)) return problem(400, "invalid run id");
-    const r = await agentsUp(`/v1/runs/${encodeURIComponent(runId)}/cancel`, { method: "POST" });
+    // A chat turn id cancels through the chat endpoint of the agents server (it publishes run.error "cancelled").
+    const isChat = deps.repo.getRun(runId)?.status.kind === "chat";
+    const r = await agentsUp(isChat ? `/internal/chat/turns/${encodeURIComponent(runId)}/cancel` : `/v1/runs/${encodeURIComponent(runId)}/cancel`, { method: "POST" });
     return r ? passthrough(r) : unavailable();
   });
 

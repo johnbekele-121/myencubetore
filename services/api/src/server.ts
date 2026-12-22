@@ -13,6 +13,7 @@ import { personasProxy } from "./personas-proxy.js";
 import { settingsProxy } from "./settings-proxy.js";
 import { localGuard, v1BodyLimit } from "./guard.js";
 import { EventRelay, problem, relayPublisher, relayRoutes } from "./relay/index.js";
+import { API_SEQ_BASE } from "@mye/events";
 import type { SqliteRepo } from "./repo-sqlite.js";
 import type { EngineClient } from "./engine.js";
 
@@ -113,11 +114,22 @@ export function createServer(deps: ServerDeps) {
       const t = (deps.api?.now?.() ?? new Date()).toISOString();
       deps.repo.putRun({ id: turnId, ideaId: ideaId ?? "none", userId, state: "queued", status: { kind: "chat", sessionId }, createdAt: t, updatedAt: t });
     },
+    unregisterRun: (turnId) => deps.repo.deleteRun(turnId),
+    runState: (turnId) => deps.repo.getRun(turnId)?.state ?? null,
+    // Synthetic terminal event in the API lane, so the turn's SSE ends and the relay marks the run.
+    failRun: (turnId, code, message) => {
+      try {
+        relay.ingest([{ runId: turnId, seq: API_SEQ_BASE, ts: (deps.api?.now?.() ?? new Date()).toISOString(), type: "run.error", code, message }]);
+      } catch (err) {
+        console.warn(JSON.stringify({ level: "warn", msg: "chat failRun failed", err: (err as Error).message }));
+      }
+    },
     eventsSince: (runId, after, limit) => deps.repo.eventsSince(runId, after, limit),
     ...(deps.fetch ? { fetch: deps.fetch } : {}),
     ...(deps.api?.now ? { now: deps.api.now } : {}),
   });
   relay.addListener(chat.onEvents);
+  chat.reconcile(); // finish turns whose run ended while the server was down
   app.route("/", chat.app);
   app.route(
     "/",

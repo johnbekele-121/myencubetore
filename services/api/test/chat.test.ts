@@ -1,4 +1,6 @@
+import Database from "better-sqlite3";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { MIGRATIONS, migrate } from "../src/db/migrations.js";
 import type { ChatMessage } from "@mye/contracts";
 import { SqliteChatStore } from "../src/chat-store.js";
 import { SqliteRepo } from "../src/repo-sqlite.js";
@@ -26,9 +28,16 @@ interface Forwarded {
   body: any;
 }
 
-function boot(pythonStatus = 202) {
+function boot(pythonStatus = 202, onFetch?: (url: string) => Response | Promise<Response> | undefined) {
   const forwarded: Forwarded[] = [];
+  const cancels: string[] = [];
   const fetchFake = (async (url: string, init: RequestInit) => {
+    const custom = onFetch?.(url);
+    if (custom) return custom;
+    if (url.endsWith("/cancel")) {
+      cancels.push(url);
+      return new Response(JSON.stringify({ cancelled: true }), { status: 200 });
+    }
     if (url.endsWith("/internal/chat/turns")) {
       forwarded.push({ auth: new Headers(init.headers).get("authorization"), body: JSON.parse(init.body as string) });
       return new Response(JSON.stringify({ turnId: "x" }), { status: pythonStatus });
@@ -40,7 +49,7 @@ function boot(pythonStatus = 202) {
   const call = (path: string, init: RequestInit = {}) => s.app.request(path, { headers: JSON_H, ...init });
   const turn = (body: unknown) => call("/v1/chat/turns", { method: "POST", body: JSON.stringify(body) });
   const events = (evs: unknown[]) => call("/internal/events", { method: "POST", headers: INTERNAL, body: JSON.stringify({ events: evs }) });
-  return { s, forwarded, call, turn, events };
+  return { s, forwarded, cancels, call, turn, events };
 }
 
 const ev = (runId: string, seq: number, type: string, extra: Record<string, unknown> = {}) => ({ runId, seq, ts: TS, type, ...extra });
@@ -133,6 +142,73 @@ describe("chat over the real server", () => {
   });
 });
 
+describe("chat lifecycle on the real server", () => {
+  it("a definite rejection removes the run row too", async () => {
+    const t = boot(409);
+    expect((await t.turn({ mode: "chat", message: "x" })).status).toBe(409);
+    expect(repo.db.prepare("SELECT count(*) AS c FROM runs").get()).toEqual({ c: 0 });
+  });
+
+  it("an ambiguous forward ends the turn with a run.error on its stream and cancels at agents", async () => {
+    const t = boot(202, (url) => (url.endsWith("/internal/chat/turns") ? Promise.reject(new Error("timeout")) : undefined));
+    const res = await t.turn({ mode: "chat", message: "x" });
+    expect(res.status).toBe(503);
+    const turnId = (repo.db.prepare("SELECT id FROM chat_turns").get() as { id: string }).id;
+    expect(repo.getRun(turnId)).toMatchObject({ state: "error" });
+    const sse = await (await t.call(`/v1/runs/${turnId}/events`)).text();
+    expect(sse).toContain("event: run.error");
+    expect(repo.db.prepare("SELECT state FROM chat_turns WHERE id = ?").get(turnId)).toEqual({ state: "error" });
+    await new Promise((r) => setTimeout(r, 10));
+    expect(t.cancels).toEqual([`http://127.0.0.1:4600/internal/chat/turns/${turnId}/cancel`]);
+    expect(repo.db.prepare("SELECT count(*) AS c FROM chat_messages").get()).toEqual({ c: 1 }); // the user's message stays
+  });
+
+  it("routes POST /v1/runs/:id/cancel for a chat turn to the chat cancel endpoint", async () => {
+    const t = boot();
+    const { turnId } = (await (await t.turn({ mode: "chat", message: "x" })).json()) as { turnId: string };
+    const r = await t.call(`/v1/runs/${turnId}/cancel`, { method: "POST" });
+    expect(r.status).toBe(200);
+    expect(t.cancels).toEqual([`http://127.0.0.1:4600/internal/chat/turns/${turnId}/cancel`]);
+  });
+
+  it("reconciles at server start: a running turn whose run already ended is finished", async () => {
+    const store = new SqliteChatStore(repo.db);
+    store.begin({ session: { id: "s1", userId: "local", createdAt: TS }, turn: { id: "turn-old", sessionId: "s1", userId: "local", mode: "chat", state: "running", createdAt: TS }, message: { id: "m1", sessionId: "s1", role: "user", mode: "chat", content: "q", createdAt: TS } });
+    repo.putRun({ id: "turn-old", ideaId: "none", userId: "local", state: "done", status: { kind: "chat" }, createdAt: TS, updatedAt: TS });
+    repo.appendEvents("turn-old", [
+      { seq: 0, ts: TS, type: "text.delta", agentId: "assistant", text: "answer from before the restart" },
+      { seq: 1, ts: TS, type: "run.done" },
+    ]);
+    boot();
+    expect(store.getTurn("turn-old")?.state).toBe("done");
+    expect(store.messages("s1", 10).map((m) => m.content)).toEqual(["q", "answer from before the restart"]);
+  });
+});
+
+describe("chat migration", () => {
+  const chatTables = (db: Database.Database) =>
+    (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'chat_%' ORDER BY name").all() as { name: string }[]).map((r) => r.name);
+
+  it("creates the chat tables on a fresh database and is idempotent", () => {
+    const db = new Database(":memory:");
+    migrate(db);
+    migrate(db);
+    expect(chatTables(db)).toEqual(["chat_messages", "chat_sessions", "chat_turns"]);
+    db.close();
+  });
+
+  it("applies cleanly on a database that already has the chat tables (renumbered or merged migrations)", () => {
+    const db = new Database(":memory:");
+    const chatDdl = MIGRATIONS.find((m) => m.includes("chat_sessions"))!;
+    expect(chatDdl).toBeDefined();
+    db.exec(chatDdl); // tables exist, schema_migrations does not know about them
+    db.prepare("INSERT INTO chat_sessions (id, user_id, created_at) VALUES ('s', 'u', 'now')").run();
+    expect(() => migrate(db)).not.toThrow();
+    expect(db.prepare("SELECT count(*) AS c FROM chat_sessions").get()).toEqual({ c: 1 });
+    db.close();
+  });
+});
+
 describe("SqliteChatStore", () => {
   const msg = (id: string, sessionId: string, role: ChatMessage["role"], extra: Partial<ChatMessage> = {}): ChatMessage => ({ id, sessionId, role, mode: "chat", content: id, createdAt: TS, ...extra });
   const session = { id: "s1", userId: "u1", createdAt: TS };
@@ -143,8 +219,9 @@ describe("SqliteChatStore", () => {
     store.begin({ session: { ...session, ideaId: "idea-one" }, turn: turn("t1"), message: msg("m1", "s1", "user") });
     expect(store.getSession("u1", "s1")).toEqual({ ...session, ideaId: "idea-one" });
     expect(store.getSession("u2", "s1")).toBeNull();
-    expect(store.runningTurn("s1", "2026-01-01T00:00:00.000Z")?.id).toBe("t1");
-    expect(store.runningTurn("s1", "2027-01-01T00:00:00.000Z")).toBeNull();
+    expect(store.runningTurn("s1")?.id).toBe("t1");
+    expect(store.runningTurns().map((t) => t.id)).toEqual(["t1"]);
+    expect(store.runningTurns("other")).toEqual([]);
     const action = { step: 0, kind: "navigate" as const, anchor: "tab:chat", label: "chat" };
     expect(store.finish("t1", "done", [msg("m2", "s1", "persona", { personaId: "market" }), msg("m3", "s1", "navigator", { mode: "nav", actions: [action] })])).toBe(true);
     expect(store.finish("t1", "done", [msg("m4", "s1", "assistant")])).toBe(false);
@@ -154,6 +231,10 @@ describe("SqliteChatStore", () => {
     expect(all[1]).toMatchObject({ role: "persona", personaId: "market" });
     expect(all[2]!.actions).toEqual([action]);
     expect(store.messages("s1", 2).map((m) => m.id)).toEqual(["m2", "m3"]);
+    expect(store.messages("s1", 10, "m3").map((m) => m.id)).toEqual(["m1", "m2"]);
+    expect(store.messages("s1", 1, "m3").map((m) => m.id)).toEqual(["m2"]);
+    expect(store.messages("s1", 10, "missing")).toEqual([]);
+    expect(store.runningTurn("s1")).toBeNull();
   });
 
   it("lists by idea or without one, newest first, per user", () => {
