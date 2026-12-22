@@ -350,3 +350,51 @@ def test_lazy_headers_resolve_per_read():
 
 def test_service_is_a_settings_store():
     assert isinstance(make_service(), SettingsService)
+
+
+@pytest.mark.parametrize("url", [
+    "http://127.0.0.1:4500/v1", "http://localhost:4600/v1", "http://[::1]:4500/", "https://0.0.0.0:4600/v1",
+])
+def test_app_own_ports_on_loopback_refused(url):
+    with pytest.raises(SettingsError) as e:
+        make_service().upsert_provider(U, pw(baseUrl=url))
+    assert e.value.status == 422 and "4500" in e.value.messages[0]
+
+
+def test_other_loopback_ports_still_allowed():
+    make_service().upsert_provider(U, pw(baseUrl="http://127.0.0.1:11434/v1"))
+
+
+async def test_resolved_destination_checks():
+    from mye_agents.settings.service import check_destination_resolved
+
+    def resolver(*addrs):
+        async def r(host, port):
+            return list(addrs)
+        return r
+
+    for bad in ("169.254.169.254", "fd00:ec2::254", "100.100.100.200", "::ffff:169.254.169.254", "fe80::1"):
+        with pytest.raises(SettingsError):
+            await check_destination_resolved("https://llm.example.test/v1", resolver("203.0.113.7", bad))
+    with pytest.raises(SettingsError):  # name that points at this app's own listener
+        await check_destination_resolved("http://sneaky.example.test:4500/v1", resolver("127.0.0.1"))
+    # local models and private LAN stay allowed, also by name
+    await check_destination_resolved("http://ollama.example.test:11434/v1", resolver("127.0.0.1"))
+    await check_destination_resolved("https://nas.example.test/v1", resolver("192.168.1.5"))
+
+    async def boom(host, port):
+        raise OSError("no dns")
+    await check_destination_resolved("https://nx.example.test/v1", boom)
+
+
+async def test_test_connection_refuses_name_resolving_to_metadata():
+    from settings_fakes import make_service as ms
+
+    async def meta(host, port):
+        return ["169.254.169.254"]
+
+    svc = ms(resolver=meta)
+    svc.upsert_provider(U, pw("prov", baseUrl="https://rebind.example.test/v1"))
+    with pytest.raises(SettingsError) as e:
+        await svc.test_provider(U, "prov")
+    assert e.value.status == 422

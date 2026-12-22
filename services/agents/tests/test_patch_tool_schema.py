@@ -20,9 +20,9 @@ EXAMPLES = [
     {"op": "setScore", "dimension": "market", "score": 5},
     {"op": "adjustScore", "dimension": "market", "delta": 1, "evidence": "e"},
     {"op": "setScenario", "scenario": {"market": "US", "funding": "angel"}},
-    {"op": "addSource", "source": {"id": 1, "title": "t", "publisher": "p", "kind": "docs",
-                                   "url": "https://x.test/a"}},
 ]
+INJECTED = {"op": "addSource", "source": {"id": 1, "title": "t", "publisher": "p", "kind": "docs",
+                                          "url": "https://x.test/a", "quote": "invented quote text"}}
 
 
 def make_ctx(tmp_path, report=None, persona="market", owns=("market",)):
@@ -75,3 +75,10 @@ async def test_ids_and_persona_filled(tmp_path):
     ids = [x.id for x in fs]
     assert len(set(ids)) == 3 and ids == ["f-market-2", "f-market-1", "f-market-3"]
     assert {x.persona for x in fs} == {"market"}
+
+
+def test_add_source_not_advertised_to_the_model():
+    consts = [v["properties"]["op"]["const"] for v in OPS_ITEM_SCHEMA["oneOf"]]
+    assert "addSource" not in consts
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate({"reason": "why", "ops": [INJECTED]}, REGISTRY["propose_patch"].input_schema)

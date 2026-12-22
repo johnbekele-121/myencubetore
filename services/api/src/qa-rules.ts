@@ -18,10 +18,11 @@ export function assumptionAllowed(report: Report, question: Pick<Question, "by" 
   return `${question.question} ${question.why}`.split(/[^A-Za-z0-9]+/).includes(op.assumptionId);
 }
 
-export function sanitizeEvaluatorPatch(report: Report, question: Question, verdict: AnswerVerdict["verdict"], attempt: number, ops: ReportPatch["ops"]): { ops: Op[]; duplicates: string[] } {
+export function sanitizeEvaluatorPatch(report: Report, question: Question, verdict: AnswerVerdict["verdict"], attempt: number, ops: ReportPatch["ops"]): { ops: Op[]; duplicates: string[]; rejected: string[] } {
   const qid = question.id.replace(FINDING_ID_BAD, "-").slice(0, 40);
   const taken = new Set(report.findings.map((f) => f.id));
   const duplicates: string[] = [];
+  const rejected: string[] = [];
   let k = 0;
   const out: Op[] = [];
   for (const op of ops) {
@@ -32,8 +33,9 @@ export function sanitizeEvaluatorPatch(report: Report, question: Question, verdi
     } else if (op.op === "setAssumption") {
       if (assumptionAllowed(report, question, verdict, op)) out.push(op);
     } else {
-      out.push(op); // other ops are left to applyPatch's ownership rules (persona author)
+      // Allow-list: the Q&A flow produces only addFinding and setAssumption.
+      rejected.push(`${(op as { op: string }).op}: not permitted in founder-answer patches`);
     }
   }
-  return { ops: out, duplicates };
+  return { ops: out, duplicates, rejected };
 }

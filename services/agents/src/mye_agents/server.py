@@ -48,6 +48,7 @@ from .fakes import FakeFetcher, FakeGraph, FakeSearch, fake_engine
 from .llm.http import aclose_shared
 from .orchestrator import Pipeline, RunRequest, ToolDeps
 from .settings import SettingsError, SettingsService
+from .settings.service import check_destination_resolved
 
 log = logging.getLogger(__name__)
 _log = log
@@ -228,10 +229,12 @@ def _default_router_factory(settings: ServerSettings, state: _State) -> Any:
     service = state.settings_service
     if service is None:  # vault unavailable: environment providers, in-memory daily budget
         routing = load_routing()
-        return Router(from_env(os.environ, routing), routing=routing)
+        return Router(from_env(os.environ, routing), routing=routing,
+                      vet_destination=check_destination_resolved)
     from .budget import SqliteBudget
 
-    router = Router([], routing=service.routing, budget=SqliteBudget(service.db))
+    router = Router([], routing=service.routing, budget=SqliteBudget(service.db),
+                    vet_destination=check_destination_resolved)
     _reconfigure(router, service, settings.user_id)
     return router
 
@@ -751,6 +754,12 @@ def create_app(
         if state.settings_service is not None or not settings.fake_llm:
             await state.ensure_settings()  # keychain access happens off the event loop, once
         if not settings.fake_llm:
+            try:  # once at startup, bounded: expire old pages and cap the on-disk cache
+                from .page_cache import PageCache
+
+                await asyncio.wait_for(PageCache().asweep(), timeout=10)
+            except Exception:
+                _log.warning("page cache sweep skipped")
             try:
                 _search, _fetcher, backend = state.run_tools()
                 if backend == "off":

@@ -333,3 +333,19 @@ async def test_cache_ttl_content_type_and_final_url(tmp_path, monkeypatch):
     n = len(calls)
     page = await f.fetch("https://a.test/bin")
     assert page["text"] == "content" and len(calls) == n + 1
+
+
+async def test_html_is_truncated_before_the_parser_thread(tmp_path, monkeypatch):
+    from mye_agents.search import fetch as fetch_mod
+
+    assert fetch_mod._MAX_HTML_CHARS == 500_000
+    dns(monkeypatch, {"big.test": ["93.184.216.34"]})
+    seen = []
+    real = fetch_mod.extract_text
+    monkeypatch.setattr(fetch_mod, "extract_text", lambda h: (seen.append(len(h)), real(h))[1])
+    body = (b"<html><body><p>head text</p>" + b"<p>filler filler</p>" * 60_000
+            + b"<p>TAIL-MARK</p></body></html>")
+    assert len(body) > 500_000
+    f = make(tmp_path, ok(body))
+    res = await f.fetch("https://big.test/p")
+    assert seen == [500_000] and "TAIL-MARK" not in res["text"]

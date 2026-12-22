@@ -222,6 +222,7 @@ export function createApp(deps: ApiDeps) {
           const base = await deps.repo.getVersion(idea.id, current.currentVersion);
           if (!base) throw new HTTPException(409, { message: "no report yet" });
           const clean = sanitizeEvaluatorPatch(base.report, question, verdict.verdict, qa.attempts(idea.id, question.id) + 1, evaluated.patch.ops);
+          if (clean.rejected.length) throw new Rejection(422, "answer patch contains operations outside the allow-list", clean.rejected);
           if (clean.duplicates.length) throw new Rejection(409, "duplicate finding id (patch already applied?)", clean.duplicates);
           if (clean.ops.length) {
             const proposed = { ...evaluated.patch, ops: clean.ops, ideaId: idea.id, baseVersion: current.currentVersion, author: { kind: "persona" as const, id: question.by } };

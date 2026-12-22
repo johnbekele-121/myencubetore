@@ -15,7 +15,7 @@ import logging
 import socket
 import threading
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -110,16 +110,61 @@ def _host_ip(host: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
     return ip
 
 
+APP_PORTS = frozenset({4500, 4600})  # this app's own Node and Python listeners
+
+
+def _is_loopbackish(host: str, ip: ipaddress.IPv4Address | ipaddress.IPv6Address | None) -> bool:
+    return host == "localhost" or host.endswith(".localhost") or (
+        ip is not None and (ip.is_loopback or ip.is_unspecified))
+
+
 def check_destination(raw: str) -> None:
-    """422 for link-local and cloud-metadata destinations (literal hosts). Applied on save and before every
-    probe, so env-provided URLs are covered too."""
+    """422 for link-local and cloud-metadata destinations (literal hosts) and for this app's own ports on
+    loopback. Applied on save and before every probe, so env-provided URLs are covered too."""
     try:
-        host = (urlsplit(raw.strip()).hostname or "").lower().rstrip(".")
+        parts = urlsplit(raw.strip())
+        host = (parts.hostname or "").lower().rstrip(".")
+        port = parts.port
     except ValueError:
         raise SettingsError(422, "baseUrl: not a valid URL") from None
     ip = _host_ip(host)
     if host in _BLOCKED_NAMES or (ip is not None and any(ip in net for net in _BLOCKED_NETS)):
         raise SettingsError(422, "baseUrl: link-local and metadata addresses are not allowed")
+    if port in APP_PORTS and _is_loopbackish(host, ip):
+        raise SettingsError(422, "baseUrl: this app's own ports (4500, 4600) are not allowed")
+
+
+Resolver = Callable[[str, int], Awaitable[list[str]]]
+
+
+async def _getaddrinfo(host: str, port: int) -> list[str]:
+    infos = await asyncio.get_running_loop().getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    return list(dict.fromkeys(str(i[4][0]) for i in infos))
+
+
+async def check_destination_resolved(raw: str, resolve: Resolver | None = None) -> None:
+    """check_destination plus name resolution: a hostname that resolves to a link-local or metadata address,
+    or to loopback on this app's own ports, is refused. Loopback and private LAN stay allowed (local models).
+    Unresolvable names pass here; the request itself fails later. (A resolver answering differently at
+    connect time is not covered: no pinning.)"""
+    check_destination(raw)
+    parts = urlsplit(raw.strip())
+    host = (parts.hostname or "").lower().rstrip(".")
+    if not host or _host_ip(host) is not None or host == "localhost":
+        return
+    port = parts.port or (443 if parts.scheme == "https" else 80)
+    try:
+        addrs = await (resolve or _getaddrinfo)(host, port)
+    except (OSError, UnicodeError):
+        return
+    for a in addrs:
+        ip = _host_ip(a.split("%", 1)[0])
+        if ip is None:
+            continue
+        if any(ip in net for net in _BLOCKED_NETS):
+            raise SettingsError(422, "baseUrl: host resolves to a link-local or metadata address")
+        if port in APP_PORTS and (ip.is_loopback or ip.is_unspecified):
+            raise SettingsError(422, "baseUrl: this app's own ports (4500, 4600) are not allowed")
 
 
 def _price_map(models: list[ModelInfo]) -> dict[str, ModelPrice]:
@@ -139,12 +184,14 @@ class SettingsService:
         routing: Mapping[str, Any],
         *,
         http_client: httpx.AsyncClient | None = None,
+        resolver: Resolver | None = None,
     ) -> None:
         self._db = db
         self._vault = vault
         self._env = env
         self.routing = routing
         self._http = http_client
+        self._resolver = resolver
         self._subs: list[Callable[[str], Any]] = []
         self._lock = threading.RLock()
 
@@ -582,7 +629,7 @@ class SettingsService:
         cfg = next((c for c in self.provider_configs(user_id) if c.id == provider_id), None)
         if cfg is None:
             raise SettingsError(404, f"provider {provider_id} not found")
-        check_destination(cfg.base_url)
+        await check_destination_resolved(cfg.base_url, self._resolver)
         preferred: list[str] = []
         tiers = self._load_tiers(user_id)
         if tiers is not None:

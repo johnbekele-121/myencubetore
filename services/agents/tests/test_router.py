@@ -272,3 +272,21 @@ async def test_cost_is_upper_bound_on_total_input():
     await run(r)
     u = r.run_usage("r1")
     assert u.cost_usd == round((1000 * 1.0 + 500 * 2.0) / 1e6, 6)
+
+
+async def test_router_vets_destination_once_and_skips_refused_provider():
+    vetted = []
+
+    async def vet(url):
+        vetted.append(url)
+        if url == "http://bad":
+            raise ValueError("refused")
+
+    good, bad = Fake("good", [[done()], [done()]]), Fake("bad", [])
+    cfgs = [cfg("bad"), cfg("good")]
+    cfgs[0] = ProviderConfig(id="bad", protocol="openai", base_url="http://bad", api_key=Secret(KEY),
+                             models={"fast": "m", "standard": "m", "deep": "m"})
+    r, _ = make([bad, good], configs=cfgs, vet_destination=vet)
+    await run(r)
+    await run(r)
+    assert vetted.count("http://x") == 1 and bad.calls == []

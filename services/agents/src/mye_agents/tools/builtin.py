@@ -141,7 +141,7 @@ async def report_read(ctx: ToolContext, a: dict[str, Any]) -> dict[str, Any]:
 
 @tool("propose_patch", "Propose report changes. ops follow patch.schema.json (addFinding, removeFinding, "
       "setAssumption (assumptionId, status, text), setThesis (thesis), setScore, adjustScore, "
-      "setScenario, addSource). The API validates and applies.",
+      "setScenario). Sources are registered only via cite. The API validates and applies.",
       {"properties": {"reason": {"type": "string", "maxLength": 300},
                       "ops": {"type": "array", "minItems": 1, "items": OPS_ITEM_SCHEMA}},
        "required": ["reason", "ops"]}, hint=EXAMPLE_HINT)
@@ -149,9 +149,8 @@ async def propose_patch(ctx: ToolContext, a: dict[str, Any]) -> dict[str, Any]:
     ops = _fill_findings(ctx, list(a["ops"]))
     if len(ops) > _MAX_OPS:
         raise ToolError(f"too many ops (max {_MAX_OPS})")
-    have = {o["source"].get("id") for o in ops
-            if o.get("op") == "addSource" and isinstance(o.get("source"), dict)}
-    auto = [{"op": "addSource", "source": s.dump()} for s in ctx.sources if s.id not in have]
+    _reject_model_sources(ctx, ops)
+    auto = [{"op": "addSource", "source": s.dump()} for s in ctx.sources]
     try:
         patch = ReportPatch(idea_id=ctx.idea_id, base_version=ctx.base_version, reason=a["reason"],
                             author=PatchAuthor(kind="persona", id=ctx.persona_id, run_id=ctx.run_id),
@@ -164,6 +163,21 @@ async def propose_patch(ctx: ToolContext, a: dict[str, Any]) -> dict[str, Any]:
     ctx.patches.append(patch)
     _publish(ctx, patch)
     return {"accepted": True, "ops": len(patch.ops)}
+
+
+def _reject_model_sources(ctx: ToolContext, ops: list[Any]) -> None:
+    """Sources come only from `cite` (fetched page + verbatim quote). A model-authored addSource is
+    accepted only if it is identical to a source cite recorded in this run (it is then redundant)."""
+    recorded = {s.id: s.dump() for s in ctx.sources}
+    for i, o in enumerate(ops):
+        if not isinstance(o, dict) or o.get("op") != "addSource":
+            continue
+        src = o.get("source")
+        sid = src.get("id") if isinstance(src, dict) else None
+        if not isinstance(sid, int) or recorded.get(sid) != src:
+            raise ToolError(f"ops[{i}]: addSource is not available; sources are registered only by the "
+                            "cite tool (fetch_source the URL, then cite it with a verbatim quote) and "
+                            "attached to your patch automatically. Remove this op and cite instead")
 
 
 def _loc(loc: tuple[Any, ...], offset: int) -> str:

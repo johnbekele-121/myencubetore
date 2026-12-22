@@ -41,7 +41,7 @@ from .errors import UNREACHABLE, FetchError
 
 _ALLOWED_TYPES = {"text/html", "text/plain", "text/markdown", "application/xhtml+xml"}
 _ALLOWED_PORTS = (80, 443)
-_MAX_HTML_CHARS = 1_500_000
+_MAX_HTML_CHARS = 500_000  # parsing runs in an uncancellable thread: keep it short
 _SKIP = {"script", "style", "noscript", "svg", "nav", "footer", "header", "aside", "form", "template"}
 _BLOCK = {"p", "div", "br", "li", "ul", "ol", "h1", "h2", "h3", "h4", "h5", "h6", "tr", "table",
           "section", "article", "blockquote", "pre", "main", "dd", "dt", "dl", "figure", "figcaption"}
