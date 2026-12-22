@@ -1,5 +1,5 @@
 import { validateRunEvent } from "@mye/events/validate";
-import type { RunEvent } from "@mye/contracts";
+import type { ProposedQuestion, RunEvent } from "@mye/contracts";
 import { LOCAL_USER_ID } from "../auth.js";
 import type { RunRecord, SqliteRepo, StoredEvent } from "../repo-sqlite.js";
 
@@ -29,6 +29,8 @@ export class RunEventCapError extends Error {
   }
 }
 
+const MAX_PENDING_QUESTION_RUNS = 32;
+const newQuestionId = () => `q-${crypto.randomUUID().slice(0, 12)}`;
 const isTerminal = (e: { type: string }) => e.type === "run.done" || e.type === "run.error";
 
 /**
@@ -144,6 +146,7 @@ export class EventRelay {
   private readonly maxQueue: number;
   private readonly now: () => Date;
   private readonly maxEventsPerRun: number;
+  private readonly pendingQuestions = new Map<string, ProposedQuestion[]>();
   private purgeTimer: NodeJS.Timeout | undefined;
   private closed = false;
 
@@ -219,6 +222,33 @@ export class EventRelay {
     return fresh.length;
   }
 
+  /** run.done arrived before the proxy attached the idea id: keep the questions (bounded, in memory) until it does. */
+  private holdQuestions(runId: string, questions: readonly ProposedQuestion[]) {
+    this.pendingQuestions.set(runId, [...questions]);
+    while (this.pendingQuestions.size > MAX_PENDING_QUESTION_RUNS) {
+      const oldest = this.pendingQuestions.keys().next().value as string;
+      this.pendingQuestions.delete(oldest);
+      console.warn(JSON.stringify({ level: "warn", msg: "pending questions dropped: too many runs without an idea id", runId: oldest }));
+    }
+  }
+
+  private persistQuestions(runId: string, ideaId: string, questions: readonly ProposedQuestion[], at: string) {
+    try {
+      this.repo.qa.addQuestions(ideaId, questions, at, newQuestionId);
+    } catch (err) {
+      // Never fail event ingestion over Q&A; counts and ids only, no question text.
+      console.warn(JSON.stringify({ level: "warn", msg: "questions not stored", runId, count: questions.length, err: (err as Error).name }));
+    }
+  }
+
+  /** Called when the run's idea id is backfilled: stores the questions that were waiting for it. */
+  adoptQuestions(runId: string, ideaId: string) {
+    const held = this.pendingQuestions.get(runId);
+    if (!held) return;
+    this.pendingQuestions.delete(runId);
+    this.persistQuestions(runId, ideaId, held, this.now().toISOString());
+  }
+
   private trackRun(e: RunEvent) {
     if (e.type !== "run.started" && e.type !== "run.done" && e.type !== "run.error") return;
     const nowIso = this.now().toISOString();
@@ -228,7 +258,12 @@ export class EventRelay {
       if (base.state === "done" || base.state === "error") return;
       this.repo.putRun({ ...base, state: "running", updatedAt: nowIso });
     } else if (e.type === "run.done") {
-      const { tokensIn, tokensOut, costUsd, costKnown, failed, rejected } = e;
+      const { tokensIn, tokensOut, costUsd, costKnown, failed, rejected, questions } = e;
+      // Questions queued by ask_founder become open Questions of the run's idea (deduped per idea by the repo).
+      if (questions?.length) {
+        if (base.ideaId === "unknown") this.holdQuestions(e.runId, questions);
+        else this.persistQuestions(e.runId, base.ideaId, questions, nowIso);
+      }
       this.repo.putRun({ ...base, state: "done", updatedAt: nowIso, status: { ...base.status, endedAt: e.ts, tokensIn, tokensOut, costUsd, ...(costKnown !== undefined ? { costKnown } : {}), ...(failed ? { failed } : {}), ...(rejected ? { rejected } : {}) } });
     } else {
       this.repo.putRun({ ...base, state: "error", updatedAt: nowIso, status: { ...base.status, endedAt: e.ts, error: { code: e.code, message: e.message.slice(0, 500) } } });

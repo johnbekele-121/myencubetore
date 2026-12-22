@@ -1,10 +1,10 @@
 import { Ajv2020, type ValidateFunction } from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";
-import { schemas, type Report, type ReportPatch } from "@mye/contracts";
+import { schemas, type AnswerRequest, type EvaluateAnswerResponse, type Report, type ReportPatch } from "@mye/contracts";
 
 /** Edge validators for api request bodies, compiled once at first use from the contract schemas. */
 const BASE = "https://myencubetore.dev/schemas";
-let compiled: { patch: ValidateFunction; report: ValidateFunction } | undefined;
+let compiled: { patch: ValidateFunction; report: ValidateFunction; answer: ValidateFunction; evaluation: ValidateFunction } | undefined;
 
 function get() {
   if (compiled) return compiled;
@@ -16,7 +16,12 @@ function get() {
     if (!v) throw new Error(`schema ${ref} not registered`);
     return v;
   };
-  compiled = { patch: need(`${BASE}/patch.schema.json`), report: need(`${BASE}/report.schema.json`) };
+  compiled = {
+    patch: need(`${BASE}/patch.schema.json`),
+    report: need(`${BASE}/report.schema.json`),
+    answer: need(`${BASE}/qa.schema.json#/$defs/AnswerRequest`),
+    evaluation: need(`${BASE}/qa.schema.json#/$defs/EvaluateAnswerResponse`),
+  };
   return compiled;
 }
 
@@ -32,3 +37,5 @@ function run<T>(v: ValidateFunction, x: unknown): Checked<T> {
 
 export const checkPatch = (x: unknown): Checked<ReportPatch> => run(get().patch, x);
 export const checkReport = (x: unknown): Checked<Report> => run(get().report, x);
+export const checkAnswerRequest = (x: unknown): Checked<AnswerRequest> => run(get().answer, x);
+export const checkEvaluation = (x: unknown): Checked<EvaluateAnswerResponse> => run(get().evaluation, x);

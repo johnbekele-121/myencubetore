@@ -80,6 +80,7 @@ function Desk({ ideaId, runId, cards }: { ideaId: string; runId: string; cards: 
     invalidate(`idea:${ideaId}`);
     invalidatePrefix(`report:${ideaId}:`);
     invalidate(`runs:${ideaId}`);
+    invalidate(`questions:${ideaId}`);
   }, [run.phase, lastVersion, ideaId]);
   const [picked, setPicked] = useState<string | null | undefined>(undefined);
   const list = personaList(run);

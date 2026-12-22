@@ -23,6 +23,7 @@ from .router import BudgetExceeded, NoProviderAvailable
 from .skeleton import build_skeleton
 from .tools.registry import ToolContext
 
+MAX_QUESTIONS = 50  # events.schema.json run.done.questions maxItems
 STOP_ON_FAILURE = frozenset({"intake", "ic"})
 _PROVIDER_ERRORS = ("ProviderError", "ProviderUnavailable", "ThrottleError", "AuthError")
 
@@ -110,7 +111,8 @@ class Pipeline:
             self._fill_usage(req.run_id, result)
             pub.publish(req.run_id, "run.done", tokensIn=result.usage.input_tokens,
                         tokensOut=result.usage.output_tokens, costUsd=result.cost_usd,
-                        failed=list(result.failed), costKnown=result.cost_known)
+                        failed=list(result.failed), costKnown=result.cost_known,
+                        **({"questions": questions} if (questions := self._questions(result)) else {}))
             return result
         except BaseException as e:
             message = "cancelled" if isinstance(e, asyncio.CancelledError) else type(e).__name__
@@ -125,6 +127,18 @@ class Pipeline:
             forget = getattr(self.router, "forget", None)
             if forget is not None:
                 forget(req.run_id)
+
+    @staticmethod
+    def _questions(result: RunResult) -> list[dict[str, Any]]:
+        """Questions queued by ask_founder, in persona-id order, as ProposedQuestion (cap MAX_QUESTIONS)."""
+        out: list[dict[str, Any]] = []
+        for pid in sorted(result.results):
+            r = result.results[pid]
+            if not r.ok:
+                continue
+            for q in r.questions:
+                out.append({"by": pid, **{k: q[k] for k in ("dimension", "question", "why", "rubric")}})
+        return out[:MAX_QUESTIONS]
 
     def _fill_usage(self, run_id: str, result: RunResult) -> None:
         fn = getattr(self.router, "run_usage", None)
