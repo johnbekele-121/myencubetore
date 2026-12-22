@@ -16,6 +16,7 @@ All notable changes to this project are documented here. Format: [Keep a Changel
 - Patch ops `setThesis` and `setAssumption.text`; `run.done.failed`/`costKnown`; `agent.done.ok`/`error`.
 - Phase 4 (web app): `apps/web` (React + Vite) served by Node: workspace (ideas, scenario, start run), live agent desk over SSE, report tabs with gate and engine score preview (lazy WASM), versions and diff, sources, settings (providers, test connection, tiers, limits, search). `@mye/ui` primitives and anchors (`data-anchor`). API: `GET /v1/runs?ideaId=`, `GET /v1/reports/:id/diff`, `GET /v1/personas`. Playwright end-to-end test in CI.
 - Contracts: `ReportDiff`; phase 5 payloads `qa.schema.json`, `chat.schema.json`, `stages.schema.json` and `run.done.questions`.
+- Phase 5 (founder loop and stages): founder Q&A with answer evaluation by the `founder` persona; builder profile import with a pre-model privacy filter, fact confirmation and founder fit from the graph engine; chat in four modes (chat, agent, multi, nav) with a navigator that asks before any write; prototype, build plan and launch stages with a score gate, versioned artefacts that know what they were built from, and zip or markdown export; persona evals (`mye-evals`, 55 offline cases); `pnpm perf` against the MVP targets; README quickstart and a provider guide.
 
 ### Removed
 - All AWS code: CDK infra, engine-lambda, DynamoDB, AppSync, KMS, Lambda handlers and the AWS SDKs (see ADR-0001).
@@ -24,9 +25,13 @@ All notable changes to this project are documented here. Format: [Keep a Changel
 - Fetched web content and search results are marked untrusted before reaching personas; saved keys are never sent to a changed endpoint.
 - Local server guarded against cross-site and DNS-rebinding requests; body limits and schema validation at the edge; private file modes for local data.
 - Web app served with a strict Content-Security-Policy and isolation headers.
+- Personas can only cite sources they fetched; the API requires fetch evidence on persona sources.
+- Privacy filter covers Polish as well as English; extracted facts are filtered again.
+- Loopback traffic ignores proxy environment variables; provider URLs that resolve to metadata or the app's own ports are refused; provider error text is redacted.
 
 ### Fixed
 - Green baseline: vitest workspace resolution, finance-engine lifetimes, ruff.
+- CI: lint waits for the engine's WebAssembly build, like typecheck.
 
 ### Removed
 - Anthropic Python SDK and AWS Lambda Powertools from services/agents.
