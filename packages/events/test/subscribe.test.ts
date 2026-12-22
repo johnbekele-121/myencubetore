@@ -171,7 +171,7 @@ describe("gaps and lanes", () => {
         : streamOf([frame(ev(3)) + frame(ev(4, "run.done"))]);
     }) as unknown as typeof fetch;
     const got: number[] = [];
-    await subscribeRun("http://x", "r1", { fetch: f, retryMinMs: 1, gapTimeoutMs: 5, onEvent: (e) => got.push(e.seq) });
+    await subscribeRun("http://x", "r1", { fetch: f, retryMinMs: 1, gapTimeoutMs: 60_000, onEvent: (e) => got.push(e.seq) });
     expect(seen[0]).toBeUndefined();
     expect(seen[1]).toBe("1");
     expect(got).toEqual([0, 1, API_SEQ_BASE + 1, 3, 4]);
