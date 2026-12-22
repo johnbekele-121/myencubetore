@@ -60,4 +60,4 @@ In Claude Code, from the repo root:
 /deliver-phase 1
 ```
 
-The skill (`.claude/skills/deliver-phase/SKILL.md`) runs the loop in [LOOP.md](LOOP.md) for that phase, tracks progress in `docs/delivery/progress/phase-N.md`, commits per work package, pushes the phase branch and opens a pull request.
+The skill (`.claude/skills/deliver-phase/SKILL.md`) runs the loop in [LOOP.md](LOOP.md) for that phase, tracks progress in `docs/delivery/progress/phase-N.md`, ships each work package as its own small pull request, and merges each one as soon as every CI gate (tests and security scans) is green.

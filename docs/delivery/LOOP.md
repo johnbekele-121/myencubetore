@@ -31,10 +31,9 @@ Rules for the swarm:
 
 ### 0. Sync
 
-1. `git switch main && git pull` (skip pull if no remote yet).
-2. If the previous phase's PR is not merged, branch from the previous phase branch instead of `main`, and note it in the PR body.
-3. `git switch -c phase-<N>-<slug>`.
-4. Run the phase's **baseline commands** (listed in the phase doc). Record results at the top of `docs/delivery/progress/phase-<N>.md`. A red baseline outside the phase's scope is noted, not fixed, unless the phase doc says so.
+1. `git switch main && git pull`. The previous phase must be merged; if its last PR is still open and green, merge it first (§9).
+2. Run the phase's **baseline commands** (listed in the phase doc). Record results at the top of `docs/delivery/progress/phase-<N>.md`. A red baseline outside the phase's scope is noted, not fixed, unless the phase doc says so.
+3. Work happens on short-lived branches cut from `main`, one per pull request (§9): `p<N>/<wp-slug>`, for example `p3/key-vault`. Never commit to `main` directly.
 
 ### 1. Plan
 
@@ -70,22 +69,31 @@ When a round finishes:
 
 ### 7. Review
 
-Spawn `reviewer` and `security-reviewer` (sonnet) **in parallel** on `git diff main...HEAD` (or the previous phase branch). Give them the diff and the phase doc, not your conclusions. Triage each finding: fix (route to owner), reject with a one-line reason, or defer to a later phase in the progress file. Re-run the gate after fixes.
+Spawn `reviewer` and `security-reviewer` (sonnet) **in parallel** on each PR's diff (`git diff main...HEAD`) before opening it; for a small mechanical PR one `reviewer` pass is enough. Give them the diff and the phase doc, not your conclusions. Triage each finding: fix (route to owner), reject with a one-line reason, or defer to a later phase in the progress file. Re-run the gate after fixes.
 
 ### 8. Gate
 
 Every item in the phase's **exit gate** passes, run fresh, by the orchestrator. Paste the summary lines into the progress file. If an item cannot pass for a reason outside the phase, stop and report instead of delivering.
 
-### 9. Deliver
+### 9. Deliver: small PRs, merged when green
 
-1. Commit per WP with Conventional Commits (`feat(agents): …`, `fix(api): …`, `chore(repo): …`). No AI co-author or attribution lines.
-2. Update `CHANGELOG.md` (Unreleased section) and tick the progress file.
-3. Push the branch. Open a pull request with the GitHub MCP (`mcp__github__create_pull_request`): title `Phase <N>: <name>`, body = scope, WP list, gate output, deferred items, how to try it.
-4. Do not merge. The user merges.
+A phase ships as **several small pull requests**, not one. Each PR is one work package, or a few WPs from the same round that only make sense together. Target under ~1,500 changed lines (generated code and lockfiles excluded).
+
+For each PR:
+
+1. Branch `p<N>/<wp-slug>` from an up-to-date `main`. Commit with Conventional Commits (`feat(agents): …`, `fix(api): …`). No AI co-author or attribution lines.
+2. Before pushing, run the WP's tests and the narrow gate locally (`pnpm check` when the WP crosses packages).
+3. Push and open the PR with the GitHub MCP (`mcp__github__create_pull_request`). Title: the Conventional Commit summary. Body: what and why, WP ids, test output, anything deferred.
+4. Wait for **every** CI check to finish (`gh pr checks <n> --watch`). The required gates are the jobs in `.github/workflows/ci.yml` and `security.yml`: contracts drift, TypeScript, Python, Rust, smoke, workflow lint, secret scan, dependency scan, Rust supply chain, SAST and workflow security.
+5. **All green:** squash-merge it yourself with the GitHub MCP (`mcp__github__merge_pull_request`, `merge_method: "squash"`). The squash commit title is the PR title; the message has no AI attribution lines. Delete the branch, `git switch main && git pull`, and cut the next branch from there.
+6. **Any red:** read the failing job's log (`gh run view <id> --log-failed`), fix on the same branch, push again. Never merge red, never skip or weaken a check to get green, never force-push. To pick up newer `main`, merge `main` into the branch rather than rebasing.
+7. Parallel workers in one round may each produce a PR; merge them one at a time, re-running CI after merging `main` into the next one when they touch shared files.
+
+When the phase's last PR is merged: update `CHANGELOG.md` (Unreleased) and the progress file in a final small PR (or with the last WP), and run the phase **exit gate** on `main`.
 
 ### 10. Report
 
-Tell the user: what shipped, gate results with numbers, what was deferred and why, how to try it, and the PR link. Then stop, or start the next phase if the user asked for continuous delivery and the PR is merged.
+Tell the user: what shipped, the merged PR links, gate results with numbers, what was deferred and why, and how to try it. Then start the next phase if the user asked for continuous delivery.
 
 ## Worker brief template
 
@@ -110,9 +118,9 @@ Do not commit.
 
 Stop the loop and report to the user when:
 
-- The gate is still red after the fix and re-scope steps.
+- The gate is still red after the fix and re-scope steps, or a PR's CI is still red after 3 fix pushes.
 - A task needs a decision that changes the architecture or a decision recorded in an ADR (write the question, propose an answer).
-- An action would be destructive beyond the phase's stated deletions, or outward-facing beyond push + PR (publishing, emailing, paid resources).
+- An action would be destructive beyond the phase's stated deletions, or outward-facing beyond push, PR and merging a green PR (publishing, releases, emailing, paid resources, changing repo settings).
 - Token spend for the phase exceeds the budget in the phase doc.
 
 ## Cost controls
