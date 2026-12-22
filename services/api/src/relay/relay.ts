@@ -149,6 +149,7 @@ export class EventRelay {
   private readonly pendingQuestions = new Map<string, ProposedQuestion[]>();
   private purgeTimer: NodeJS.Timeout | undefined;
   private closed = false;
+  private readonly listeners = new Set<(events: readonly RunEvent[]) => void>();
 
   constructor(
     readonly repo: SqliteRepo,
@@ -157,6 +158,12 @@ export class EventRelay {
     this.maxQueue = opts.maxQueue ?? 1000;
     this.maxEventsPerRun = opts.maxEventsPerRun ?? MAX_EVENTS_PER_RUN;
     this.now = opts.now ?? (() => new Date());
+  }
+
+  /** Called synchronously with each batch of newly stored events, after the commit (chat ends its turns here). */
+  addListener(fn: (events: readonly RunEvent[]) => void): () => void {
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
   }
 
   /** Purge periodically; the timer is unref'd and cleared by close(). */
@@ -217,6 +224,15 @@ export class EventRelay {
         this.fanOut(e.runId, e as unknown as StoredEvent);
       } catch (err) {
         console.warn(JSON.stringify({ level: "warn", msg: "event fan-out failed", err: (err as Error).message }));
+      }
+    }
+    if (fresh.length > 0) {
+      for (const fn of this.listeners) {
+        try {
+          fn(fresh);
+        } catch (err) {
+          console.warn(JSON.stringify({ level: "warn", msg: "event listener failed", err: (err as Error).message }));
+        }
       }
     }
     return fresh.length;

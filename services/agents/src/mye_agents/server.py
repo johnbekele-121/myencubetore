@@ -754,6 +754,7 @@ def create_app(
         try:
             yield
         finally:
+            await state.chat_service.aclose()
             tasks = [r.task for r in state.runs.values() if r.active and r.task is not None]
             for t in tasks:
                 t.cancel()
@@ -771,6 +772,8 @@ def create_app(
 
     from mye_profile.app import create_profile_app
 
+    from .chat import chat_routes
+
     routes = [
         Route("/health", health, methods=["GET"]),
         Route("/v1/runs", start_run, methods=["POST"]),
@@ -786,6 +789,7 @@ def create_app(
         Route("/v1/settings/tiers", put_tiers, methods=["PUT"]),
         Route("/v1/settings/limits", put_limits, methods=["PUT"]),
         Route("/v1/settings/search", put_search, methods=["PUT"]),
+        *chat_routes(state),
         Mount("/", app=create_profile_app()),
     ]
     app = Starlette(

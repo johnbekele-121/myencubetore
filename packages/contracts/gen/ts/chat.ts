@@ -12,7 +12,7 @@ export type Id = string;
 export type ChatMode = "chat" | "agent" | "multi" | "nav";
 
 /**
- * Chat turns and sessions (services/chat). Streaming reuses run events (events.schema.json) on GET /v1/runs/{id}/events, where the run id is ChatTurnAccepted.turnId (or runId for multi mode): text.delta {agentId} carries assistant/persona tokens (agentId is a PersonaId, or 'assistant' / 'navigator'); agent.started and agent.done bracket each persona; ui.action carries navigator steps (mode nav); report.patch.proposed and report.version.created appear for multi mode; run.done is the terminal event of every turn and run.error reports failure. No chat-specific event types. Only $defs are used.
+ * Chat turns and sessions (services/chat). Streaming reuses run events (events.schema.json) on GET /v1/runs/{id}/events, where the run id is ChatTurnAccepted.turnId (also returned as runId, in every mode): text.delta {agentId} carries assistant/persona tokens (agentId is a PersonaId, or 'assistant' / 'navigator'); agent.started and agent.done bracket each answering agent; tool.call and tool.result appear in agent and multi modes; ui.action carries navigator steps (mode nav); report.patch.proposed appears in agent and multi modes as a suggestion only (chat never writes the report, so report.version.created never appears); run.done is the terminal event of every turn and run.error reports failure. No chat-specific event types. ChatTurnForward is the internal Node -> Python payload of POST /internal/chat/turns. Only $defs are used.
  */
 export interface Chat {
   [k: string]: unknown | undefined;
@@ -51,7 +51,7 @@ export interface ChatTurnAccepted {
   sessionId: Id;
   turnId: Id;
   /**
-   * Orchestrator run id (multi mode)
+   * Run id for GET /v1/runs/{runId}/events; always equal to turnId
    */
   runId?: string;
 }
@@ -122,4 +122,335 @@ export interface ChatSession {
    * @maxItems 1000
    */
   messages: ChatMessage[];
+}
+/**
+ * Bounded digest of an idea and its latest report, built by Node for the models. Free text in it is untrusted.
+ *
+ * This interface was referenced by `Chat`'s JSON-Schema
+ * via the `definition` "ReportDigest".
+ */
+export interface ReportDigest {
+  ideaRaw?: string;
+  stage: string;
+  report: {
+    version: number;
+    overall?: number;
+    thesis?: string;
+    scenario?: Scenario;
+    gate?: number;
+    /**
+     * @maxItems 200
+     */
+    dimensions?: {
+      key: string;
+      label: string;
+      score: number;
+      owner:
+        | "intake"
+        | "market"
+        | "customer"
+        | "intel"
+        | "compliance"
+        | "tech"
+        | "bizdev"
+        | "cfo"
+        | "redteam"
+        | "founder"
+        | "ic";
+    }[];
+    /**
+     * @maxItems 15
+     */
+    findings?: {
+      id: string;
+      persona:
+        | "intake"
+        | "market"
+        | "customer"
+        | "intel"
+        | "compliance"
+        | "tech"
+        | "bizdev"
+        | "cfo"
+        | "redteam"
+        | "founder"
+        | "ic";
+      dimension?: string;
+      text: string;
+      grounding: "cited" | "graph" | "estimate";
+    }[];
+    findingCount?: number;
+    /**
+     * @maxItems 10
+     */
+    openAssumptions?:
+      | []
+      | [
+          {
+            id: string;
+            text: string;
+          }
+        ]
+      | [
+          {
+            id: string;
+            text: string;
+          },
+          {
+            id: string;
+            text: string;
+          }
+        ]
+      | [
+          {
+            id: string;
+            text: string;
+          },
+          {
+            id: string;
+            text: string;
+          },
+          {
+            id: string;
+            text: string;
+          }
+        ]
+      | [
+          {
+            id: string;
+            text: string;
+          },
+          {
+            id: string;
+            text: string;
+          },
+          {
+            id: string;
+            text: string;
+          },
+          {
+            id: string;
+            text: string;
+          }
+        ]
+      | [
+          {
+            id: string;
+            text: string;
+          },
+          {
+            id: string;
+            text: string;
+          },
+          {
+            id: string;
+            text: string;
+          },
+          {
+            id: string;
+            text: string;
+          },
+          {
+            id: string;
+            text: string;
+          }
+        ]
+      | [
+          {
+            id: string;
+            text: string;
+          },
+          {
+            id: string;
+            text: string;
+          },
+          {
+            id: string;
+            text: string;
+          },
+          {
+            id: string;
+            text: string;
+          },
+          {
+            id: string;
+            text: string;
+          },
+          {
+            id: string;
+            text: string;
+          }
+        ]
+      | [
+          {
+            id: string;
+            text: string;
+          },
+          {
+            id: string;
+            text: string;
+          },
+          {
+            id: string;
+            text: string;
+          },
+          {
+            id: string;
+            text: string;
+          },
+          {
+            id: string;
+            text: string;
+          },
+          {
+            id: string;
+            text: string;
+          },
+          {
+            id: string;
+            text: string;
+          }
+        ]
+      | [
+          {
+            id: string;
+            text: string;
+          },
+          {
+            id: string;
+            text: string;
+          },
+          {
+            id: string;
+            text: string;
+          },
+          {
+            id: string;
+            text: string;
+          },
+          {
+            id: string;
+            text: string;
+          },
+          {
+            id: string;
+            text: string;
+          },
+          {
+            id: string;
+            text: string;
+          },
+          {
+            id: string;
+            text: string;
+          }
+        ]
+      | [
+          {
+            id: string;
+            text: string;
+          },
+          {
+            id: string;
+            text: string;
+          },
+          {
+            id: string;
+            text: string;
+          },
+          {
+            id: string;
+            text: string;
+          },
+          {
+            id: string;
+            text: string;
+          },
+          {
+            id: string;
+            text: string;
+          },
+          {
+            id: string;
+            text: string;
+          },
+          {
+            id: string;
+            text: string;
+          },
+          {
+            id: string;
+            text: string;
+          }
+        ]
+      | [
+          {
+            id: string;
+            text: string;
+          },
+          {
+            id: string;
+            text: string;
+          },
+          {
+            id: string;
+            text: string;
+          },
+          {
+            id: string;
+            text: string;
+          },
+          {
+            id: string;
+            text: string;
+          },
+          {
+            id: string;
+            text: string;
+          },
+          {
+            id: string;
+            text: string;
+          },
+          {
+            id: string;
+            text: string;
+          },
+          {
+            id: string;
+            text: string;
+          },
+          {
+            id: string;
+            text: string;
+          }
+        ];
+  };
+}
+export interface Scenario {
+  /**
+   * ISO 3166-1 alpha-2 launch market
+   */
+  market: string;
+  funding: "bootstrapped" | "angel" | "vc" | "grant";
+}
+/**
+ * Internal Node -> Python body of POST /internal/chat/turns. request.sessionId is always set; context is present when the session is bound to an idea; history holds the latest messages of the session, oldest first.
+ *
+ * This interface was referenced by `Chat`'s JSON-Schema
+ * via the `definition` "ChatTurnForward".
+ */
+export interface ChatTurnForward {
+  turnId: Id;
+  request: ChatTurnRequest & {
+    [k: string]: unknown | undefined;
+  };
+  context?: ReportDigest;
+  /**
+   * @maxItems 12
+   */
+  history?: {
+    role: "user" | "assistant";
+    content: string;
+  }[];
 }
