@@ -1,25 +1,31 @@
-"""Model router: tier -> (BYOK | providers in routing.yaml order), with throttle fallback,
-per-user daily token budget and per-call cost accounting.
+"""Async, model-agnostic router: tier -> [(provider, model)] with backoff, fallback, budget and cost.
 
-Clients are anything exposing `.messages.create(**kwargs)` (anthropic.Anthropic, anthropic.AnthropicBedrock,
-or a test fake). Model ids prefixed "VERIFY:" are unconfirmed and skipped.
+Providers come from `llm.config.from_env` (env vars + routing.yaml defaults). No vendor SDKs; the
+only network code lives in the `llm/` adapters. Keys stay inside `Secret` and are never logged.
 """
 
 from __future__ import annotations
 
+import asyncio
+import dataclasses
 import os
+import random
 from collections import defaultdict
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from pathlib import Path
 from typing import Any, Protocol
 
-import yaml
+from .llm.config import ModelPrice as ModelPrice
+from .llm.config import ProviderConfig, from_env, load_routing, prices
+from .llm.factory import build_provider
+from .llm.provider import AuthError, Provider, ProviderUnavailable, ThrottleError
+from .llm.types import ChatRequest, ChatResponse, Done, StreamEvent, Tier
 
-from . import SERVICE_ROOT
-from .byok import ByokVault
-
-Tier = str
+NO_PROVIDER_HINT = (
+    "no LLM provider configured: set ANTHROPIC_API_KEY, or OPENAI_API_KEY, "
+    "or MYE_LLM_BASE_URL + MYE_LLM_API_KEY + MYE_LLM_MODEL"
+)
 
 
 class BudgetExceeded(RuntimeError):
@@ -30,30 +36,13 @@ class NoProviderAvailable(RuntimeError):
     code = "provider"
 
 
-class ClientFactory(Protocol):
-    def anthropic(self, api_key: str | None) -> Any: ...
-    def bedrock(self, region: str) -> Any: ...
-
-
-class SdkClientFactory:
-    def anthropic(self, api_key: str | None) -> Any:
-        import anthropic
-
-        return anthropic.Anthropic(api_key=api_key) if api_key else anthropic.Anthropic()
-
-    def bedrock(self, region: str) -> Any:
-        import anthropic
-
-        return anthropic.AnthropicBedrock(aws_region=region)
-
-
 class TokenBudget(Protocol):
     def used(self, user_id: str) -> int: ...
     def add(self, user_id: str, tokens: int) -> None: ...
 
 
 class InMemoryBudget:
-    """Per-user, per-UTC-day counter. Production: DynamoDB atomic counter (USER#u / BUDGET#yyyy-mm-dd)."""
+    """Per-user, per-UTC-day counter."""
 
     def __init__(self) -> None:
         self._used: dict[tuple[str, str], int] = defaultdict(int)
@@ -73,92 +62,153 @@ class InMemoryBudget:
 class CallRecord:
     provider: str
     model: str
-    byok: bool
     tokens_in: int
     tokens_out: int
-    cost_usd: float
+    cost_usd: float | None
+    agent_id: str = ""
 
 
 @dataclass
-class Usage:
+class RunUsage:
+    tokens_in: int = 0
+    tokens_out: int = 0
+    cost_usd: float = 0.0
+    cost_known: bool = True
     calls: list[CallRecord] = field(default_factory=list)
 
-    @property
-    def tokens_in(self) -> int:
-        return sum(c.tokens_in for c in self.calls)
 
-    @property
-    def tokens_out(self) -> int:
-        return sum(c.tokens_out for c in self.calls)
-
-    @property
-    def cost_usd(self) -> float:
-        return round(sum(c.cost_usd for c in self.calls), 6)
-
-
-def is_throttle(exc: Exception) -> bool:
-    status = getattr(exc, "status_code", None) or getattr(getattr(exc, "response", None), "status_code", None)
-    if status in (429, 529):
-        return True
-    name = type(exc).__name__
-    code = str(getattr(exc, "response", {}).get("Error", {}).get("Code", "")) if isinstance(
-        getattr(exc, "response", None), dict) else ""
-    return any(k in name or k in code for k in ("RateLimit", "Throttl", "Overloaded", "TooManyRequests"))
-
-
-def load_config(path: Path | None = None) -> dict[str, Any]:
-    path = path or Path(os.environ.get("MYE_ROUTING", SERVICE_ROOT / "routing.yaml"))
-    return yaml.safe_load(path.read_text())
+def _backoff(attempt: int, retry_after: float | None) -> float:
+    if retry_after is not None:
+        return min(max(retry_after, 0.0), 30.0)
+    base = 0.5 * 2**attempt
+    return min(base * random.uniform(0.8, 1.2), 8.0)  # noqa: S311
 
 
 class Router:
-    def __init__(self, config: dict[str, Any], factory: ClientFactory, budget: TokenBudget,
-                 vault: ByokVault | None = None, region: str | None = None) -> None:
-        self.cfg, self.factory, self.budget, self.vault = config, factory, budget, vault
-        self.region = region or os.environ.get("MYE_REGION", "eu-central-1")
-        self.usage: dict[str, Usage] = defaultdict(Usage)  # keyed by run id
+    def __init__(
+        self,
+        providers: list[ProviderConfig],
+        *,
+        routing: Mapping[str, Any],
+        budget: TokenBudget | None = None,
+        factory: Callable[[ProviderConfig], Provider] = build_provider,
+        sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+        max_attempts_per_provider: int = 3,
+    ) -> None:
+        self._configs = list(providers)
+        self._routing = routing
+        self._budget = budget if budget is not None else InMemoryBudget()
+        self._factory = factory
+        self._sleep = sleep
+        self._max_attempts = max(1, max_attempts_per_provider)
+        self._prices = prices(routing)
+        self._instances: dict[str, Provider] = {}
+        self._calls: dict[str, list[CallRecord]] = defaultdict(list)
 
-    def _price(self, model: str, tin: int, tout: int) -> float:
-        p = self.cfg.get("prices", {}).get(model)
-        return 0.0 if not p else (tin * p["in"] + tout * p["out"]) / 1_000_000
+    @classmethod
+    def from_env(
+        cls,
+        env: Mapping[str, str] | None = None,
+        *,
+        routing: Mapping[str, Any] | None = None,
+        budget: TokenBudget | None = None,
+        **kw: Any,
+    ) -> Router:
+        routing = routing if routing is not None else load_routing()
+        env = env if env is not None else os.environ
+        return cls(from_env(env, routing), routing=routing, budget=budget, **kw)
 
-    def candidates(self, tier: Tier, user_id: str) -> list[tuple[str, str, Any, bool]]:
-        """[(provider, model, client, byok)] in try order."""
-        out: list[tuple[str, str, Any, bool]] = []
-        models = self.cfg["models"]
-        if self.vault is not None:
-            key = self.vault.load(user_id, "anthropic")
-            if key:
-                out.append(("anthropic", models["anthropic"][tier], self.factory.anthropic(key), True))
-        for prov in self.cfg["tiers"][tier]["providers"]:
-            model = models.get(prov, {}).get(tier, "")
-            if not model or model.startswith("VERIFY:"):
-                continue
-            client = self.factory.bedrock(self.region) if prov == "bedrock" else self.factory.anthropic(None)
-            out.append((prov, model, client, False))
+    # ---------- selection ----------
+    def candidates(self, tier: Tier) -> list[tuple[ProviderConfig, str]]:
+        out: list[tuple[ProviderConfig, str]] = []
+        for cfg in self._configs:
+            model = cfg.model_for(tier)
+            if model:
+                out.append((cfg, model))
         return out
 
-    def create(self, tier: Tier, user_id: str, run_id: str, **kwargs: Any) -> Any:
-        limit = int(self.cfg.get("budget", {}).get("dailyTokensPerUser", 0))
-        if limit and self.budget.used(user_id) >= limit:
+    def _provider(self, cfg: ProviderConfig) -> Provider:
+        p = self._instances.get(cfg.id)
+        if p is None:
+            p = self._instances[cfg.id] = self._factory(cfg)
+        return p
+
+    def _tier_max(self, tier: Tier) -> int | None:
+        v = (self._routing.get("tiers") or {}).get(tier, {}).get("maxTokens")
+        return int(v) if v else None
+
+    def _limit(self) -> int:
+        return int((self._routing.get("budget") or {}).get("dailyTokensPerUser", 0) or 0)
+
+    # ---------- calls ----------
+    async def stream(
+        self, tier: Tier, req: ChatRequest, *, user_id: str, run_id: str, agent_id: str = ""
+    ) -> AsyncIterator[StreamEvent]:
+        limit = self._limit()
+        if limit > 0 and self._budget.used(user_id) >= limit:
             raise BudgetExceeded(f"daily token budget of {limit} reached")
-        kwargs.setdefault("max_tokens", self.cfg["tiers"][tier].get("maxTokens", 4096))
-        cands = self.candidates(tier, user_id)
+        cands = self.candidates(tier)
         if not cands:
-            raise NoProviderAvailable(f"no configured provider for tier {tier!r}")
+            raise NoProviderAvailable(NO_PROVIDER_HINT)
+        cap = self._tier_max(tier)
+        if cap is not None and req.max_tokens > cap:
+            req = dataclasses.replace(req, max_tokens=cap)
+
         last: Exception | None = None
-        for prov, model, client, byok in cands:
-            try:
-                resp = client.messages.create(model=model, **kwargs)
-            except Exception as e:
-                if is_throttle(e):
+        for cfg, model in cands:
+            provider = self._provider(cfg)
+            for attempt in range(self._max_attempts):
+                started = False
+                try:
+                    async for ev in provider.stream(req, model):
+                        started = True
+                        if isinstance(ev, Done):
+                            self._record(cfg, model, ev.response, user_id, run_id, agent_id)
+                        yield ev
+                    return
+                except AuthError as e:
+                    if started:
+                        raise
                     last = e
-                    continue
-                raise
-            u = getattr(resp, "usage", None)
-            tin, tout = int(getattr(u, "input_tokens", 0) or 0), int(getattr(u, "output_tokens", 0) or 0)
-            self.budget.add(user_id, tin + tout)
-            self.usage[run_id].calls.append(
-                CallRecord(prov, model, byok, tin, tout, self._price(model, tin, tout)))
-            return resp
-        raise NoProviderAvailable(f"all providers throttled for tier {tier!r}") from last
+                    break
+                except (ThrottleError, ProviderUnavailable) as e:
+                    if started:
+                        raise
+                    last = e
+                    if attempt + 1 < self._max_attempts:
+                        await self._sleep(_backoff(attempt, getattr(e, "retry_after", None)))
+        raise NoProviderAvailable(f"all providers failed for tier {tier!r}: {type(last).__name__}") from last
+
+    async def complete(
+        self, tier: Tier, req: ChatRequest, *, user_id: str, run_id: str, agent_id: str = ""
+    ) -> ChatResponse:
+        async for ev in self.stream(tier, req, user_id=user_id, run_id=run_id, agent_id=agent_id):
+            if isinstance(ev, Done):
+                return ev.response
+        raise NoProviderAvailable("stream ended without a Done event")
+
+    # ---------- accounting ----------
+    def _record(
+        self, cfg: ProviderConfig, model: str, resp: ChatResponse, user_id: str, run_id: str, agent_id: str
+    ) -> None:
+        u = resp.usage
+        price = self._prices.get(model)
+        cost = None
+        if price is not None:
+            cost = (u.input_tokens * price.input + u.output_tokens * price.output) / 1_000_000
+        self._budget.add(user_id, u.total)
+        self._calls[run_id].append(CallRecord(cfg.id, model, u.input_tokens, u.output_tokens, cost, agent_id))
+
+    def run_usage(self, run_id: str) -> RunUsage:
+        calls = list(self._calls.get(run_id, []))
+        known = [c.cost_usd for c in calls if c.cost_usd is not None]
+        return RunUsage(
+            tokens_in=sum(c.tokens_in for c in calls),
+            tokens_out=sum(c.tokens_out for c in calls),
+            cost_usd=round(sum(known), 6),
+            cost_known=len(known) == len(calls),
+            calls=calls,
+        )
+
+    def forget(self, run_id: str) -> None:
+        self._calls.pop(run_id, None)
