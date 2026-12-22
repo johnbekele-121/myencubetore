@@ -86,7 +86,6 @@ export async function startPlatform(opts = {}) {
     MYE_AGENTS_PORT: String(agentsPort),
     MYE_AGENTS_URL: agentsUrl,
     MYE_API_URL: nodeUrl,
-    ...(watch ? { MYE_DEV_ORIGIN: webUrl } : {}),
     ...(opts.dbPath ? { MYE_DB_PATH: opts.dbPath } : {}),
   };
 
