@@ -199,3 +199,137 @@ async def test_timeout_and_network_error_messages(tmp_path, monkeypatch, caplog)
     with pytest.raises(FetchError) as e:
         await make(tmp_path, boom).fetch("https://a.test/x")
     assert "secret" not in str(e.value)
+
+
+# ---- review fix round: hardening -----------------------------------------------------------------
+
+import threading  # noqa: E402
+
+from mye_agents.search import fetch as fetch_mod  # noqa: E402
+from mye_agents.search.errors import UNREACHABLE  # noqa: E402
+
+
+async def test_unresolved_and_blocked_share_one_message(tmp_path, monkeypatch):
+    dns(monkeypatch, {"internal.test": ["10.0.0.7"]})
+    msgs = set()
+    for url in ("https://nope.test/", "https://internal.test/", "http://10.0.0.7/", "https://a.test:8443/"):
+        with pytest.raises(FetchError) as e:
+            await make(tmp_path, ok()).fetch(url)
+        msgs.add(str(e.value))
+    assert msgs == {UNREACHABLE} and "10." not in UNREACHABLE and "resolve" not in UNREACHABLE
+
+
+async def test_only_ports_80_and_443(tmp_path, monkeypatch):
+    dns(monkeypatch, {"a.test": ["93.184.216.34"]})
+    for url in ("http://a.test:80/", "https://a.test:443/", "http://a.test/"):
+        assert (await make(tmp_path, ok()).fetch(url))["title"] == "My Page"
+    for url in ("http://a.test:22/", "https://a.test:6379/", "http://a.test:8080/"):
+        with pytest.raises(FetchError, match="blocked"):
+            await make(tmp_path, ok()).fetch(url)
+
+
+async def test_encoded_body_refused_and_identity_requested(tmp_path, monkeypatch):
+    dns(monkeypatch, {"a.test": ["93.184.216.34"]})
+    import gzip
+    bomb = gzip.compress(b"A" * 5_000_000)
+    seen = []
+
+    def h(req):
+        seen.append(req)
+        return httpx.Response(200, content=bomb, headers={"content-type": "text/html",
+                                                           "content-encoding": "gzip"})
+    with pytest.raises(FetchError, match="content encoding"):
+        await make(tmp_path, h).fetch("https://a.test/")
+    assert seen[0].headers["accept-encoding"] == "identity" and seen[0].headers["connection"] == "close"
+
+
+async def test_idna_host_for_resolution_host_header_and_sni(tmp_path, monkeypatch):
+    dns(monkeypatch, {"xn--bcher-kva.test": ["93.184.216.34"]})
+    seen = []
+
+    def h(req):
+        seen.append(req)
+        return httpx.Response(200, content=b"hello", headers={"content-type": "text/plain"})
+    await make(tmp_path, h).fetch("https://bücher.test/x")
+    assert seen[0].headers["host"] == "xn--bcher-kva.test"
+    assert seen[0].extensions["sni_hostname"] == "xn--bcher-kva.test"
+
+
+@pytest.mark.parametrize("url", ["http://[::1", "https://" + "ü" * 70 + ".test/", "http://a.test:99999/",
+                                 "https://[bad/", "http://a b.test/\x00"])
+async def test_malformed_input_is_fetch_error(tmp_path, monkeypatch, url):
+    dns(monkeypatch, {})
+    with pytest.raises(FetchError) as e:
+        await make(tmp_path, ok()).fetch(url)
+    assert len(str(e.value)) < 80
+
+
+async def test_default_client_is_private_no_env_no_keepalive(tmp_path):
+    f = HttpFetcher(PageCache(tmp_path))
+    c = f._http()
+    assert c is f._http() and c._trust_env is False
+    assert c._transport._pool._max_keepalive_connections == 0
+    from mye_agents.llm.http import shared_client
+    assert c is not shared_client()
+    await f.aclose()
+    assert c.is_closed
+
+
+async def test_html_parsing_runs_in_a_thread_with_input_cap(tmp_path, monkeypatch):
+    dns(monkeypatch, {"a.test": ["93.184.216.34"]})
+    seen: list[tuple[str, int]] = []
+    real = fetch_mod.extract_text
+
+    def spy(html):
+        seen.append((threading.current_thread().name, len(html)))
+        return real(html)
+    monkeypatch.setattr(fetch_mod, "extract_text", spy)
+    monkeypatch.setattr(fetch_mod, "_MAX_HTML_CHARS", 500)
+    page = await make(tmp_path, ok(b"<p>" + b"word " * 1000 + b"</p>")).fetch("https://a.test/")
+    assert seen[0][0] != threading.main_thread().name and seen[0][1] == 500
+    assert page["truncated"] == "true"
+
+
+async def test_bom_sniffing_and_truncation_note(tmp_path, monkeypatch):
+    dns(monkeypatch, {"a.test": ["93.184.216.34"]})
+    p = await make(tmp_path, ok(b"\xef\xbb\xbfhello bom", "text/plain")).fetch("https://a.test/1")
+    assert p["text"] == "hello bom" and "truncated" not in p
+    p = await make(tmp_path, ok(b"\xef\xbb\xbf<html><title>T</title><p>sniffed</p></html>", "")).fetch(
+        "https://a.test/2")
+    assert (p["title"], p["text"]) == ("T", "sniffed")
+    p = await make(tmp_path, ok(b"plain words here", "")).fetch("https://a.test/3")
+    assert p["text"] == "plain words here"
+    with pytest.raises(FetchError, match="unsupported content type"):
+        await make(tmp_path, ok(b"%PDF-1.4\x00\x01\x02", "")).fetch("https://a.test/4")
+    big = "café ".encode() * 10
+    p = await make(tmp_path, ok(big, "text/plain"), max_bytes=21).fetch("https://a.test/5")
+    assert p["truncated"] == "true" and "�" not in p["text"]
+    p = await make(tmp_path, ok(b"x" * 500, "text/plain"), max_text_chars=100).fetch("https://a.test/6")
+    assert len(p["text"]) == 100 and p["truncated"] == "true"
+
+
+async def test_cache_ttl_content_type_and_final_url(tmp_path, monkeypatch):
+    dns(monkeypatch, {"a.test": ["93.184.216.34"]})
+    calls = []
+    now = [1_000_000.0]
+    cache = PageCache(tmp_path, clock=lambda: now[0])
+
+    def h(req):
+        calls.append(req)
+        if req.headers["host"] == "a.test" and req.url.path == "/old":
+            return httpx.Response(301, headers={"location": "https://a.test/new"})
+        return httpx.Response(200, content=b"<p>content</p>", headers={"content-type": "text/html"})
+    f = HttpFetcher(cache, httpx.AsyncClient(transport=httpx.MockTransport(h)))
+    p = await f.fetch("https://a.test/old")
+    assert p["finalUrl"] == "https://a.test/new" and p["url"] == "https://a.test/old"
+    n = len(calls)
+    assert await f.fetch("https://a.test/old") == p and len(calls) == n  # hit, final url kept
+    now[0] += 8 * 24 * 3600  # past the 7 day TTL
+    await f.fetch("https://a.test/old")
+    assert len(calls) > n
+    # a cached entry whose stored content type is not allowed is not served
+    cache.put_page("https://a.test/bin", final_url="https://a.test/bin", content_type="application/pdf",
+                   title="", text="secret")
+    n = len(calls)
+    page = await f.fetch("https://a.test/bin")
+    assert page["text"] == "content" and len(calls) == n + 1

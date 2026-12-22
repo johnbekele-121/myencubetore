@@ -8,6 +8,15 @@ header and the `sni_hostname` request extension. httpx/httpcore never resolves t
 rebinding between check and connect cannot change the destination, while TLS still validates the
 certificate against the original hostname (SNI + hostname verification use `sni_hostname`).
 
+Hardening: `Accept-Encoding: identity` is sent and any response with a content-encoding is refused, so
+no decoder ever inflates bytes past the cap (decompression bombs); the body is read raw, counted, and cut at
+`max_bytes`. The default client is private to the fetcher (`trust_env=False`: no proxy env capture; no
+keepalive and `Connection: close`: a connection validated for one host name is never reused for another
+that shares the IP). Hosts are IDNA-encoded for resolution, `Host` and SNI. Only ports 80 and 443 are
+fetched (any scheme); anything else is refused like a blocked host. HTML parsing runs in a worker thread
+on at most `_MAX_HTML_CHARS` characters. Failures to resolve and policy blocks return one uniform message
+(`errors.UNREACHABLE`) so a prompt-injected model cannot probe internal names.
+
 Text: the extracted readable text is capped at `max_text_chars` (default 60k). The same capped text is
 returned and cached, so `cite` (which matches against the returned text) and a cache hit behave identically.
 Cache layout: first line = title, then the text (PageCache stores a single string).
@@ -27,11 +36,12 @@ from urllib.parse import urljoin, urlsplit
 
 import httpx
 
-from ..llm.http import shared_client
 from ..page_cache import PageCache, normalise_url
-from .errors import FetchError
+from .errors import UNREACHABLE, FetchError
 
-_ALLOWED_TYPES = {"text/html", "text/plain", "application/xhtml+xml"}
+_ALLOWED_TYPES = {"text/html", "text/plain", "text/markdown", "application/xhtml+xml"}
+_ALLOWED_PORTS = (80, 443)
+_MAX_HTML_CHARS = 1_500_000
 _SKIP = {"script", "style", "noscript", "svg", "nav", "footer", "header", "aside", "form", "template"}
 _BLOCK = {"p", "div", "br", "li", "ul", "ol", "h1", "h2", "h3", "h4", "h5", "h6", "tr", "table",
           "section", "article", "blockquote", "pre", "main", "dd", "dt", "dl", "figure", "figcaption"}
@@ -120,6 +130,10 @@ def extract_text(html: str) -> tuple[str, str]:
 
 
 def _decode(body: bytes, content_type: str, is_html: bool) -> str:
+    if body.startswith(codecs.BOM_UTF8):
+        return body[3:].decode("utf-8", errors="replace")
+    if body.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+        return body.decode("utf-16", errors="replace")
     charset = None
     m = re.search(r"charset\s*=\s*[\"']?([\w\-:.]+)", content_type, re.I)
     if m:
@@ -128,7 +142,7 @@ def _decode(body: bytes, content_type: str, is_html: bool) -> str:
         mm = _META_CHARSET.search(body[:4096])
         if mm:
             charset = mm.group(1).decode("ascii", "ignore")
-    if charset:
+    if charset and not charset.lower().replace("_", "-").startswith(("utf-7", "utf-16", "utf-32")):
         try:
             codecs.lookup(charset)
             return body.decode(charset, errors="replace")
@@ -137,17 +151,61 @@ def _decode(body: bytes, content_type: str, is_html: bool) -> str:
     return body.decode("utf-8", errors="replace")
 
 
+def _sniff(body: bytes) -> str | None:
+    """Content type for a response without one: html, plain text, or None (binary)."""
+    head = body[:2048]
+    if b"\x00" in head or head.startswith((b"%PDF", b"\x89PNG", b"GIF8", b"\xff\xd8", b"PK\x03\x04")):
+        return None
+    low = head.lstrip(codecs.BOM_UTF8).lstrip().lower()
+    if low.startswith((b"<!doctype html", b"<html", b"<head", b"<body", b"<title", b"<p", b"<div")) \
+            or b"<html" in low:
+        return "text/html"
+    return "text/plain"
+
+
+def _ascii_host(host: str) -> str:
+    """IDNA-encoded (A-label) host; raises UnicodeError for an invalid name."""
+    return host.encode("idna").decode("ascii") if not host.isascii() else host
+
+
+def _is_html(ctype: str) -> bool:
+    return ctype in ("text/html", "application/xhtml+xml")
+
+
+def _plain(decoded: str) -> str:
+    return "\n".join(" ".join(ln.split()) for ln in decoded.splitlines()).strip()
+
+
 class HttpFetcher:
     def __init__(self, page_cache: PageCache, client: httpx.AsyncClient | None = None, *,
                  max_bytes: int = 2_000_000, timeout: float = 15.0, max_text_chars: int = 60_000,
                  user_agent: str = "myencubetore/0.3 (+local)") -> None:
         self._cache = page_cache
         self._client = client
+        self._own: httpx.AsyncClient | None = None
+        self._own_loop: asyncio.AbstractEventLoop | None = None
         self.max_bytes = max_bytes
         self.timeout = timeout
         self.max_text_chars = max_text_chars
         self.user_agent = user_agent
         self._locks: OrderedDict[str, asyncio.Lock] = OrderedDict()
+
+    def _http(self) -> httpx.AsyncClient:
+        """The injected client, else a client private to this fetcher (one per running loop)."""
+        if self._client is not None:
+            return self._client
+        loop = asyncio.get_running_loop()
+        if self._own is None or self._own.is_closed or self._own_loop is not loop:
+            self._own_loop = loop
+            self._own = httpx.AsyncClient(
+                trust_env=False, follow_redirects=False,
+                limits=httpx.Limits(max_connections=16, max_keepalive_connections=0),
+                timeout=httpx.Timeout(connect=10.0, read=self.timeout, write=10.0, pool=10.0))
+        return self._own
+
+    async def aclose(self) -> None:
+        if self._own is not None and not self._own.is_closed:
+            await self._own.aclose()
 
     # -- politeness ---------------------------------------------------------------------------
     def _lock_for(self, host: str) -> asyncio.Lock:
@@ -168,68 +226,94 @@ class HttpFetcher:
             return [str(ip)]
         try:
             infos = await asyncio.get_running_loop().getaddrinfo(host, port, type=socket.SOCK_STREAM)
-        except OSError:
-            raise FetchError("could not resolve host") from None
+        except (OSError, UnicodeError):
+            raise FetchError(UNREACHABLE) from None
         addrs = list(dict.fromkeys(i[4][0] for i in infos))
         if not addrs:
-            raise FetchError("could not resolve host")
+            raise FetchError(UNREACHABLE)
         return addrs
 
     async def _vet(self, url: str) -> tuple[httpx.URL, str, str]:
-        """Validate a URL; returns (pinned URL, original host, vetted ip)."""
+        """Validate a URL; returns (pinned URL, ascii host, vetted ip)."""
         parts = urlsplit(url)
         if parts.scheme not in ("http", "https"):
             raise FetchError("only http and https URLs are allowed")
         if parts.username is not None or parts.password is not None or "@" in parts.netloc:
             raise FetchError("URLs with credentials are not allowed")
-        try:
-            host, port = parts.hostname, parts.port
-        except ValueError:
-            raise FetchError("invalid URL") from None
+        host, port = parts.hostname, parts.port  # ValueError on a bad netloc: caught in fetch()
         if not host:
             raise FetchError("invalid URL")
+        host = _ascii_host(host)
         port = port or (443 if parts.scheme == "https" else 80)
+        if port not in _ALLOWED_PORTS:
+            raise FetchError(UNREACHABLE)
         addrs = await self._resolve(host, port)
         for a in addrs:
             ip = _parse_ip(a)
             if ip is None or _ip_blocked(ip):
-                raise FetchError("blocked: host resolves to a non-public address")
+                raise FetchError(UNREACHABLE)
         pinned = httpx.URL(url).copy_with(host=addrs[0], fragment=None)
         return pinned, host, addrs[0]
 
     # -- fetch --------------------------------------------------------------------------------
+    @staticmethod
+    def _result(url: str, final_url: str, title: str, text: str, truncated: bool, key: str) -> dict[str, str]:
+        out = {"url": url, "title": title, "text": text, "cacheKey": key, "finalUrl": final_url}
+        if truncated:
+            out["truncated"] = "true"
+        return out
+
     async def fetch(self, url: str) -> dict[str, str]:
         if len(url) > 2048:
             raise FetchError("URL too long")
-        cached = await self._cache.aget(url)
-        if cached is not None:
-            title, _, text = cached.partition("\n")
-            return {"url": url, "title": title, "text": text, "cacheKey": self._cache.key(url)}
         try:
+            doc = await self._cache.aget_page(url)
+            if doc is not None and str(doc["content_type"]) in _ALLOWED_TYPES:
+                return self._result(url, str(doc["final_url"]), str(doc["title"]), str(doc["text"]),
+                                    bool(doc.get("truncated")), self._cache.key(url))
             async with asyncio.timeout(self.timeout):
-                title, text = await self._fetch_network(url)
+                final_url, ctype, title, text, truncated = await self._fetch_network(url)
+            key = await self._cache.aput_page(url, final_url=final_url, content_type=ctype, title=title,
+                                              text=text, truncated=truncated)
         except TimeoutError:
             raise FetchError("fetch timed out") from None
         except FetchError:
             raise
+        except httpx.InvalidURL:
+            raise FetchError("invalid URL") from None
         except httpx.HTTPError as e:
             raise FetchError(f"network error ({type(e).__name__})") from None
-        key = await self._cache.aput(url, f"{title.replace(chr(10), ' ')}\n{text}")
-        return {"url": url, "title": title, "text": text, "cacheKey": key}
+        except (ValueError, UnicodeError):
+            raise FetchError("invalid URL") from None
+        return self._result(url, final_url, title, text, truncated, key)
 
-    async def _fetch_network(self, url: str) -> tuple[str, str]:
-        client = self._client or shared_client()
+    async def _read_body(self, resp: httpx.Response) -> tuple[bytes, bool]:
+        """Raw (never decoded) body up to max_bytes; second item: the body was cut."""
+        body = bytearray()
+        if resp.is_stream_consumed:  # in-memory response from a custom transport: bytes already decoded
+            data = resp.content
+            return data[: self.max_bytes], len(data) > self.max_bytes
+        async for chunk in resp.aiter_raw():
+            body += chunk
+            if len(body) > self.max_bytes:
+                del body[self.max_bytes:]
+                return bytes(body), True
+        return bytes(body), False
+
+    async def _fetch_network(self, url: str) -> tuple[str, str, str, str, bool]:
+        client = self._http()
         current = url
         for _ in range(_MAX_REDIRECTS + 1):
             pinned, host, _ip = await self._vet(current)
             parts = urlsplit(current)
-            hostport = host if parts.port is None else f"{host}:{parts.port}"
-            if ":" in host:
-                hostport = f"[{host}]" + (f":{parts.port}" if parts.port else "")
+            hostport = f"[{host}]" if ":" in host else host
+            if parts.port is not None:
+                hostport += f":{parts.port}"
             async with self._lock_for(host.lower()):
                 req = client.build_request(
                     "GET", pinned,
                     headers={"Host": hostport, "User-Agent": self.user_agent,
+                             "Accept-Encoding": "identity", "Connection": "close",
                              "Accept": "text/html,text/plain,application/xhtml+xml;q=0.9,*/*;q=0.1"},
                     extensions={"sni_hostname": host})
                 resp = await client.send(req, stream=True, follow_redirects=False)
@@ -242,27 +326,34 @@ class HttpFetcher:
                         continue
                     if resp.status_code != 200:
                         raise FetchError(f"HTTP {resp.status_code}")
+                    if resp.headers.get("content-encoding", "").strip().lower() not in ("", "identity"):
+                        raise FetchError("unsupported content encoding")
                     ctype = resp.headers.get("content-type", "").split(";")[0].strip().lower()
-                    if ctype not in _ALLOWED_TYPES:
-                        raise FetchError(f"unsupported content type {ctype or 'unknown'}")
-                    body = bytearray()
-                    async for chunk in resp.aiter_bytes():
-                        body += chunk
-                        if len(body) >= self.max_bytes:
-                            del body[self.max_bytes:]
-                            break
+                    if ctype and ctype not in _ALLOWED_TYPES:
+                        raise FetchError(f"unsupported content type {ctype}")
+                    body, truncated = await self._read_body(resp)
                     ct_header = resp.headers.get("content-type", "")
                 finally:
                     await resp.aclose()
-            is_html = ctype != "text/plain"
-            decoded = _decode(bytes(body), ct_header, is_html)
-            if is_html:
-                title, text = extract_text(decoded)
+            if not ctype:
+                sniffed = _sniff(body)
+                if sniffed is None:
+                    raise FetchError("unsupported content type unknown")
+                ctype = sniffed
+            decoded = _decode(body, ct_header, _is_html(ctype))
+            if truncated:
+                decoded = decoded.rstrip("\ufffd")  # a multibyte character cut by the size cap
+            if _is_html(ctype):
+                if len(decoded) > _MAX_HTML_CHARS:
+                    decoded, truncated = decoded[:_MAX_HTML_CHARS], True
+                title, text = await asyncio.to_thread(extract_text, decoded)
             else:
-                title, text = "", "\n".join(" ".join(ln.split()) for ln in decoded.splitlines()).strip()
+                title, text = "", _plain(decoded)
             if not text:
                 raise FetchError("page has no readable text")
-            return title[:300], text[: self.max_text_chars]
+            if len(text) > self.max_text_chars:
+                text, truncated = text[: self.max_text_chars], True
+            return current, ctype, title[:300], text, truncated
         raise FetchError("too many redirects")
 
 

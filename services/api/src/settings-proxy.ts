@@ -7,7 +7,8 @@ import { problem } from "./relay/routes.js";
 
 export const SETTINGS_BODY_LIMIT = 64 * 1024;
 export const SETTINGS_TIMEOUT_MS = 10_000;
-export const SETTINGS_TEST_TIMEOUT_MS = 20_000;
+export const SETTINGS_TEST_TIMEOUT_MS = 25_000; // Python bounds the probe at 18 s
+export const SETTINGS_UPSTREAM_MAX_BYTES = 256 * 1024;
 const ID = /^[a-z0-9-]{2,32}$/;
 const SETTINGS_ID = "https://myencubetore.dev/schemas/settings.schema.json";
 const MAX_REPORTED = 10;
@@ -44,6 +45,32 @@ const noStore = (r: Response): Response => {
 const json = (status: number, body: unknown): Response =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
+/** Reads the upstream body up to the cap; undefined when it is larger. */
+async function readCapped(r: Response): Promise<string | undefined> {
+  const declared = Number(r.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > SETTINGS_UPSTREAM_MAX_BYTES) {
+    await r.body?.cancel().catch(() => {});
+    return undefined;
+  }
+  if (!r.body) return "";
+  const reader = r.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > SETTINGS_UPSTREAM_MAX_BYTES) {
+      await reader.cancel().catch(() => {});
+      return undefined;
+    }
+    chunks.push(value);
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
+
+const invalid = (messages: string[]): Response => noStore(json(422, { error: "invalid request", messages }));
+
 /**
  * Proxies the Python settings API through the single Node origin. Write bodies are validated against the
  * contract $defs first; bodies (which may carry apiKey) are never logged.
@@ -60,11 +87,12 @@ export function settingsProxy(deps: SettingsProxyDeps) {
     if (body !== undefined) headers.set("content-type", "application/json");
     try {
       const r = await doFetch(`${base}${path}`, { method, headers, ...(body !== undefined ? { body } : {}), signal: AbortSignal.timeout(timeoutMs) });
-      const text = await r.text();
-      return noStore(new Response(text, { status: r.status, headers: { "content-type": r.headers.get("content-type") ?? "application/json" } }));
+      const text = await readCapped(r);
+      if (text === undefined) return noStore(json(502, { error: "bad upstream response" }));
+      return noStore(new Response(text, { status: r.status, headers: { "content-type": "application/json" } }));
     } catch (e) {
-      if (e instanceof Error && (e.name === "TimeoutError" || e.name === "AbortError")) return noStore(json(504, { error: "agents_timeout" }));
-      return noStore(json(503, { error: "agents_unavailable" }));
+      if (e instanceof Error && (e.name === "TimeoutError" || e.name === "AbortError")) return noStore(json(504, { error: "agents timeout" }));
+      return noStore(json(503, { error: "agents unavailable" }));
     }
   };
 
@@ -78,18 +106,18 @@ export function settingsProxy(deps: SettingsProxyDeps) {
       raw = await c.req.text();
       parsed = JSON.parse(raw);
     } catch {
-      return noStore(problem(400, "body must be JSON"));
+      return noStore(json(400, { error: "invalid json" }));
     }
     const v = getValidators()[def];
     if (!v(parsed)) {
-      const violations = (v.errors ?? []).slice(0, MAX_REPORTED).map((e) => `${e.instancePath || "/"} ${e.message ?? "invalid"}`.slice(0, 300));
-      return noStore(problem(400, "invalid request", { violations: violations.length ? violations : ["invalid"] }));
+      const messages = (v.errors ?? []).slice(0, MAX_REPORTED).map((e) => `${e.instancePath || "/"} ${e.message ?? "invalid"}`.slice(0, 300));
+      return invalid(messages.length ? messages : ["invalid"]);
     }
     return { body: raw };
   };
   const idOk = (c: Context): string | Response => {
     const id = c.req.param("id") ?? "";
-    return ID.test(id) ? id : noStore(problem(400, "invalid provider id"));
+    return ID.test(id) ? id : invalid(["id: invalid provider id"]);
   };
   const writeRoute = (method: "POST" | "PUT", path: string, def: Def, target: (c: Context) => string | Response) => {
     const handler = async (c: Context) => {
