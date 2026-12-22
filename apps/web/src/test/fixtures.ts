@@ -86,21 +86,24 @@ export const makeReportDiff = (over: Partial<ReportDiff> = {}): ReportDiff => ({
   ideaId: FIXTURE_IDEA_ID,
   from: 1,
   to: 2,
-  overallBefore: 6.1,
-  overallAfter: 6.3,
-  changedDims: ["regulatory"],
-  scoresChanged: [{ key: "regulatory", before: 4.5, after: 4.8 }],
+  overall: { before: 6.1, after: 6.3 },
+  scores: [{ key: "regulatory", label: "Regulatory risk", before: 4.5, after: 4.8 }],
   findingsAdded: [makeFindings()[0] as Finding],
   findingsRemoved: [],
+  assumptionsAdded: [],
+  assumptionsRemoved: [],
+  assumptionsChanged: [],
+  sourcesAdded: [],
+  thesisChanged: false,
   ...over,
 });
 
 export const makePersonaCards = (): PersonaCard[] => [
-  { id: "intake", name: "Intake Analyst", initials: "IA", color: "#3b6ea5", wave: 0, tier: "fast", owns: [], mandate: "Example mandate: structure the raw idea." },
-  { id: "market", name: "Market Analyst", initials: "MA", color: "#2f7d5b", wave: 1, tier: "standard", owns: ["market"], mandate: "Example mandate: size the market." },
-  { id: "customer", name: "Customer Researcher", initials: "CR", color: "#9b5de5", wave: 1, tier: "standard", owns: ["problem", "customer"], mandate: "Example mandate: test the problem." },
-  { id: "compliance", name: "Compliance Counsel", initials: "CC", color: "#b5651d", wave: 2, tier: "deep", owns: ["regulatory"], mandate: "Example mandate: regulatory exposure." },
-  { id: "ic", name: "Investment Committee", initials: "IC", color: "#444444", wave: 4, tier: "deep", owns: [], mandate: "Example mandate: final verdict." },
+  { id: "intake", name: "Intake Analyst", initials: "IA", color: "#3b6ea5", wave: 0, tier: "fast", owns: [], reads: [], mandate: "Example mandate: structure the raw idea." },
+  { id: "market", name: "Market Analyst", initials: "MA", color: "#2f7d5b", wave: 1, tier: "standard", owns: ["market"], reads: [], mandate: "Example mandate: size the market." },
+  { id: "customer", name: "Customer Researcher", initials: "CR", color: "#9b5de5", wave: 1, tier: "standard", owns: ["problem", "customer"], reads: [], mandate: "Example mandate: test the problem." },
+  { id: "compliance", name: "Compliance Counsel", initials: "CC", color: "#b5651d", wave: 2, tier: "deep", owns: ["regulatory"], reads: [], mandate: "Example mandate: regulatory exposure." },
+  { id: "ic", name: "Investment Committee", initials: "IC", color: "#444444", wave: 4, tier: "deep", owns: [], reads: [], mandate: "Example mandate: final verdict." },
 ];
 
 export const makeRunStatus = (over: Partial<RunStatus> = {}): RunStatus => ({

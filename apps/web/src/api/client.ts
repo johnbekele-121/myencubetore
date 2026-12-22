@@ -7,6 +7,7 @@ import type {
   ProviderTestResult,
   ProviderWrite,
   Report,
+  ReportDiff,
   ReportPatch,
   RunStartRequest,
   RunStartResponse,
@@ -16,6 +17,8 @@ import type {
   SearchWrite,
   TierMap,
 } from "@mye/contracts";
+
+export type { ReportDiff };
 
 /* ---------- shapes the API returns that contracts do not (yet) generate ---------- */
 
@@ -67,26 +70,14 @@ export interface PersonaCard {
   id: PersonaId;
   name: string;
   initials: string;
-  color?: string;
+  color: string;
   /** 0..4 */
   wave: number;
   tier: "fast" | "standard" | "deep";
   owns: string[];
+  /** Personas whose dossiers this one reads (earlier waves). */
+  reads: string[];
   mandate: string;
-}
-
-/** GET /v1/reports/:ideaId/diff?from=&to= (computed by the API/engine; the client never diffs). */
-export interface ReportDiff {
-  ideaId: string;
-  from: number;
-  to: number;
-  overallBefore: number;
-  overallAfter: number;
-  /** Dimension keys whose score changed. */
-  changedDims: string[];
-  scoresChanged?: { key: string; before: number; after: number }[];
-  findingsAdded?: Finding[];
-  findingsRemoved?: Finding[];
 }
 
 /** GET /v1/settings. Read payload: no key material, only hasKey/keyLast4. (contracts' `Settings` is an empty $defs holder.) */
