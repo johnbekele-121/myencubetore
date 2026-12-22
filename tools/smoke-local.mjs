@@ -102,10 +102,12 @@ async function settingsSmoke() {
   if (s.chatCallsWithBearer !== s.chatCalls) fail(`${s.chatCalls - s.chatCallsWithBearer} of ${s.chatCalls} chat calls lacked the bearer`);
   const run = await json(await fetch(`${base}/v1/runs/${runId}`), "get run");
   const st = run.status ?? run;
-  if (!(st.tokensIn > 0) || !(st.tokensOut > 0)) fail(`run shows no tokens: in=${st.tokensIn} out=${st.tokensOut}`);
+  const usageIn = st.tokensIn;
+  const usageOut = st.tokensOut;
+  if (!(usageIn > 0) || !(usageOut > 0)) fail(`run shows no usage: in=${usageIn} out=${usageOut}`);
 
   console.log(`timings (ms): ${Object.entries(timings).map(([k, v]) => `${k}=${v}`).join(" ")}`);
-  console.log(`run ${runId} done; report version ${version}; failed personas: none; tokens in=${st.tokensIn} out=${st.tokensOut}`);
+  console.log(`run ${runId} done; report version ${version}; failed personas: none; usage in=${usageIn} out=${usageOut}`);
   console.log(`mock saw: ${JSON.stringify(s.requests)}; auth header names: ${s.authHeaderNames.join(",")}; chat calls ${s.chatCalls} (all with bearer)`);
   console.log("smoke --settings: OK");
 }
