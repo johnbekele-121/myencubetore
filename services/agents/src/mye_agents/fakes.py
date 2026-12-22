@@ -125,7 +125,7 @@ class FakeGraph:
         self._ctx = context or {}
         self._graph = graph or {"userId": "u_example", "version": 1, "nodes": [], "edges": []}
 
-    def context(self, user_id: str) -> dict[str, Any]:
+    def context(self, user_id: str, idea_id: str | None = None) -> dict[str, Any]:
         return self._ctx
 
     def graph(self, user_id: str) -> dict[str, Any]:

@@ -89,11 +89,14 @@ async def cite(ctx: ToolContext, a: dict[str, Any]) -> dict[str, Any]:
     return {"sourceId": src.id}
 
 
-@tool("graph_query", "Read the builder graph. kind=context: tier-filtered capabilities, gaps, capacity and "
-      "derived finance. kind=graph: profile-tier nodes and edges.",
+@tool("graph_query", "Read the builder graph. kind=context: profile-tier nodes, derived finance numbers and, "
+      "when known for this idea, capabilities, gaps and capacity. kind=graph: profile-tier nodes and edges. "
+      "Private and style tiers are never included.",
       {"properties": {"kind": {"enum": ["context", "graph"]}}, "required": ["kind"]})
 async def graph_query(ctx: ToolContext, a: dict[str, Any]) -> dict[str, Any]:
-    return ctx.graph.context(ctx.user_id) if a["kind"] == "context" else ctx.graph.graph(ctx.user_id)
+    if a["kind"] == "context":
+        return await asyncio.to_thread(ctx.graph.context, ctx.user_id, ctx.idea_id)
+    return await asyncio.to_thread(ctx.graph.graph, ctx.user_id)
 
 
 @tool("engine_score", "Score engine. op=overall: weighted overall + gate for the current report. "
