@@ -108,7 +108,7 @@ export type RunEvent = {
     }
   | {
       type: "run.error";
-      code: "budget" | "provider" | "timeout" | "validation" | "internal";
+      code: "budget" | "provider" | "timeout" | "validation" | "internal" | "cancelled";
       message: string;
       [k: string]: unknown | undefined;
     }

@@ -18,4 +18,4 @@ python = ["dep:pyo3", "pyo3/extension-module"]
 [dependencies]
 engine-core.workspace = true
 serde_json.workspace = true
-pyo3 = { version = "0.27", features = ["abi3-py313"], optional = true }
+pyo3 = { version = "0.29", features = ["abi3-py313"], optional = true }

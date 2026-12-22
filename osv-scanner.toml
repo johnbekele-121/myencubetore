@@ -1,0 +1,9 @@
+# osv-scanner config. Known vulnerabilities in pnpm-lock.yaml, uv.lock and Cargo.lock fail the build.
+# To accept an advisory, add an entry and give BOTH a reason and an expiry (ignoreUntil), for example:
+#
+# [[IgnoredVulns]]
+# id = "GHSA-xxxx-xxxx-xxxx"
+# ignoreUntil = 2027-03-31T00:00:00Z
+# reason = "Dev-only path, not reachable; fix needs a major upgrade tracked in #123"
+#
+# No advisories are ignored today.

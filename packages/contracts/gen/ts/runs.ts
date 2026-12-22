@@ -112,7 +112,7 @@ export type RunEvent = {
     }
   | {
       type: "run.error";
-      code: "budget" | "provider" | "timeout" | "validation" | "internal";
+      code: "budget" | "provider" | "timeout" | "validation" | "internal" | "cancelled";
       message: string;
       [k: string]: unknown | undefined;
     }
@@ -225,7 +225,7 @@ export type RunEvent = {
       }
     | {
         type: "run.error";
-        code: "budget" | "provider" | "timeout" | "validation" | "internal";
+        code: "budget" | "provider" | "timeout" | "validation" | "internal" | "cancelled";
         message: string;
         [k: string]: unknown | undefined;
       }
@@ -329,7 +329,7 @@ export interface RunStatus {
   costUsd?: number;
   costKnown?: boolean;
   error?: {
-    code: "budget" | "provider" | "timeout" | "validation" | "internal";
+    code: "budget" | "provider" | "timeout" | "validation" | "internal" | "cancelled";
     message: string;
   };
 }

@@ -1,0 +1,8 @@
+# Semgrep ignores (in addition to the defaults and .gitignore)
+node_modules/
+target/
+.venv/
+prototype/
+.semgrep/
+**/gen/**
+.gitleaks.toml

@@ -1,0 +1,4 @@
+rules:
+  self-repository:
+    # "./.github/actions/setup" is the documented way to reference a composite action in this repo.
+    disable: true

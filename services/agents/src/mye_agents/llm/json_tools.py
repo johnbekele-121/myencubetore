@@ -91,7 +91,8 @@ def _translate_history(messages: list[Message]) -> list[Message]:
         text = "\n\n".join(texts)
         if out and out[-1].role == m.role:  # keep roles alternating after skipped messages
             prev = out[-1].content[0]
-            assert isinstance(prev, TextBlock)
+            if not isinstance(prev, TextBlock):
+                raise TypeError("expected a text block")
             out[-1] = Message(m.role, [TextBlock(f"{prev.text}\n\n{text}")])
         else:
             blocks: list[Block] = [TextBlock(text)]

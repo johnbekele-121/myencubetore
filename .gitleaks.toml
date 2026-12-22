@@ -1,0 +1,26 @@
+# gitleaks config: default ruleset plus precise allowlists for synthetic test fixtures.
+# No path-wide ignores: each entry matches one exact fake value, scoped to the test file that uses it.
+title = "myencubetore gitleaks"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Synthetic AWS access key id used to test the redactor (AWS documentation-style placeholder, not a real key)"
+condition = "AND"
+paths = ['''packages/py-kit/tests/test_redact_events_engine\.py''']
+regexes = ['''AKIAABCDEFGHIJKLMNOP''']
+
+[[allowlists]]
+description = "Synthetic token used by the HTTP sink test"
+condition = "AND"
+paths = ['''services/agents/tests/test_sinks\.py''']
+regexes = ['''tok-synthetic-123''']
+
+[[allowlists]]
+description = "Obviously fake placeholders: fake-token-0000..., sk-ant-api03-FAKE000..."
+regexes = [
+  '''fake-token-0+\w*''',
+  '''sk-ant-api03-FAKE0+\w*''',
+  '''fake-proxy-credential-0+''',
+]
