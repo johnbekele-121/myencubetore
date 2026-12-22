@@ -45,7 +45,8 @@ def test_round_trip_and_last4(vault):
 
 
 def test_short_secret_masks_last4_and_upsert(vault):
-    assert vault.put("u1", "a", "abc") == "****"
+    assert vault.put("u1", "a", "abc") == ""
+    assert vault.put("u1", "b", "abcdefghijk") == ""  # under 12 chars: no hint
     assert vault.put("u1", "a", KEY) == "0000"
     with vault.resolve("u1", "a") as k:
         assert k == KEY
@@ -204,3 +205,17 @@ def test_resolve_registers_secret_for_redaction(vault):
     with vault.resolve("u1", "b") as k:
         assert redact(f"echo {k}") == "echo [REDACTED]"
     assert secret not in redact(f"later {secret}")
+
+
+def test_header_secrets_get_no_hint_and_prefix_ops(vault):
+    vault.put("u1", "provider:p1", KEY)
+    vault.put("u1", "provider:p1:header:x-org", "acme-organisation-0000")
+    vault.put("u1", "provider:p10", KEY)
+    vault.put("u1", "search:key", KEY)
+    assert vault.last4("u1", "provider:p1:header:x-org") == ""
+    assert vault.names("u1", "provider:p1:") == ["provider:p1:header:x-org"]
+    assert vault.delete_prefix("u1", "provider:p1:") == 1
+    vault.delete("u1", "provider:p1")
+    assert vault.names("u1") == ["provider:p10", "search:key"]
+    with pytest.raises(VaultError):
+        vault.delete_prefix("u1", "")

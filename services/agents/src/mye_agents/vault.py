@@ -146,7 +146,8 @@ class Vault:
             raise VaultError("secret value must be 1..4096 characters")
         nonce = secrets.token_bytes(_NONCE_LEN)
         blob = nonce + self._aead.encrypt(nonce, plaintext.encode(), self._aad(user_id, name))
-        last4 = plaintext[-4:] if len(plaintext) >= 8 else "****"
+        # Display hint only for API keys long enough that 4 characters reveal little; never for headers.
+        last4 = plaintext[-4:] if len(plaintext) >= 12 and ":header:" not in name else ""
         self._db.execute(
             "INSERT INTO secrets (user_id, name, blob, last4, updated_at) VALUES (?, ?, ?, ?, ?) "
             "ON CONFLICT(user_id, name) DO UPDATE SET blob=excluded.blob, last4=excluded.last4, "
@@ -165,9 +166,18 @@ class Vault:
         rows = self._db.execute("SELECT last4 FROM secrets WHERE user_id=? AND name=?", (user_id, name))
         return str(rows[0][0]) if rows else None
 
-    def names(self, user_id: str) -> list[str]:
+    def names(self, user_id: str, prefix: str = "") -> list[str]:
         rows = self._db.execute("SELECT name FROM secrets WHERE user_id=? ORDER BY name", (user_id,))
-        return [str(r[0]) for r in rows]
+        return [str(r[0]) for r in rows if str(r[0]).startswith(prefix)]
+
+    def delete_prefix(self, user_id: str, prefix: str) -> int:
+        if not prefix:
+            raise VaultError("delete_prefix needs a non-empty prefix")
+        doomed = self.names(user_id, prefix)
+        with self._db.transaction() as tx:
+            for name in doomed:
+                tx("DELETE FROM secrets WHERE user_id=? AND name=?", (user_id, name))
+        return len(doomed)
 
     @contextmanager
     def resolve(self, user_id: str, name: str) -> Iterator[str]:
