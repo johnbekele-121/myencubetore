@@ -46,7 +46,25 @@ export const MIGRATIONS: readonly string[] = [
    );
    CREATE INDEX events_by_run_seq ON events (run_id, seq);
    CREATE INDEX events_by_ts ON events (ts);`,
-  // 2: chat sessions, turns and messages (services/chat). A turn id doubles as its run id in \`runs\` / \`events\`.
+  // 2: founder Q&A (questions proposed by personas via ask_founder, the founder's answer and the verdict)
+  `CREATE TABLE questions (
+     id TEXT PRIMARY KEY,
+     idea_id TEXT NOT NULL,
+     by_persona TEXT NOT NULL,
+     dimension TEXT NOT NULL,
+     question TEXT NOT NULL,
+     question_key TEXT NOT NULL,
+     why TEXT NOT NULL,
+     rubric_json TEXT NOT NULL,
+     status TEXT NOT NULL,
+     created_at TEXT NOT NULL,
+     answer_json TEXT,
+     UNIQUE (idea_id, by_persona, question_key)
+   );
+   CREATE INDEX questions_by_idea ON questions (idea_id);`,
+  // 3: answer attempts per question (capped by the api)
+  `ALTER TABLE questions ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0;`,
+  // 4: chat sessions, turns and messages (services/chat). A turn id doubles as its run id in \`runs\` / \`events\`.
   `CREATE TABLE IF NOT EXISTS chat_sessions (
      id TEXT PRIMARY KEY,
      user_id TEXT NOT NULL,

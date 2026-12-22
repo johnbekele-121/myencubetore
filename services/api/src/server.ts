@@ -5,6 +5,7 @@ import { serve } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { createChat } from "@mye/chat";
 import { Hono } from "hono";
+import { httpAnswerEvaluator } from "./answers.js";
 import { createApp, type ApiDeps } from "./app.js";
 import { internalTokenFromEnv, LOCAL_USER_ID } from "./auth.js";
 import { SqliteChatStore } from "./chat-store.js";
@@ -137,6 +138,8 @@ export function createServer(deps: ServerDeps) {
       repo: deps.repo,
       engine: deps.engine,
       events: relayPublisher(relay),
+      qa: deps.repo.qa,
+      answers: httpAnswerEvaluator({ agentsUrl: deps.agentsUrl ?? "http://127.0.0.1:4600", internalToken: deps.internalToken, ...(deps.fetch ? { fetch: deps.fetch } : {}) }),
       ...(deps.internalToken ? { internalToken: deps.internalToken } : {}),
       ...deps.api,
     } as ApiDeps),

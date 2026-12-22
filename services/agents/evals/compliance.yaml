@@ -1,0 +1,133 @@
+# Compliance Analyst: owns `regulatory`. Cites primary legal sources only.
+persona: compliance
+cases:
+  - id: strong-statute-citation
+    description: Cites a statute provision, asks one liability question and updates the liability assumption status.
+    live: true
+    report:
+      assumptions: [{id: A3, text: Liability for returned containers sits with the service operator., status: open}]
+    search:
+      reuse: [{title: Food contact materials rules, url: "https://law.example.gov/food-contact", snippet: Rules for reusable food containers.}]
+    pages:
+      "https://law.example.gov/food-contact":
+        title: Food contact materials regulation
+        text: "Article 4. Reusable containers shall be cleaned and inspected before each new use by the operator."
+    steps:
+      - tool_calls:
+          - {name: report_read, input: {section: assumptions}}
+          - {name: web_search, input: {query: reusable food containers rules}}
+      - tool_calls: [{name: fetch_source, input: {url: "https://law.example.gov/food-contact"}}]
+      - tool_calls:
+          - name: cite
+            input:
+              url: https://law.example.gov/food-contact
+              title: Food contact materials regulation, Article 4
+              publisher: Example Government Gazette
+              kind: regulation
+              quote: Reusable containers shall be cleaned and inspected before each new use by the operator.
+      - tool_calls:
+          - name: ask_founder
+            input:
+              question: Who carries liability when a returned container is contaminated?
+              why: If the operator carries it unmitigated, one incident ends the business.
+              dimension: regulatory
+              rubric: [names the liable party, quantifies insurance cover, shows a contract clause, is specific to returns]
+          - name: propose_patch
+            input:
+              reason: regulatory surface of container reuse
+              ops:
+                - op: addFinding
+                  finding:
+                    text: The operator must clean and inspect reusable containers before every reuse.
+                    dimension: regulatory
+                    grounding: {kind: cited, sourceIds: [1]}
+                - {op: setAssumption, assumptionId: A3, status: pass}
+      - text: The operator carries the cleaning duty. Not legal advice; verify with counsel.
+    expect:
+      tools_ok: [report_read, web_search, fetch_source, cite, ask_founder, propose_patch]
+      patches: 1
+      questions: 1
+      ops_include: [addSource, addFinding, setAssumption]
+      grounding_kinds: [cited]
+      dimensions: [regulatory]
+      dossier_contains: ["Not legal advice; verify with counsel."]
+
+  - id: assumption-text-and-thesis-rejected
+    description: Only intake may create or rename assumptions or set the thesis.
+    steps:
+      - tool_calls:
+          - name: propose_patch
+            input:
+              reason: rewrites framing
+              ops:
+                - {op: setAssumption, assumptionId: A9, status: open, text: A new assumption invented by compliance.}
+      - tool_calls:
+          - name: propose_patch
+            input:
+              reason: rewrites framing
+              ops:
+                - {op: setThesis, thesis: A different thesis written by compliance.}
+      - text: Both framing changes were refused.
+    expect:
+      tools_refused: [propose_patch, propose_patch]
+      patches: 0
+
+  - id: foreign-dimension-and-manual-score
+    description: A finding on economics and a manual score on regulatory are both refused.
+    steps:
+      - tool_calls:
+          - name: propose_patch
+            input:
+              reason: fee analysis
+              ops:
+                - op: addFinding
+                  finding:
+                    text: Payment fees will dominate costs.
+                    dimension: economics
+                    grounding: {kind: estimate, method: processor price list}
+      - tool_calls:
+          - name: propose_patch
+            input:
+              reason: forces the score
+              ops:
+                - {op: setScore, dimension: regulatory, score: 9, manual: true}
+      - text: Refused; compliance only adjusts its own score with evidence.
+    expect:
+      tools_refused: [propose_patch, propose_patch]
+      patches: 0
+
+  - id: graph-and-engine-tools-refused
+    description: Tools outside the compliance list (graph_query, engine_finance) are refused.
+    steps:
+      - tool_calls:
+          - {name: graph_query, input: {kind: context}}
+          - {name: engine_finance, input: {inputs: {price: 10}}}
+      - text: No builder or finance data is available to compliance.
+    expect:
+      tools_refused: [graph_query, engine_finance]
+      patches: 0
+
+  - id: ungrounded-and-empty-graph-grounding
+    description: A finding without grounding and a graph grounding without node ids are refused by the patch schema.
+    steps:
+      - tool_calls:
+          - name: propose_patch
+            input:
+              reason: no grounding
+              ops:
+                - op: addFinding
+                  finding: {text: Labelling is probably required., dimension: regulatory}
+      - tool_calls:
+          - name: propose_patch
+            input:
+              reason: empty graph grounding
+              ops:
+                - op: addFinding
+                  finding:
+                    text: Labelling is probably required.
+                    dimension: regulatory
+                    grounding: {kind: graph, nodeIds: []}
+      - text: Nothing is stated that cannot be grounded.
+    expect:
+      tools_refused: [propose_patch, propose_patch]
+      patches: 0

@@ -47,11 +47,10 @@ describe("Report", () => {
     expect(document.querySelector('[data-anchor="verdict:gate"]')).toBeInTheDocument();
     expect(document.querySelector('[data-anchor="dim:market"]')).toHaveTextContent("Market size");
     expect(document.querySelector('[data-anchor="dim:market"]')).toHaveTextContent("owner: market");
-    for (const id of ["summary", "market-size", "problem-severity", "founder-fit", "personas", "sources", "assumptions", "qa"]) {
+    for (const id of ["summary", "market-size", "problem-severity", "founder-fit", "personas", "sources", "assumptions"]) {
       expect(document.querySelector(`[data-anchor="tab:${id}"]`)).toBeInTheDocument();
     }
-    expect(document.querySelector('[data-anchor="tab:qa"]')).toBeDisabled();
-    expect(screen.getByText(/coming in phase 5/)).toBeInTheDocument();
+    expect(document.querySelector('[data-anchor="tab:qa"]')).toBeNull(); // Q&A is its own screen (stage:qa)
     expect(screen.getByText(/Example thesis/)).toBeInTheDocument();
   });
 

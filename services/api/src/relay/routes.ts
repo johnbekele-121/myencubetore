@@ -146,7 +146,10 @@ export function relayRoutes(deps: RelayRoutesDeps) {
           const t = now().toISOString();
           if (!cur) deps.repo.putRun({ id: runId, ideaId: v.value.ideaId, userId, state: "queued", status: {}, createdAt: t, updatedAt: t });
           // The relay may have seen the run's first events before this reply; fix the placeholder idea id.
-          else if (cur.ideaId === "unknown") deps.repo.putRun({ ...cur, ideaId: v.value.ideaId, updatedAt: t });
+          else if (cur.ideaId === "unknown") {
+            deps.repo.putRun({ ...cur, ideaId: v.value.ideaId, updatedAt: t });
+            deps.relay.adoptQuestions(runId, v.value.ideaId); // questions that arrived on run.done before the idea id was known
+          }
         }
       } catch {
         /* non-JSON reply: pass it through untouched */

@@ -221,6 +221,8 @@ def _enforce_ownership(ctx: ToolContext, patch: ReportPatch) -> ReportPatch:
             op = op.model_copy(update={"finding": op.finding.model_copy(update={"persona": pid})})
             authors[op.finding.id] = pid
         elif op.op in ("setScore", "adjustScore"):
+            if op.op == "setScore" and op.manual:
+                raise ToolError("setScore: personas cannot set manual scores; use adjustScore with evidence")
             if op.dimension not in owns:
                 raise ToolError(f"{op.op}: dimension {op.dimension!r} is not owned by {pid}")
         elif op.op == "removeFinding":

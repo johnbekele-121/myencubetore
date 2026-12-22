@@ -606,6 +606,34 @@ def create_app(
             return _json(500, {"error": "persona catalog unavailable"})
         return _json(200, list(catalog))
 
+    async def evaluate_answer_route(request: Request) -> Response:
+        from .answers import AnswerError, EvaluateAnswerRequest, evaluate_answer
+        from .router import BudgetExceeded, NoProviderAvailable
+
+        raw = await _read_body(request)
+        if raw is None:
+            return _json(413, {"error": "body too large"})
+        try:
+            body = EvaluateAnswerRequest.model_validate_json(raw)
+        except ValidationError as e:
+            if any(err["type"] == "json_invalid" for err in e.errors(include_input=False)):
+                return _json(400, {"error": "invalid json"})
+            return _validation_error(e)
+        if state.settings_service is not None or not settings.fake_llm:
+            await state.ensure_settings()
+        try:
+            out = await evaluate_answer(state.get_router(), body, user_id=settings.user_id)
+        except AnswerError as e:
+            return _json(e.status, {"error": str(e)})
+        except BudgetExceeded:
+            return _json(429, {"error": "daily token budget reached"})
+        except NoProviderAvailable:
+            return _json(503, {"error": "no model provider available"})
+        except Exception as e:  # provider failures: type only, never provider text
+            log.warning("answer evaluation failed: %s", type(e).__name__)
+            return _json(502, {"error": "evaluation failed"})
+        return _json(200, out)
+
     # ---------- settings ----------
     def _validation_error(e: ValidationError) -> Response:
         msgs = [
@@ -752,6 +780,7 @@ def create_app(
         Route("/v1/runs/{run_id}", get_run, methods=["GET"]),
         Route("/v1/runs/{run_id}/cancel", cancel_run, methods=["POST"]),
         Route("/v1/personas", list_personas, methods=["GET"]),
+        Route("/internal/answers/evaluate", evaluate_answer_route, methods=["POST"]),
         Route("/v1/settings", get_settings, methods=["GET"]),
         Route("/v1/settings/providers", create_provider, methods=["POST"]),
         Route("/v1/settings/providers/{provider_id}", update_provider, methods=["PUT"]),

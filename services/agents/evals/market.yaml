@@ -1,0 +1,152 @@
+# Market Analyst: owns `market`. Tools: report_read, web_search, fetch_source, cite, engine_score, propose_patch.
+persona: market
+cases:
+  - id: strong-cited-sizing
+    description: Finds a countable unit, cites it, scores with the engine and proposes cited and estimate findings on market.
+    live: true
+    search:
+      offices: [{title: Registered offices by size, url: "https://stats.example.org/offices", snippet: Office counts by headcount band.}]
+    pages:
+      "https://stats.example.org/offices":
+        title: Registered offices by size
+        text: "In 2024 the city registry listed 4,200 offices with fewer than fifty employees."
+    engine:
+      score.overall: {overall: 5.0, gate: 6.5, passed: false}
+    steps:
+      - tool_calls:
+          - {name: report_read, input: {section: all}}
+          - {name: web_search, input: {query: registered offices by size}}
+      - tool_calls: [{name: fetch_source, input: {url: "https://stats.example.org/offices"}}]
+      - tool_calls:
+          - name: cite
+            input:
+              url: https://stats.example.org/offices
+              title: Registered offices by size
+              publisher: City registry
+              kind: government-data
+              quote: 4,200 offices with fewer than fifty employees
+      - tool_calls: [{name: engine_score, input: {op: overall}}]
+      - tool_calls:
+          - name: propose_patch
+            input:
+              reason: bottom-up market sizing
+              ops:
+                - op: addFinding
+                  finding:
+                    text: The city registry lists 4,200 offices with fewer than fifty employees.
+                    dimension: market
+                    grounding: {kind: cited, sourceIds: [1]}
+                - op: addFinding
+                  finding:
+                    text: About one office in ten is a plausible early customer.
+                    dimension: market
+                    grounding: {kind: estimate, method: "serviceable fraction from comparable subscription services"}
+                - {op: adjustScore, dimension: market, delta: 0.5, evidence: countable unit with a public dataset}
+      - text: The launch city has about 4,200 small offices and a plausible serviceable tenth. Demand evidence is still indirect.
+    expect:
+      tools_ok: [report_read, web_search, fetch_source, cite, engine_score, propose_patch]
+      patches: 1
+      findings: 2
+      ops_include: [addSource, addFinding, adjustScore]
+      grounding_kinds: [cited, estimate]
+      dimensions: [market]
+
+  - id: foreign-dimension-rejected
+    description: Findings and scores on dimensions owned by other personas are refused.
+    steps:
+      - tool_calls:
+          - name: propose_patch
+            input:
+              reason: wanders off
+              ops:
+                - op: addFinding
+                  finding:
+                    text: Sales will go through office managers.
+                    dimension: gtm
+                    grounding: {kind: estimate, method: market view}
+      - tool_calls:
+          - name: propose_patch
+            input:
+              reason: wanders off
+              ops:
+                - {op: adjustScore, dimension: competition, delta: -1, evidence: crowded}
+      - text: Both patches were refused because those dimensions belong to other personas.
+    expect:
+      tools_refused: [propose_patch, propose_patch]
+      patches: 0
+
+  - id: forbidden-tools
+    description: graph_query and ask_founder are not in the market tool list.
+    steps:
+      - tool_calls:
+          - {name: graph_query, input: {kind: context}}
+          - name: ask_founder
+            input:
+              question: How many offices will you serve?
+              why: sizing
+              dimension: market
+              rubric: [a number, a source, a test, a named buyer]
+      - text: No further data from tools outside my list.
+    expect:
+      tools_refused: [graph_query, ask_founder]
+      questions: 0
+      patches: 0
+
+  - id: unknown-source-rejected
+    description: A cited finding that references a source id which was never cited is rejected; the estimate fallback is accepted.
+    steps:
+      - tool_calls:
+          - name: propose_patch
+            input:
+              reason: sizing
+              ops:
+                - op: addFinding
+                  finding:
+                    text: The addressable market is four thousand offices.
+                    dimension: market
+                    grounding: {kind: cited, sourceIds: [7]}
+      - tool_calls:
+          - name: propose_patch
+            input:
+              reason: sizing, as an estimate
+              ops:
+                - op: addFinding
+                  finding:
+                    text: The addressable market is roughly four thousand offices.
+                    dimension: market
+                    grounding: {kind: estimate, method: "city directory count by headcount band"}
+      - text: Sizing is an estimate until a dataset is cited.
+    expect:
+      tools_refused: [propose_patch]
+      patches: 1
+      grounding_kinds: [estimate]
+
+  - id: invented-citation-refused
+    description: Citing a URL that was never fetched, or a quote that is not in the page, is refused.
+    pages:
+      "https://stats.example.org/offices":
+        title: Registered offices by size
+        text: "In 2024 the city registry listed 4,200 offices with fewer than fifty employees."
+    steps:
+      - tool_calls:
+          - name: cite
+            input:
+              url: https://stats.example.org/offices
+              title: Registered offices by size
+              publisher: City registry
+              kind: government-data
+              quote: 4,200 offices with fewer than fifty employees
+      - tool_calls: [{name: fetch_source, input: {url: "https://stats.example.org/offices"}}]
+      - tool_calls:
+          - name: cite
+            input:
+              url: https://stats.example.org/offices
+              title: Registered offices by size
+              publisher: City registry
+              kind: government-data
+              quote: 9,900 offices of every size across the region
+      - text: No citation was registered; the numbers stay out of the report.
+    expect:
+      tools_ok: [fetch_source]
+      tools_refused: [cite, cite]
+      patches: 0
