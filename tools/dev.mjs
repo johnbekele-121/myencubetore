@@ -79,11 +79,13 @@ export async function startPlatform(opts = {}) {
 
   // opts.baseEnv replaces process.env as the starting point, so callers can strip variables
   // (e.g. provider keys); opts.env can only add or override.
+  // Shared secret between the two processes; returned to in-process callers (tests, perf), never printed.
+  const internalToken = crypto.randomBytes(32).toString("hex");
   const env = {
     ...(opts.baseEnv ?? process.env),
     ...opts.env,
     MYE_ENV: "local",
-    MYE_INTERNAL_TOKEN: crypto.randomBytes(32).toString("hex"),
+    MYE_INTERNAL_TOKEN: internalToken,
     MYE_PORT: String(nodePort),
     MYE_AGENTS_PORT: String(agentsPort),
     MYE_AGENTS_URL: agentsUrl,
@@ -134,7 +136,7 @@ export async function startPlatform(opts = {}) {
     await stop();
     throw e;
   }
-  return { nodeUrl, agentsUrl, webUrl: children.some((c) => c.name === "web") ? webUrl : undefined, children, startupMs: Date.now() - t0, stop, isStopping: () => stopping };
+  return { nodeUrl, agentsUrl, internalToken, webUrl: children.some((c) => c.name === "web") ? webUrl : undefined, children, startupMs: Date.now() - t0, stop, isStopping: () => stopping };
 }
 
 async function main() {

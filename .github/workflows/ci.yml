@@ -111,6 +111,16 @@ jobs:
         env:
           MYE_FAKE_LLM: "1"
       - run: pnpm smoke:settings
+      - name: perf (report only, never fails the job)
+        run: pnpm perf --no-fail
+        env:
+          MYE_FAKE_LLM: "1"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: perf
+          path: .mye-local/perf.json
+          if-no-files-found: ignore
+          retention-days: 14
       - run: pnpm --filter @mye/web build
       - run: pnpm --filter @mye/web exec playwright install --with-deps chromium
       - run: pnpm --filter @mye/web e2e
