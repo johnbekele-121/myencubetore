@@ -1,11 +1,5 @@
-import { Hono } from "hono";
-
-/**
- * Chat shell mounted by the Node server under /v1/chat. Placeholder until phase 5
- * (chat turns over SSE, mode router: chat, agent, multi, nav, computer).
- */
-export function createChatApp() {
-  const app = new Hono();
-  app.get("/v1/chat/health", (c) => c.json({ ok: true }));
-  return app;
-}
+export { createChat, createChatApp, STALE_TURN_MS, type Chat, type ChatDeps } from "./app.js";
+export { reportDigest, type IdeaContext } from "./context.js";
+export { answersFromEvents, MAX_MESSAGE_CONTENT, type StoredEventLike } from "./finalize.js";
+export { InMemoryChatStore, type ChatStore, type SessionRec, type TurnRec, type TurnState } from "./store.js";
+export { checkTurnRequest, PERSONA_IDS } from "./validate.js";

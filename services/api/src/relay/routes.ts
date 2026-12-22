@@ -192,5 +192,6 @@ export function relayRoutes(deps: RelayRoutesDeps) {
 
 /** RunStatus-shaped view of a stored run, used when Python no longer knows it. */
 function statusOf(r: ReturnType<SqliteRepo["getRun"]> & object) {
-  return { runId: r.id, ideaId: r.ideaId, state: r.state, startedAt: r.createdAt, ...r.status };
+  const { kind: _kind, sessionId: _sessionId, ...status } = r.status; // chat bookkeeping is not part of RunStatus
+  return { runId: r.id, ideaId: r.ideaId, state: r.state, startedAt: r.createdAt, ...status };
 }

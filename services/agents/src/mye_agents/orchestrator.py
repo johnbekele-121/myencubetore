@@ -69,6 +69,9 @@ class _Stop(Exception):
         self.message = message
 
 
+WaveStop = _Stop  # public name for callers of run_wave (chat)
+
+
 class Pipeline:
     def __init__(self, *, router: Any, publisher: Any, sink: Any, tools: ToolDeps, max_concurrency: int = 5,
                  loop_factory: Callable[..., Any] | None = None,
@@ -138,6 +141,50 @@ class Pipeline:
                 output_tokens=sum(r.usage.output_tokens for r in result.results.values()),
             )
 
+    async def run_wave(
+        self, req: RunRequest, wave_ids: list[str], snap: dict[str, Any], base: int,
+        dossiers: dict[str, str], sem: asyncio.Semaphore | None = None,
+    ) -> dict[str, AgentResult]:
+        """Run `wave_ids` concurrently (bounded by `sem`) against one frozen report snapshot (isolation) and
+        return their results by persona id. Budget / provider stops raise `_Stop`; other unexpected errors
+        propagate. Does not apply patches: that is the caller's decision (runs apply them, chat does not)."""
+        sem = sem if sem is not None else asyncio.Semaphore(self.max_concurrency)
+        make_loop = self.loop_factory or (lambda router, publisher: AgentLoop(router, publisher))
+
+        async def run_one(pid: str, snap: dict[str, Any] = snap, base: int = base) -> AgentResult:
+            ctx = ToolContext(
+                run_id=req.run_id, idea_id=req.idea_id, user_id=req.user_id, persona_id=pid,
+                base_version=base, publisher=self.publisher, engine=self.tools.engine,
+                search=self.tools.search, fetcher=self.tools.fetcher,
+                reports=SnapshotReader(snap), graph=self.tools.graph,
+                owns=tuple(self.personas[pid].spec.owns))
+            inputs = AgentInputs(
+                run_id=req.run_id, idea_id=req.idea_id, user_id=req.user_id, raw_idea=req.raw_idea,
+                scenario=req.scenario, base_version=base, dossiers=dict(dossiers))
+            async with sem:
+                loop = make_loop(self.router, self.publisher)
+                return await loop.run(self.personas[pid], inputs, ctx)
+
+        tasks = {pid: asyncio.ensure_future(run_one(pid)) for pid in wave_ids}
+        try:
+            await asyncio.wait(tasks.values(), return_when=asyncio.FIRST_EXCEPTION)
+        finally:
+            pending = [t for t in tasks.values() if not t.done()]
+            for t in pending:
+                t.cancel()
+            if pending:
+                await asyncio.gather(*pending, return_exceptions=True)
+        errors = [t.exception() for t in tasks.values() if not t.cancelled() and t.exception()]
+        for exc in errors:
+            if isinstance(exc, BudgetExceeded):
+                raise _Stop("budget", str(exc)[:200])
+        for exc in errors:
+            if isinstance(exc, NoProviderAvailable):
+                raise _Stop("provider", "no model provider available")
+        if errors:
+            raise errors[0]  # type: ignore[misc]
+        return {pid: tasks[pid].result() for pid in wave_ids}
+
     async def _execute(
         self, req: RunRequest, plan: list[list[str]], skeleton: dict[str, Any], result: RunResult
     ) -> None:
@@ -150,46 +197,11 @@ class Pipeline:
         result.version = view.version
         sem = asyncio.Semaphore(self.max_concurrency)
         dossiers: dict[str, str] = {}
-        make_loop = self.loop_factory or (lambda router, publisher: AgentLoop(router, publisher))
 
         for wave_no, wave_ids in enumerate(plan, start=1):
             snap = view.snapshot()
             base = view.version
-
-            async def run_one(pid: str, snap: dict[str, Any] = snap, base: int = base) -> AgentResult:
-                ctx = ToolContext(
-                    run_id=req.run_id, idea_id=req.idea_id, user_id=req.user_id, persona_id=pid,
-                    base_version=base, publisher=self.publisher, engine=self.tools.engine,
-                    search=self.tools.search, fetcher=self.tools.fetcher,
-                    reports=SnapshotReader(snap), graph=self.tools.graph,
-                    owns=tuple(self.personas[pid].spec.owns))
-                inputs = AgentInputs(
-                    run_id=req.run_id, idea_id=req.idea_id, user_id=req.user_id, raw_idea=req.raw_idea,
-                    scenario=req.scenario, base_version=base, dossiers=dict(dossiers))
-                async with sem:
-                    loop = make_loop(self.router, self.publisher)
-                    return await loop.run(self.personas[pid], inputs, ctx)
-
-            tasks = {pid: asyncio.ensure_future(run_one(pid)) for pid in wave_ids}
-            try:
-                await asyncio.wait(tasks.values(), return_when=asyncio.FIRST_EXCEPTION)
-            finally:
-                pending = [t for t in tasks.values() if not t.done()]
-                for t in pending:
-                    t.cancel()
-                if pending:
-                    await asyncio.gather(*pending, return_exceptions=True)
-            errors = [t.exception() for t in tasks.values() if not t.cancelled() and t.exception()]
-            for exc in errors:
-                if isinstance(exc, BudgetExceeded):
-                    raise _Stop("budget", str(exc)[:200])
-            for exc in errors:
-                if isinstance(exc, NoProviderAvailable):
-                    raise _Stop("provider", "no model provider available")
-            if errors:
-                raise errors[0]  # type: ignore[misc]
-
-            wave_results = {pid: tasks[pid].result() for pid in wave_ids}
+            wave_results = await self.run_wave(req, wave_ids, snap, base, dossiers, sem)
             for pid in wave_ids:
                 r = wave_results[pid]
                 result.results[pid] = r

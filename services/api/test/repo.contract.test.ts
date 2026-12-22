@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
+import { MIGRATIONS } from "../src/db/migrations.js";
 import { ConflictError, InMemoryRepo, type Repo } from "../src/repo.js";
 import { SqliteRepo, type StoredEvent } from "../src/repo-sqlite.js";
 import type { Idea, StoredVersion } from "../src/types.js";
@@ -161,7 +162,7 @@ describe("SqliteRepo specifics", () => {
       expect(await b.getIdea("u1", "shiftplate")).toMatchObject({ currentVersion: 1 });
       expect(await b.getVersion("shiftplate", 1)).toEqual(ver(1));
       expect(b.eventsSince("run1", 0)).toHaveLength(1);
-      expect((b.db.prepare("SELECT count(*) AS c FROM schema_migrations").get() as { c: number }).c).toBe(1);
+      expect((b.db.prepare("SELECT count(*) AS c FROM schema_migrations").get() as { c: number }).c).toBe(MIGRATIONS.length);
       expect(b.db.pragma("journal_mode", { simple: true })).toBe("wal");
       b.close();
     });

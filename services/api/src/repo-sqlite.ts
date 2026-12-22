@@ -133,9 +133,11 @@ export class SqliteRepo implements Repo {
     return r ? { id: r.id, ideaId: r.idea_id, userId: r.user_id, state: r.state, status: JSON.parse(r.status_json), createdAt: r.created_at, updatedAt: r.updated_at } : null;
   }
 
-  /** Newest first. */
+  /** Newest first. Chat turns (status.kind = "chat") are not runs of the idea and are left out. */
   listRunsForIdea(userId: string, ideaId: string, limit = 50): RunRecord[] {
-    const rows = this.q("SELECT * FROM runs WHERE user_id = ? AND idea_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?").all(userId, ideaId, limit) as {
+    const rows = this.q(
+      "SELECT * FROM runs WHERE user_id = ? AND idea_id = ? AND COALESCE(json_extract(status_json, '$.kind'), '') <> 'chat' ORDER BY created_at DESC, rowid DESC LIMIT ?",
+    ).all(userId, ideaId, limit) as {
       id: string; idea_id: string; user_id: string; state: string; status_json: string; created_at: string; updated_at: string;
     }[];
     return rows.map((r) => ({ id: r.id, ideaId: r.idea_id, userId: r.user_id, state: r.state, status: JSON.parse(r.status_json), createdAt: r.created_at, updatedAt: r.updated_at }));
