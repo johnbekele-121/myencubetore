@@ -202,13 +202,15 @@ class HttpApiSink:
         raise AssertionError("unreachable")  # pragma: no cover
 
     async def ensure_idea(self, idea_id: str, raw: str) -> None:
-        """Create the idea only if it does not exist (POST /v1/ideas overwrites and would reset it)."""
+        """Create the idea only if it does not exist; a concurrent create (409) counts as success."""
         resp = await self._send("GET", f"/v1/ideas/{idea_id}")
         if resp.status_code == 200:
             return
         if resp.status_code != 404:
             raise RuntimeError(f"cannot read idea: {resp.status_code} {self._message(resp)}")
         resp = await self._send("POST", "/v1/ideas", {"id": idea_id, "raw": raw})
+        if resp.status_code == 409:
+            return
         if resp.status_code >= 400:
             raise RuntimeError(f"create idea failed: {resp.status_code} {self._message(resp)}")
 

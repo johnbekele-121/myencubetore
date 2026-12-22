@@ -289,3 +289,16 @@ async def test_bundle_rejects_unknown_dimension_and_textless_assumption():
     assert not r1.ok and "unknown dimension" in r1.error
     assert not r2.ok and not r3.ok and "needs text" in r3.error
     assert s.view.version == 1
+
+
+async def test_http_ensure_idea_treats_concurrent_create_as_success():
+    calls = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        calls.append((req.method, req.url.path))
+        if req.method == "GET":
+            return httpx.Response(404, json={"error": "idea not found"})
+        return httpx.Response(409, json={"error": "idea exists"})
+
+    await make(handler).ensure_idea("idea-abc", "Surplus restaurant meals for night-shift workers")
+    assert calls == [("GET", "/v1/ideas/idea-abc"), ("POST", "/v1/ideas")]
