@@ -133,6 +133,14 @@ export class SqliteRepo implements Repo {
     return r ? { id: r.id, ideaId: r.idea_id, userId: r.user_id, state: r.state, status: JSON.parse(r.status_json), createdAt: r.created_at, updatedAt: r.updated_at } : null;
   }
 
+  /** Newest first. */
+  listRunsForIdea(userId: string, ideaId: string, limit = 50): RunRecord[] {
+    const rows = this.q("SELECT * FROM runs WHERE user_id = ? AND idea_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?").all(userId, ideaId, limit) as {
+      id: string; idea_id: string; user_id: string; state: string; status_json: string; created_at: string; updated_at: string;
+    }[];
+    return rows.map((r) => ({ id: r.id, ideaId: r.idea_id, userId: r.user_id, state: r.state, status: JSON.parse(r.status_json), createdAt: r.created_at, updatedAt: r.updated_at }));
+  }
+
   /** Idempotent on (runId, seq). Returns the number of newly stored events. */
   appendEvents(runId: string, events: readonly StoredEvent[]): number {
     const ins = this.q("INSERT OR IGNORE INTO events (run_id, seq, ts, type, json) VALUES (?, ?, ?, ?, ?)");

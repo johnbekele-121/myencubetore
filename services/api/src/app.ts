@@ -1,8 +1,9 @@
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
-import type { Report, ReportPatch } from "@mye/contracts";
+import type { Report, ReportDiff, ReportPatch } from "@mye/contracts";
 import { API_SEQ_BASE, Sequencer, type Publisher } from "@mye/events";
 import type { AnswerEvaluator } from "./answers.js";
+import { diffReports } from "./diff.js";
 import { EngineError, type EngineClient } from "./engine.js";
 import { groundingViolations } from "./grounding.js";
 import { isInternal, LOCAL_USER_ID } from "./auth.js";
@@ -116,6 +117,31 @@ export function createApp(deps: ApiDeps) {
     const stored = Number.isInteger(v) && v > 0 ? await deps.repo.getVersion(idea.id, v) : null;
     if (!stored) throw new HTTPException(404, { message: `version ${raw} not found` });
     return c.json(stored);
+  });
+
+  app.get("/reports/:ideaId/diff", async (c) => {
+    const idea = await ideaOr404(c.get("userId"), c.req.param("ideaId"));
+    const parse = (name: string): number | null => {
+      const raw = c.req.query(name);
+      return raw !== undefined && /^[0-9]+$/.test(raw) && Number(raw) > 0 && Number.isSafeInteger(Number(raw)) ? Number(raw) : null;
+    };
+    const from = parse("from");
+    const to = parse("to");
+    const bad: string[] = [];
+    if (from === null) bad.push("from must be a positive integer");
+    if (to === null) bad.push("to must be a positive integer");
+    if (from !== null && from === to) bad.push("from and to must differ");
+    if (from === null || to === null || bad.length) throw new Rejection(422, `invalid diff request: ${bad.join("; ")}`, bad);
+    const [a, b] = await Promise.all([deps.repo.getVersion(idea.id, from), deps.repo.getVersion(idea.id, to)]);
+    if (!a) throw new HTTPException(404, { message: `version ${from} not found` });
+    if (!b) throw new HTTPException(404, { message: `version ${to} not found` });
+    const diff: ReportDiff = {
+      ideaId: idea.id,
+      from,
+      to,
+      ...diffReports({ report: a.report, overall: a.summary.overall }, { report: b.report, overall: b.summary.overall }),
+    };
+    return c.json(diff);
   });
 
   /** Version 1 is written once by the pipeline (system author). Later versions only via patches. */

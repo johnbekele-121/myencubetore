@@ -8,6 +8,7 @@ import { Hono } from "hono";
 import { createApp, type ApiDeps } from "./app.js";
 import { internalTokenFromEnv } from "./auth.js";
 import { agentsUrlFromEnv, dbPathFromEnv, engineFromEnv, portFromEnv, repoFromEnv, webDistFromEnv } from "./config.js";
+import { personasProxy } from "./personas-proxy.js";
 import { settingsProxy } from "./settings-proxy.js";
 import { localGuard, v1BodyLimit } from "./guard.js";
 import { EventRelay, problem, relayPublisher, relayRoutes } from "./relay/index.js";
@@ -70,6 +71,14 @@ export function createServer(deps: ServerDeps) {
   app.route(
     "/",
     settingsProxy({
+      agentsUrl: deps.agentsUrl ?? "http://127.0.0.1:4600",
+      internalToken: deps.internalToken,
+      ...(deps.fetch ? { fetch: deps.fetch } : {}),
+    }),
+  );
+  app.route(
+    "/",
+    personasProxy({
       agentsUrl: deps.agentsUrl ?? "http://127.0.0.1:4600",
       internalToken: deps.internalToken,
       ...(deps.fetch ? { fetch: deps.fetch } : {}),

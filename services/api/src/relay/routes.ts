@@ -9,11 +9,14 @@ import { EventValidationError, RunEventCapError, RunTerminalError, type EventRel
 export const MAX_EVENT_BODY_BYTES = 2 * 1024 * 1024;
 export const MAX_SSE_SUBSCRIBERS = 64;
 export const MAX_SSE_LIFETIME_MS = 30 * 60_000;
+const IDEA_ID = /^[a-z0-9-]{3,64}$/;
 const RUN_ID = /^[A-Za-z0-9_.-]{1,128}$/;
 
 export interface RelayRoutesDeps {
   relay: EventRelay;
   repo: SqliteRepo;
+  /** Ownership check for the idea behind a run list. Default: repo.getIdea. */
+  ideaExists?: (userId: string, ideaId: string) => Promise<boolean>;
   internalToken: string | undefined;
   /** Base URL of the Python agents server. */
   agentsUrl: string;
@@ -41,6 +44,7 @@ export function relayRoutes(deps: RelayRoutesDeps) {
   const now = deps.now ?? (() => new Date());
   const heartbeatMs = deps.heartbeatMs ?? 15_000;
   const userId = deps.userId ?? LOCAL_USER_ID;
+  const ideaExists = deps.ideaExists ?? (async (u: string, i: string) => (await deps.repo.getIdea(u, i)) !== null);
   const maxSubscribers = deps.maxSubscribers ?? MAX_SSE_SUBSCRIBERS;
   const maxStreamMs = deps.maxStreamMs ?? MAX_SSE_LIFETIME_MS;
 
@@ -150,6 +154,18 @@ export function relayRoutes(deps: RelayRoutesDeps) {
       return new Response(text, { status: r.status, headers: { "content-type": r.headers.get("content-type") ?? "application/json" } });
     }
     return passthrough(r);
+  });
+
+  app.get("/v1/runs", async (c) => {
+    const ideaId = c.req.query("ideaId");
+    if (ideaId === undefined || !IDEA_ID.test(ideaId)) {
+      return new Response(JSON.stringify({ error: "invalid request", messages: ["ideaId: required, ^[a-z0-9-]{3,64}$"] }), {
+        status: 422,
+        headers: { "content-type": "application/json" },
+      });
+    }
+    if (!(await ideaExists(userId, ideaId))) return problem(404, "idea not found");
+    return c.json(deps.repo.listRunsForIdea(userId, ideaId, 50).map(statusOf));
   });
 
   app.get("/v1/runs/:runId", async (c) => {
