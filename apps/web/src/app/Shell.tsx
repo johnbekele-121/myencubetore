@@ -108,7 +108,7 @@ export function Shell() {
       {chatLoaded ? (
         <aside id="chat-dock" className="chat-dock" aria-label="Chat" hidden={!chatOpen}>
           <Suspense fallback={<Spinner label="Loading chat" />}>
-            <ChatPanel ideaId={routeIdea} onClose={() => setChatOpen(false)} />
+            <ChatPanel ideaId={routeIdea} open={chatOpen} onRequestOpen={() => setChatOpen(true)} onClose={() => setChatOpen(false)} />
           </Suspense>
         </aside>
       ) : null}

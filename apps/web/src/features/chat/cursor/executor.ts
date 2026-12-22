@@ -2,6 +2,7 @@
 // Pure DOM + hooks (no React) so it is testable. Order per step: find anchor -> scroll -> move cursor -> highlight
 // -> (confirm when requiresConfirm) -> act. Nothing is acted on before the user allows a requiresConfirm step.
 import { isAnchor, type UiAction } from "@mye/contracts";
+import { anchorWrites, isRefusedAnchor } from "../../../anchors/writes";
 
 /** Hard cap on steps per turn. */
 export const MAX_STEPS = 12;
@@ -144,6 +145,10 @@ export async function runSteps(actions: readonly UiAction[], hooks: ExecutorHook
       report(a, "skipped", "invalid anchor");
       continue;
     }
+    if (isRefusedAnchor(a.anchor)) {
+      report(a, "skipped", "chat controls are not automated");
+      continue;
+    }
     hooks.onStep(a.step, "running");
     const el = await findAnchor(root, a.anchor, t.waitMs, signal, sleep);
     if (signal.aborted) {
@@ -165,7 +170,8 @@ export async function runSteps(actions: readonly UiAction[], hooks: ExecutorHook
         report(a, "stopped");
         continue;
       }
-      if (a.requiresConfirm === true) {
+      // the server flag is not trusted on its own: writes always need the user's click
+      if (a.requiresConfirm === true || anchorWrites(a.anchor, a.kind)) {
         hooks.onStep(a.step, "confirm");
         const allowed = await hooks.confirm(a, signal);
         if (signal.aborted) {

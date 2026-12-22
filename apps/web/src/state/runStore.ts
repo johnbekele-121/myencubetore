@@ -12,7 +12,7 @@ export const MAX_TOOL_CALLS = 50;
 export const MAX_PATCHES = 50;
 export const MAX_VERSIONS = 50;
 /** Navigator steps kept per run (chat nav mode). */
-export const MAX_ACTIONS = 20;
+export const MAX_ACTIONS = 12; // = executor MAX_STEPS
 
 export type PersonaStatus = "queued" | "running" | "done" | "failed";
 

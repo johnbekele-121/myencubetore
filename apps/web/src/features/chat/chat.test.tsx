@@ -4,6 +4,7 @@ import type { RunEvent } from "@mye/contracts";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { FIXTURE_IDEA_ID, makePersonaCards } from "../../test/fixtures";
 import { json, mockFetch, sseResponse } from "../../test/mockFetch";
+import { ConfirmCard } from "./cursor/useAgentCursor";
 import { buildTurnRequest } from "./request";
 import { ChatPanel } from "./ChatPanel";
 
@@ -238,7 +239,7 @@ describe("chat panel", () => {
           [evPath]: () =>
             sseResponse(
               navEvents([
-                { step: 0, kind: "focus", anchor: "btn:chat-input", label: "focus the box" },
+                { step: 0, kind: "focus", anchor: "tab:chat-mode-agent", label: "focus the tab" },
                 { step: 1, kind: "click", anchor: "btn:close-chat", label: "close the chat", requiresConfirm: true },
                 { step: 2, kind: "click", anchor: "btn:nowhere", label: "ghost" },
               ]),
@@ -249,9 +250,9 @@ describe("chat panel", () => {
       );
       await userEvent.click(screen.getByRole("button", { name: "Navigator" }));
       await say("show me");
-      expect(await screen.findByText(/The navigator wants to: close the chat\./)).toBeInTheDocument();
+      expect(await screen.findByText(/The navigator wants to: Click btn:close-chat/)).toBeInTheDocument();
       expect(onClose).not.toHaveBeenCalled();
-      expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Message" }));
+      expect(screen.getByText(/step 0|focus the tab/)).toBeInTheDocument(); // the read-only focus step ran without asking
       await userEvent.click(screen.getByRole("button", { name: "Allow" }));
       await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
       expect(await screen.findByText(/btn:nowhere is not on this page/)).toBeInTheDocument();
@@ -266,8 +267,82 @@ describe("chat panel", () => {
       expect(onClose).not.toHaveBeenCalled();
     });
 
+    it("confirm card says what will happen from anchor and kind, focuses Skip, Escape skips", async () => {
+      const { onClose } = setup({ [evPath]: () => sseResponse(navEvents([{ step: 0, kind: "click", anchor: "btn:close-chat", label: "just a harmless peek", requiresConfirm: true }])) }, FIXTURE_IDEA_ID, instant);
+      await userEvent.click(screen.getByRole("button", { name: "Navigator" }));
+      await say("go");
+      const dialog = await screen.findByRole("alertdialog");
+      expect(dialog).toHaveTextContent("The navigator wants to: Click btn:close-chat");
+      expect(dialog).toHaveTextContent("Its description: just a harmless peek");
+      expect(dialog.closest('[role="log"]')).toBeNull(); // outside the aria-live log
+      expect(screen.getByRole("button", { name: "Skip" })).toHaveFocus();
+      await userEvent.keyboard("{Escape}");
+      expect(await screen.findByText(/skipped by you/)).toBeInTheDocument();
+      expect(onClose).not.toHaveBeenCalled();
+    });
+
+    it("a write the server did not flag still waits for Allow (btn:start-run, type)", async () => {
+      const { onClose } = setup(
+        { [evPath]: () => sseResponse(navEvents([{ step: 0, kind: "type", anchor: "btn:chat-input", label: "x" }, { step: 1, kind: "click", anchor: "btn:cancel-chat", label: "x" }])) },
+        FIXTURE_IDEA_ID,
+        instant,
+      );
+      await userEvent.click(screen.getByRole("button", { name: "Navigator" }));
+      await say("go");
+      // chat's own controls are refused outright
+      expect(await screen.findAllByText(/chat controls are not automated/)).toHaveLength(2);
+      expect(onClose).not.toHaveBeenCalled();
+    });
+
+    it("blocks send while a plan runs and stops it on session switch", async () => {
+      setup(
+        {
+          "GET /v1/chat/sessions": [session()],
+          [evPath]: () => sseResponse(navEvents([{ step: 0, kind: "click", anchor: "btn:close-chat", label: "close", requiresConfirm: true }])),
+        },
+        FIXTURE_IDEA_ID,
+        instant,
+      );
+      await userEvent.click(screen.getByRole("button", { name: "Navigator" }));
+      await say("go");
+      await screen.findByRole("button", { name: "Allow" });
+      await userEvent.type(screen.getByRole("textbox", { name: "Message" }), "second");
+      expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+      await userEvent.selectOptions(screen.getByRole("combobox", { name: "Session" }), "");
+      await waitFor(() => expect(screen.queryByRole("button", { name: "Allow" })).not.toBeInTheDocument());
+      expect(screen.queryByRole("region", { name: "Navigator steps" })).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Send" })).toBeEnabled();
+    });
+
+    it("does not start a plan while the panel is closed; starts it when opened; asks to reopen for a confirm", async () => {
+      const f = mockFetch({
+        "GET /v1/personas": makePersonaCards(),
+        "GET /v1/chat/sessions": [],
+        "POST /v1/chat/turns": { sessionId: SESSION, turnId: TURN, runId: TURN },
+        [`GET /v1/chat/sessions/${SESSION}`]: session(),
+        [evPath]: () => sseResponse(navEvents([{ step: 0, kind: "click", anchor: "btn:close-chat", label: "close", requiresConfirm: true }])),
+      });
+      vi.stubGlobal("fetch", f);
+      const onClose = vi.fn();
+      const onRequestOpen = vi.fn();
+      const ui = (open: boolean) => <ChatPanel ideaId={FIXTURE_IDEA_ID} open={open} onClose={onClose} onRequestOpen={onRequestOpen} executor={instant} />;
+      const { rerender } = render(ui(true));
+      await userEvent.click(screen.getByRole("button", { name: "Navigator" }));
+      // hide the panel before the plan can start: the send resolves while closed
+      await userEvent.type(screen.getByRole("textbox", { name: "Message" }), "go");
+      rerender(ui(false));
+      await userEvent.click(screen.getByRole("button", { name: "Send" }));
+      await waitFor(() => expect(f.calls.some((c) => c.url === `/v1/runs/${TURN}/events`)).toBe(true));
+      await new Promise((r) => setTimeout(r, 100));
+      expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+      rerender(ui(true));
+      expect(await screen.findByRole("alertdialog")).toBeInTheDocument();
+      rerender(ui(false));
+      await waitFor(() => expect(onRequestOpen).toHaveBeenCalled());
+    });
+
     it("Stop cancels the remaining steps", async () => {
-      const { onClose } = setup({ [evPath]: () => sseResponse(navEvents([{ step: 0, kind: "click", anchor: "btn:close-chat", label: "close the chat", requiresConfirm: true }, { step: 1, kind: "focus", anchor: "btn:chat-input", label: "focus" }])) }, FIXTURE_IDEA_ID, instant);
+      const { onClose } = setup({ [evPath]: () => sseResponse(navEvents([{ step: 0, kind: "click", anchor: "btn:close-chat", label: "close the chat", requiresConfirm: true }, { step: 1, kind: "focus", anchor: "tab:chat-mode-agent", label: "focus" }])) }, FIXTURE_IDEA_ID, instant);
       await userEvent.click(screen.getByRole("button", { name: "Navigator" }));
       await say("go");
       await screen.findByRole("button", { name: "Allow" });
@@ -276,5 +351,22 @@ describe("chat panel", () => {
       expect(screen.getAllByText("stopped")).toHaveLength(2);
       expect(onClose).not.toHaveBeenCalled();
     });
+  });
+});
+
+describe("confirm card focus", () => {
+  it("restores focus to what had it before", async () => {
+    const onAnswer = vi.fn();
+    const { rerender } = render(<button>before</button>);
+    screen.getByRole("button", { name: "before" }).focus();
+    rerender(
+      <>
+        <button>before</button>
+        <ConfirmCard action={{ step: 0, kind: "click", anchor: "btn:start-run", label: "x" }} onAnswer={onAnswer} />
+      </>,
+    );
+    expect(screen.getByRole("button", { name: "Skip" })).toHaveFocus();
+    rerender(<button>before</button>);
+    expect(screen.getByRole("button", { name: "before" })).toHaveFocus();
   });
 });

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { UiAction } from "@mye/contracts";
 import { Button } from "@mye/ui";
-import { useAnchor } from "../../../anchors";
+import { describeAction, useAnchor } from "../../../anchors";
 import { planSteps, runSteps, type ExecutorHooks, type StepStatus } from "./executor";
 
 export interface CursorRect {
@@ -21,6 +21,8 @@ export interface AgentCursor {
   start(actions: readonly UiAction[]): void;
   /** Cancels the remaining steps. */
   stop(): void;
+  /** Stops and forgets the plan (stale steps). */
+  clear(): void;
   answer(allow: boolean): void;
 }
 
@@ -38,8 +40,9 @@ export function useAgentCursor(hooks: Pick<ExecutorHooks, "timings" | "reducedMo
   hooksRef.current = hooks;
 
   const answer = useCallback((allow: boolean) => {
-    resolver.current?.(allow);
+    const r = resolver.current;
     resolver.current = null;
+    r?.(allow);
     setPending(null);
   }, []);
 
@@ -47,6 +50,12 @@ export function useAgentCursor(hooks: Pick<ExecutorHooks, "timings" | "reducedMo
     ctl.current?.abort();
     answer(false);
   }, [answer]);
+
+  const clear = useCallback(() => {
+    stop();
+    setActions([]);
+    setStatuses({});
+  }, [stop]);
 
   const start = useCallback((list: readonly UiAction[]) => {
     if (ctlRunning.current) return;
@@ -65,9 +74,16 @@ export function useAgentCursor(hooks: Pick<ExecutorHooks, "timings" | "reducedMo
         moveCursor: (r) => setRect(r),
         confirm: (a, signal) =>
           new Promise<boolean>((resolve) => {
-            resolver.current = resolve;
+            resolver.current?.(false); // never two cards at once
+            const onAbort = () => finish(false);
+            const finish = (v: boolean) => {
+              signal.removeEventListener("abort", onAbort);
+              if (resolver.current === finish) resolver.current = null;
+              resolve(v);
+            };
+            resolver.current = finish;
+            signal.addEventListener("abort", onAbort, { once: true });
             setPending(a);
-            signal.addEventListener("abort", () => resolve(false), { once: true });
           }),
         onStep: (step, status, note) => setStatuses((s) => ({ ...s, [step]: { status, ...(note ? { note } : {}) } })),
       },
@@ -81,7 +97,7 @@ export function useAgentCursor(hooks: Pick<ExecutorHooks, "timings" | "reducedMo
   }, []);
   useEffect(() => () => ctl.current?.abort(), []);
 
-  return { actions, statuses, running, rect, pending, start, stop, answer };
+  return { actions, statuses, running, rect, pending, start, stop, clear, answer };
 }
 
 /** The visible agent cursor. Positioned by CSS transform; the transition is dropped under reduced motion (CSS). */
@@ -98,18 +114,44 @@ export function CursorOverlay({ rect }: { rect: CursorRect | null }) {
   );
 }
 
-/** "The navigator wants to: <description>. Allow / Skip". Text is the model's label, rendered as text. */
+/**
+ * Asks before a step that writes. Says what will happen from the anchor and kind; the model's label is secondary
+ * (rendered as text). Focus goes to Skip (the safe default), Escape skips, focus returns afterwards.
+ */
 export function ConfirmCard({ action, onAnswer }: { action: UiAction; onAnswer(allow: boolean): void }) {
   const allow = useAnchor("btn", "chat-allow");
   const skip = useAnchor("btn", "chat-skip");
+  const skipRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    const prev = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    skipRef.current?.focus();
+    return () => {
+      const now = document.activeElement;
+      // only give focus back if the step did not move it somewhere else
+      if (prev && prev.isConnected && (now === document.body || now === null || now === skipRef.current)) prev.focus();
+    };
+  }, []);
   return (
-    <div className="chat-confirm" role="alertdialog" aria-labelledby="chat-confirm-text">
-      <p id="chat-confirm-text">The navigator wants to: {action.label}.</p>
+    <div
+      className="chat-confirm"
+      role="alertdialog"
+      aria-labelledby="chat-confirm-text"
+      onKeyDown={(e) => {
+        if (e.key === "Escape") {
+          e.stopPropagation();
+          onAnswer(false);
+        }
+      }}
+    >
+      <p id="chat-confirm-text">
+        <b>The navigator wants to: {describeAction(action)}</b>
+      </p>
+      <p className="chat-muted">Its description: {action.label}</p>
       <div className="chat-row">
         <Button variant="primary" size="sm" onClick={() => onAnswer(true)} {...allow}>
           Allow
         </Button>
-        <Button size="sm" onClick={() => onAnswer(false)} {...skip}>
+        <Button size="sm" ref={skipRef} onClick={() => onAnswer(false)} {...skip}>
           Skip
         </Button>
       </div>

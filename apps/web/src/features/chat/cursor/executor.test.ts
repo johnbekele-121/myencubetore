@@ -1,5 +1,6 @@
 import type { UiAction } from "@mye/contracts";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { anchorWrites } from "../../../anchors/writes";
 import { MAX_STEPS, planSteps, runSteps, type ExecutorHooks, type StepStatus } from "./executor";
 
 const instant = async () => {};
@@ -114,9 +115,9 @@ describe("executor", () => {
     const danger = vi.fn();
     const safe = vi.fn();
     el("button", "btn:danger", (b) => b.addEventListener("click", danger));
-    el("button", "btn:safe", (b) => b.addEventListener("click", safe));
+    el("button", "btn:show-change", (b) => b.addEventListener("click", safe));
     const h = harness({ confirm: async () => false });
-    const res = await runSteps([act(0, "click", "btn:danger", { requiresConfirm: true }), act(1, "click", "btn:safe")], h.hooks, new AbortController().signal);
+    const res = await runSteps([act(0, "click", "btn:danger", { requiresConfirm: true }), act(1, "click", "btn:show-change")], h.hooks, new AbortController().signal);
     expect(res.map((r) => r.status)).toEqual(["skipped", "done"]);
     expect(danger).not.toHaveBeenCalled();
     expect(safe).toHaveBeenCalledOnce();
@@ -125,12 +126,12 @@ describe("executor", () => {
   it("stop cancels the remaining steps, including a pending confirm", async () => {
     const a = vi.fn();
     const b = vi.fn();
-    el("button", "btn:a", (x) => x.addEventListener("click", a));
+    el("button", "btn:new-idea", (x) => x.addEventListener("click", a));
     el("button", "btn:b", (x) => x.addEventListener("click", b));
-    el("button", "btn:c", (x) => x.addEventListener("click", b));
+    el("button", "btn:show-change", (x) => x.addEventListener("click", b));
     const ctl = new AbortController();
     const h = harness({ confirm: (_a, signal) => new Promise<boolean>((r) => signal.addEventListener("abort", () => r(false))) });
-    const p = runSteps([act(0, "click", "btn:a"), act(1, "click", "btn:b", { requiresConfirm: true }), act(2, "click", "btn:c")], h.hooks, ctl.signal);
+    const p = runSteps([act(0, "click", "btn:new-idea"), act(1, "click", "btn:b", { requiresConfirm: true }), act(2, "click", "btn:show-change")], h.hooks, ctl.signal);
     await vi.waitFor(() => expect(h.final()[1]).toBe("confirm"));
     ctl.abort();
     const res = await p;
@@ -172,5 +173,49 @@ describe("executor", () => {
     expect(plan).toHaveLength(MAX_STEPS);
     expect(plan.map((a) => a.step)).toEqual(Array.from({ length: MAX_STEPS }, (_, i) => i));
     expect(plan[5]!.anchor).toBe("btn:x");
+  });
+
+  it("treats writes as needing Allow even when the server did not flag them", async () => {
+    const start = vi.fn();
+    const submit = vi.fn();
+    const field = el("input", "qa-input:q1");
+    el("button", "btn:start-run", (b) => b.addEventListener("click", start));
+    el("button", "qa-submit:x", (b) => b.addEventListener("click", submit));
+    const asked: string[] = [];
+    const h = harness({ confirm: async (a) => (asked.push(a.anchor), false) });
+    const res = await runSteps(
+      [act(0, "click", "btn:start-run", { requiresConfirm: false }), act(1, "click", "qa-submit:x"), act(2, "type", "qa-input:q1", { text: "hi" })],
+      h.hooks,
+      new AbortController().signal,
+    );
+    expect(asked).toEqual(["btn:start-run", "qa-submit:x", "qa-input:q1"]);
+    expect(res.map((r) => r.status)).toEqual(["skipped", "skipped", "skipped"]);
+    expect(start).not.toHaveBeenCalled();
+    expect(submit).not.toHaveBeenCalled();
+    expect(field.value).toBe("");
+  });
+
+  it("runs read-only navigation without asking", async () => {
+    const clicked = vi.fn();
+    el("a", "stage:report", (a) => a.addEventListener("click", clicked));
+    const confirm = vi.fn(async () => false);
+    const res = await runSteps([act(0, "navigate", "stage:report")], harness({ confirm }).hooks, new AbortController().signal);
+    expect(res[0]!.status).toBe("done");
+    expect(confirm).not.toHaveBeenCalled();
+  });
+
+  it("refuses chat's own controls", async () => {
+    const clicked = vi.fn();
+    el("button", "btn:chat-allow", (b) => b.addEventListener("click", clicked));
+    const res = await runSteps([act(0, "click", "btn:chat-allow", { requiresConfirm: true })], harness().hooks, new AbortController().signal);
+    expect(res[0]!.status).toBe("skipped");
+    expect(clicked).not.toHaveBeenCalled();
+  });
+
+  it("anchorWrites allowlist", () => {
+    for (const [a, k] of [["stage:report", "navigate"], ["tab:settings", "click"], ["btn:new-idea", "click"], ["btn:show-change", "click"], ["btn:edit-score-market", "click"], ["btn:merge-facts", "click"], ["btn:open-chat", "click"], ["dim:market", "focus"], ["kpi:overall", "focus"], ["finding:market:1", "click"], ["source:1", "click"], ["persona:market", "click"], ["qa:q1", "click"]] as const)
+      expect(anchorWrites(a, k), `${a} ${k}`).toBe(false);
+    for (const [a, k] of [["btn:start-run", "click"], ["btn:approve-prototype", "click"], ["btn:save-settings", "click"], ["qa-submit:x", "click"], ["qa-input:x", "type"], ["btn:new-idea", "type"], ["stage:report", "select"], ["bogus", "click"]] as const)
+      expect(anchorWrites(a, k), `${a} ${k}`).toBe(true);
   });
 });

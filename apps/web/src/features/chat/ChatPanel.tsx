@@ -24,6 +24,9 @@ interface Turn {
 export interface ChatPanelProps {
   ideaId: string | undefined;
   onClose(): void;
+  /** Panel is visible. Plans only start while open; a pending confirm asks to be shown. Default true. */
+  open?: boolean;
+  onRequestOpen?(): void;
   /** Test seam: executor timings. */
   executor?: Pick<ExecutorHooks, "timings" | "reducedMotion" | "sleep">;
 }
@@ -64,12 +67,11 @@ function StepList({ cursor }: { cursor: ReturnType<typeof useAgentCursor> }) {
           );
         })}
       </ol>
-      {cursor.pending ? <ConfirmCard action={cursor.pending} onAnswer={cursor.answer} /> : null}
     </section>
   );
 }
 
-export function ChatPanel({ ideaId, onClose, executor }: ChatPanelProps) {
+export function ChatPanel({ ideaId, onClose, open = true, onRequestOpen, executor }: ChatPanelProps) {
   const routeScope = scopeOf(ideaId);
   const [sessions, setSessions] = useState<Record<string, string>>({});
   const [turn, setTurn] = useState<Turn | null>(null);
@@ -143,18 +145,41 @@ export function ChatPanel({ ideaId, onClose, executor }: ChatPanelProps) {
   // navigator steps run once the turn is done (steps arrive over SSE, reordered by seq)
   const started = useRef<string | null>(null);
   useEffect(() => {
-    if (!turn || turn.mode !== "nav" || run.phase !== "done" || run.actions.length === 0 || started.current === turn.turnId) return;
+    if (!open || !turn || turn.mode !== "nav" || run.phase !== "done" || run.actions.length === 0 || started.current === turn.turnId) return;
     started.current = turn.turnId;
     cursor.start(run.actions);
   }, [turn, run.phase, run.actions, cursor]);
 
+  // a confirm must be seen: bring the panel back if it was closed mid-plan
+  const needsConfirm = cursor.pending !== null;
+  useEffect(() => {
+    if (needsConfirm && !open) onRequestOpen?.();
+  }, [needsConfirm, open, onRequestOpen]);
+
+  // scope change: a plan for another idea stops; a finished turn's suggestions and steps are stale
+  const prevScope = useRef(routeScope);
+  useEffect(() => {
+    if (prevScope.current === routeScope) return;
+    prevScope.current = routeScope;
+    if (cursor.running) {
+      // the navigator moving around (e.g. to the workspace) is part of its plan; landing on another idea is not
+      if (routeScope !== "" && routeScope !== turn?.scope) cursor.stop();
+      return;
+    }
+    if (turn?.settled) {
+      setTurn(null);
+      cursor.clear();
+    }
+  }, [routeScope]); // eslint-disable-line react-hooks/exhaustive-deps
+
   /* ---- actions ---- */
   const send = async () => {
     const message = text.trim();
-    if (!message || message.length > MAX_MESSAGE_CHARS || active || posting) return;
+    if (!message || message.length > MAX_MESSAGE_CHARS || active || posting || cursor.running) return;
     setPosting(true);
     setSendError(undefined);
     setCancelError(undefined);
+    cursor.clear();
     try {
       const accepted = await api.chat.turn(buildTurnRequest({ mode, message, ideaId, sessionId: sessions[routeScope], persona, personas: multi }));
       const isNew = sessions[routeScope] !== accepted.sessionId;
@@ -181,6 +206,7 @@ export function ChatPanel({ ideaId, onClose, executor }: ChatPanelProps) {
 
   const pickSession = (id: string) => {
     if (active) return;
+    cursor.clear();
     setTurn(null);
     setSessions((s) => {
       const next = { ...s };
@@ -193,7 +219,7 @@ export function ChatPanel({ ideaId, onClose, executor }: ChatPanelProps) {
   const toggleMulti = (id: string) => setMulti((m) => (m.includes(id) ? m.filter((x) => x !== id) : [...m, id]));
 
   const tooLong = text.length > MAX_MESSAGE_CHARS;
-  const canSend = text.trim().length > 0 && !tooLong && !active && !posting;
+  const canSend = text.trim().length > 0 && !tooLong && !active && !posting && !cursor.running;
   const live = turn && !turn.settled ? turn : null;
   const patches = turn ? run.patches : [];
   const inputAnchor = useAnchor("btn", "chat-input");
@@ -280,6 +306,7 @@ export function ChatPanel({ ideaId, onClose, executor }: ChatPanelProps) {
         <Suggestions patches={patches} cards={cards} />
         <StepList cursor={cursor} />
       </div>
+      {cursor.pending ? <ConfirmCard action={cursor.pending} onAnswer={cursor.answer} /> : null}
 
       <footer className="chat-compose">
         {sendError ? (
