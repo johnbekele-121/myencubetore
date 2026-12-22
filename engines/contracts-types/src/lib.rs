@@ -198,6 +198,11 @@ pub enum Op {
     SetAssumption {
         assumption_id: String,
         status: AssumptionStatus,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        text: Option<String>,
+    },
+    SetThesis {
+        thesis: String,
     },
     SetScore {
         dimension: String,
@@ -446,6 +451,8 @@ mod tests {
             "reason": "Mark A4 after founder answer",
             "ops": [
                 {"op": "setAssumption", "assumptionId": "A4", "status": "pass"},
+                {"op": "setAssumption", "assumptionId": "A5", "status": "open", "text": "Fee is negotiable"},
+                {"op": "setThesis", "thesis": "A sharper thesis statement."},
                 {"op": "removeFinding", "findingId": "finding:x:0"},
                 {"op": "setScore", "dimension": "regulatory", "score": 6.0, "manual": true},
                 {"op": "adjustScore", "dimension": "gtm", "delta": 0.5, "evidence": "Q&A q5 convincing"},
