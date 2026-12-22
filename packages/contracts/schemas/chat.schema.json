@@ -1,0 +1,58 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://myencubetore.dev/schemas/chat.schema.json",
+  "title": "Chat",
+  "description": "Chat turns and sessions (services/chat). Streaming reuses run events (events.schema.json) on GET /v1/runs/{id}/events, where the run id is ChatTurnAccepted.turnId (or runId for multi mode): text.delta {agentId} carries assistant/persona tokens (agentId is a PersonaId, or 'assistant' / 'navigator'); agent.started and agent.done bracket each persona; ui.action carries navigator steps (mode nav); report.patch.proposed and report.version.created appear for multi mode; run.done is the terminal event of every turn and run.error reports failure. No chat-specific event types. Only $defs are used.",
+  "$defs": {
+    "Id": { "type": "string", "pattern": "^[A-Za-z0-9_.:-]{1,64}$" },
+    "ChatMode": { "enum": ["chat", "agent", "multi", "nav"] },
+    "ChatTurnRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["mode", "message"],
+      "properties": {
+        "sessionId": { "$ref": "#/$defs/Id" },
+        "ideaId": { "type": "string", "pattern": "^[a-z0-9-]{3,64}$" },
+        "mode": { "$ref": "#/$defs/ChatMode" },
+        "personaIds": { "type": "array", "uniqueItems": true, "maxItems": 11, "items": { "$ref": "report.schema.json#/$defs/PersonaId" } },
+        "message": { "type": "string", "minLength": 1, "maxLength": 4000 }
+      }
+    },
+    "ChatTurnAccepted": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sessionId", "turnId"],
+      "properties": {
+        "sessionId": { "$ref": "#/$defs/Id" },
+        "turnId": { "$ref": "#/$defs/Id" },
+        "runId": { "type": "string", "description": "Orchestrator run id (multi mode)" }
+      }
+    },
+    "ChatMessage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "sessionId", "role", "mode", "content", "createdAt"],
+      "properties": {
+        "id": { "$ref": "#/$defs/Id" },
+        "sessionId": { "$ref": "#/$defs/Id" },
+        "role": { "enum": ["user", "assistant", "persona", "navigator"] },
+        "personaId": { "$ref": "report.schema.json#/$defs/PersonaId" },
+        "mode": { "$ref": "#/$defs/ChatMode" },
+        "content": { "type": "string", "maxLength": 20000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "actions": { "type": "array", "maxItems": 20, "items": { "$ref": "ui-action.schema.json" } }
+      }
+    },
+    "ChatSession": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "createdAt", "messages"],
+      "properties": {
+        "id": { "$ref": "#/$defs/Id" },
+        "ideaId": { "type": "string", "pattern": "^[a-z0-9-]{3,64}$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "messages": { "type": "array", "maxItems": 1000, "items": { "$ref": "#/$defs/ChatMessage" } }
+      }
+    }
+  }
+}

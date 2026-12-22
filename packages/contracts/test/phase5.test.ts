@@ -1,0 +1,117 @@
+import Ajv2020 from "ajv/dist/2020.js";
+import addFormats from "ajv-formats";
+import { describe, expect, it } from "vitest";
+import { schemas } from "../src/schemas.js";
+
+const ajv = new Ajv2020({ strict: false, allErrors: true });
+addFormats(ajv);
+for (const s of Object.values(schemas)) ajv.addSchema(s);
+
+const check = (schema: { $id: string }, def: string, v: unknown) => {
+  const fn = ajv.getSchema(`${schema.$id}#/$defs/${def}`);
+  if (!fn) throw new Error(`no def ${def}`);
+  return fn(v);
+};
+const NOW = "2026-01-01T00:00:00.000Z";
+const rubric = ["a?", "b?", "c?", "d?"];
+const question = {
+  id: "q-1", ideaId: "demo-idea", by: "cfo", dimension: "unit economics", question: "What is CAC?",
+  why: "Unverified", rubric, status: "open", createdAt: NOW,
+};
+const verdict = {
+  questionId: "q-1",
+  checks: rubric.map((c) => ({ check: c, passed: true, note: "ok" })),
+  verdict: "accepted", summary: "Good", patchVersion: 2,
+};
+
+describe("qa schema", () => {
+  it("accepts a question with an answered verdict", () => {
+    const q = { ...question, status: "accepted", answer: { answer: "About 40", answeredAt: NOW, verdict } };
+    expect(check(schemas.qa, "Question", q)).toBe(true);
+    expect(check(schemas.qa, "QuestionList", { ideaId: "demo-idea", questions: [q] })).toBe(true);
+    expect(check(schemas.qa, "AnswerRequest", { questionId: "q-1", answer: "x" })).toBe(true);
+    expect(check(schemas.qa, "ProposedQuestion", { by: "cfo", dimension: "d", question: "q", why: "w", rubric })).toBe(true);
+  });
+  it("rejects a 3-item rubric, empty answer, bad status", () => {
+    expect(check(schemas.qa, "Question", { ...question, rubric: rubric.slice(0, 3) })).toBe(false);
+    expect(check(schemas.qa, "AnswerRequest", { questionId: "q-1", answer: "" })).toBe(false);
+    expect(check(schemas.qa, "Question", { ...question, status: "done" })).toBe(false);
+    expect(check(schemas.qa, "AnswerVerdict", { ...verdict, checks: verdict.checks.slice(0, 3) })).toBe(false);
+  });
+  it("evaluate request/response validate against report and patch schemas", () => {
+    const patch = {
+      ideaId: "demo-idea", baseVersion: 1, author: { kind: "persona", id: "cfo" }, reason: "founder answer",
+      ops: [{ op: "setAssumption", assumptionId: "A1", status: "pass" }],
+    };
+    expect(check(schemas.qa, "EvaluateAnswerResponse", { verdict, patch })).toBe(true);
+    expect(check(schemas.qa, "EvaluateAnswerResponse", { verdict, patch: { ideaId: "x" } })).toBe(false);
+    expect(check(schemas.qa, "EvaluateAnswerRequest", { ideaId: "demo-idea", question, answer: "a", report: {} })).toBe(false);
+  });
+  it("run.done event carries proposed questions", () => {
+    const base = { runId: "r1", seq: 3, ts: NOW, type: "run.done", tokensIn: 1, tokensOut: 2, costUsd: 0 };
+    const validate = ajv.getSchema(schemas.events.$id)!;
+    const q = { by: "cfo", dimension: "d", question: "q", why: "w", rubric };
+    expect(validate({ ...base, questions: [q] })).toBe(true);
+    expect(validate({ ...base, questions: [{ ...q, rubric: ["a"] }] })).toBe(false);
+  });
+});
+
+describe("chat schema", () => {
+  it("accepts a turn request, message and session", () => {
+    expect(check(schemas.chat, "ChatTurnRequest", { mode: "multi", personaIds: ["cfo", "tech"], message: "hi" })).toBe(true);
+    const msg = {
+      id: "m1", sessionId: "s1", role: "navigator", mode: "nav", content: "ok", createdAt: NOW,
+      actions: [{ step: 0, kind: "click", anchor: "tab:qa", label: "open Q&A" }],
+    };
+    expect(check(schemas.chat, "ChatMessage", msg)).toBe(true);
+    expect(check(schemas.chat, "ChatSession", { id: "s1", createdAt: NOW, messages: [msg] })).toBe(true);
+    expect(check(schemas.chat, "ChatTurnAccepted", { sessionId: "s1", turnId: "t1" })).toBe(true);
+  });
+  it("rejects unknown mode, empty message, bad action anchor, unknown persona", () => {
+    expect(check(schemas.chat, "ChatTurnRequest", { mode: "computer", message: "hi" })).toBe(false);
+    expect(check(schemas.chat, "ChatTurnRequest", { mode: "chat", message: "" })).toBe(false);
+    expect(check(schemas.chat, "ChatTurnRequest", { mode: "chat", message: "x", personaIds: ["nobody"] })).toBe(false);
+    const bad = { id: "m1", sessionId: "s1", role: "user", mode: "nav", content: "", createdAt: NOW,
+      actions: [{ step: 0, kind: "click", anchor: "div.foo", label: "x" }] };
+    expect(check(schemas.chat, "ChatMessage", bad)).toBe(false);
+  });
+});
+
+describe("stages schema", () => {
+  const plan = {
+    ideaId: "demo-idea", version: 1,
+    phases: [{ id: "p1", name: "MVP", goal: "ship", weeks: 6, deliverables: ["app"] }],
+    stack: [{ layer: "db", choice: "SQLite", why: "local" }],
+    staffing: [{ role: "engineer", count: 1, source: "founder" }],
+    finance: { runwayMonths: 12 },
+  };
+  it("accepts stage state, prototype spec, build plan and launch bundle", () => {
+    expect(check(schemas.stages, "StageChangeRequest", { to: "prototype" })).toBe(true);
+    expect(check(schemas.stages, "StageState", { ideaId: "demo-idea", stage: "idea", gate: { passed: false, reasons: ["score low"], overall: 5, threshold: 6.5 } })).toBe(true);
+    expect(check(schemas.stages, "PrototypeSpec", {
+      ideaId: "demo-idea", version: 1, summary: "s",
+      features: [{ id: "f1", title: "t", description: "d", priority: "must" }],
+      screens: [{ id: "s1", name: "Home", purpose: "p", elements: ["button"] }],
+    })).toBe(true);
+    expect(check(schemas.stages, "BuildPlan", plan)).toBe(true);
+    expect(check(schemas.stages, "LaunchBundle", { ideaId: "demo-idea", createdAt: NOW, format: "zip", files: [{ path: "docs/plan.md", bytes: 10 }] })).toBe(true);
+  });
+  it("rejects bad stage, weeks, staffing source and escaping paths", () => {
+    expect(check(schemas.stages, "StageChangeRequest", { to: "retired" })).toBe(false);
+    expect(check(schemas.stages, "BuildPlan", { ...plan, phases: [{ ...plan.phases[0], weeks: 53 }] })).toBe(false);
+    expect(check(schemas.stages, "BuildPlan", { ...plan, staffing: [{ role: "x", count: 1, source: "magic" }] })).toBe(false);
+    const bundle = (path: string) => ({ ideaId: "demo-idea", createdAt: NOW, format: "zip", files: [{ path, bytes: 1 }] });
+    for (const p of ["../etc/x", "a/../b", "/abs/path"]) expect(check(schemas.stages, "LaunchBundle", bundle(p))).toBe(false);
+  });
+});
+
+describe("privacy", () => {
+  const BANNED = /nationality|\bage\b|health|religion|family|appearance|ethnic|gender/i;
+  it("no identity attribute names in new schemas", () => {
+    for (const s of [schemas.qa, schemas.chat, schemas.stages]) {
+      const props: string[] = [];
+      JSON.stringify(s, (k, v) => { if (k === "properties" && v && typeof v === "object") props.push(...Object.keys(v)); return v; });
+      expect(props.filter((p) => BANNED.test(p))).toEqual([]);
+    }
+  });
+});
