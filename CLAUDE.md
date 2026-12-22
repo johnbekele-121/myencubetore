@@ -8,10 +8,10 @@ Read `docs/architecture.md` before changing any service boundary. Each directory
 | Path | Lang | What lives here |
 |---|---|---|
 | `apps/web` | TS, React + Vite | SPA, agent-cursor executor, anchors (`data-anchor`) |
-| `services/api` | TS, Hono | Ideas, reports, versions, patch apply (the only report writer) |
-| `services/chat` | TS, Hono | Chat turns (SSE), mode router: chat · agent · multi · nav · computer |
-| `services/agents` | Python | Persona specs, orchestrator, tools, model adapters, settings, key vault, search, evals |
-| `services/profile` | Python | Builder graph CRUD, import and extraction, tiers (scaffold) |
+| `services/api` | TS, Hono | Ideas, reports, versions, patch apply (the only report writer), Q&A, stages and export |
+| `services/chat` | TS, Hono | Chat sessions and turns (SSE), modes: chat · agent · multi · nav |
+| `services/agents` | Python | Persona specs, orchestrator, tools, model adapters, settings, key vault, search, answers, chat, stage generators, evals |
+| `services/profile` | Python | Builder graph, import with privacy filter and extraction, tiers, founder fit |
 | `engines/*` | Rust | Pure engines (score, graph, finance, search, sensitivity), `engine-core` dispatch, `engine-wasm` (Node/browser), `engine-py` (PyO3 for Python) |
 | `packages/contracts` | JSON Schema | Source of truth for every cross-service payload. Generates TS, Python and Rust types |
 | `packages/engine` | TS | `@mye/engine`: WASM engines for Node and the browser |
