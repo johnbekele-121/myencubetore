@@ -6,3 +6,9 @@ packages:
 
 onlyBuiltDependencies:
   - better-sqlite3
+
+# Pin patched vite (advisories fixed in >=6.4.6); vitest 4 supports ^6 || ^7 || ^8.
+overrides:
+  vite: ^6.4.6
+blockExoticSubdeps: true
+trustPolicy: no-downgrade

@@ -43,6 +43,7 @@ class PageCache:
     def _ensure_root(self) -> None:
         self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
         if self.root.stat().st_mode & 0o077:
+            # nosemgrep: python.lang.security.audit.insecure-file-permissions.insecure-file-permissions -- 0o700 is owner-only (tightening), not permissive  # noqa: E501
             os.chmod(self.root, 0o700)
 
     def key(self, url: str) -> str:

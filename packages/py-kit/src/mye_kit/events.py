@@ -160,7 +160,8 @@ class NodeEventPublisher(_Sequenced):
         self._task = asyncio.create_task(self._run())
 
     async def _run(self) -> None:
-        assert self._wake is not None
+        if self._wake is None:
+            raise RuntimeError("publisher not started")
         while not self._stopping:
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(self._wake.wait(), timeout=self.flush_interval)
@@ -237,7 +238,8 @@ class NodeEventPublisher(_Sequenced):
 
     async def _send(self, batch: list[dict[str, Any]]) -> int | None:
         """HTTP status, or None after retries on 5xx/transport errors."""
-        assert self._client is not None
+        if self._client is None:
+            raise RuntimeError("publisher not started")
         headers = {"authorization": f"Bearer {self._token}"}
         for attempt in range(_RETRIES):
             try:

@@ -73,6 +73,7 @@ def test_root_dir_is_private(tmp_path):
     assert stat.S_IMODE(os.stat(root).st_mode) == 0o700
     wide = tmp_path / "wide"
     wide.mkdir()
+    # nosemgrep: python.lang.security.audit.insecure-file-permissions.insecure-file-permissions -- deliberately wide mode to test that PageCache tightens it  # noqa: E501
     os.chmod(wide, 0o755)  # noqa: S103
     PageCache(wide).put(URL, "x")
     assert stat.S_IMODE(os.stat(wide).st_mode) == 0o700

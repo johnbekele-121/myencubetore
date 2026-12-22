@@ -42,6 +42,7 @@ class HttpTransport:
     def send(self, envelope: dict[str, Any]) -> dict[str, Any]:
         req = urllib.request.Request(self.url, data=json.dumps(envelope).encode(),  # noqa: S310
                                      headers={"content-type": "application/json"}, method="POST")
+        # nosemgrep: python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected -- URL is operator configuration (engine endpoint), never user input  # noqa: E501
         with urllib.request.urlopen(req, timeout=10) as r:  # noqa: S310
             return json.loads(r.read())
 

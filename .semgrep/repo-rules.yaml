@@ -1,0 +1,109 @@
+rules:
+  - id: mye-no-aws-sdk-in-services
+    message: >-
+      The AWS SDK must not be imported in services, packages or apps (serverless budget and local-first
+      rules; see docs/architecture.md). Put AWS access behind an adapter in infra/ or raise an ADR.
+    severity: ERROR
+    languages: [typescript, javascript]
+    paths:
+      include: ["/services/**", "/packages/**", "/apps/**", "/tools/**"]
+    pattern-regex: '(from\s+|require\(\s*|import\(\s*)["''`](aws-sdk|@aws-sdk/|@smithy/)'
+
+  - id: mye-no-boto3-in-services
+    message: >-
+      boto3/botocore must not be imported in services or packages (see docs/architecture.md). Use an
+      adapter behind an ADR instead.
+    severity: ERROR
+    languages: [python]
+    paths:
+      include: ["/services/**", "/packages/**", "/engines/**", "/tools/**"]
+    patterns:
+      - pattern-either:
+          - pattern: import $M
+          - pattern: from $M import $Y
+      - metavariable-regex:
+          metavariable: $M
+          regex: '^(boto3|botocore)(\..*)?$'
+
+  - id: mye-identity-attribute-python-field
+    message: >-
+      Identity attributes (nationality, age, health, religion, family, appearance) must never be model or
+      schema fields (root CLAUDE.md rule 5, privacy).
+    severity: ERROR
+    languages: [python]
+    patterns:
+      - pattern-either:
+          - pattern: |
+              class $C:
+                  ...
+                  $F: $T
+                  ...
+          - pattern: |
+              class $C:
+                  ...
+                  $F: $T = $V
+                  ...
+      - metavariable-regex:
+          metavariable: $F
+          regex: '(?i)^(nationality|age|health|religion|family|appearance)$'
+      - focus-metavariable: $F
+
+  - id: mye-identity-attribute-ts-field
+    message: >-
+      Identity attributes (nationality, age, health, religion, family, appearance) must never be type or
+      schema fields (root CLAUDE.md rule 5, privacy).
+    severity: ERROR
+    languages: [typescript]
+    pattern-regex: '(?im)(^|[{;,])\s*(readonly\s+)?(nationality|age|health|religion|family|appearance)\??\s*:'
+    paths:
+      exclude: ["**/*.test.ts", "**/test/**"]
+
+  - id: mye-identity-attribute-json-schema-property
+    message: >-
+      Identity attributes (nationality, age, health, religion, family, appearance) must never be JSON Schema
+      properties (root CLAUDE.md rule 5, privacy).
+    severity: ERROR
+    languages: [json]
+    paths:
+      include: ["/packages/contracts/schemas/**"]
+    pattern-regex: '(?i)"(nationality|age|health|religion|family|appearance)"\s*:'
+
+  - id: mye-no-log-secret-python
+    message: >-
+      Do not log variables named *token*, *key*, *secret* (root CLAUDE.md rule 6). Use the redacting logger
+      and never pass the raw value.
+    severity: ERROR
+    languages: [python]
+    patterns:
+      - pattern-either:
+          - pattern: logging.$M(..., $X, ...)
+          - pattern: logger.$M(..., $X, ...)
+          - pattern: log.$M(..., $X, ...)
+          - pattern: print(..., $X, ...)
+          - pattern: logging.$M(..., f"...{$X}...", ...)
+          - pattern: logger.$M(..., f"...{$X}...", ...)
+          - pattern: log.$M(..., f"...{$X}...", ...)
+          - pattern: print(..., f"...{$X}...", ...)
+      - metavariable-regex:
+          metavariable: $X
+          regex: '(?i)^(?=[A-Za-z_$][\w$.]*$).*(token|secret|api_?key|apikey|(^|_)key($|_)|password).*'
+      - focus-metavariable: $X
+
+  - id: mye-no-log-secret-ts
+    message: >-
+      Do not log variables named *token*, *key*, *secret* (root CLAUDE.md rule 6). Use the redacting logger
+      and never pass the raw value.
+    severity: ERROR
+    languages: [typescript, javascript]
+    patterns:
+      - pattern-either:
+          - pattern: console.$M(..., $X, ...)
+          - pattern: logger.$M(..., $X, ...)
+          - pattern: log.$M(..., $X, ...)
+          - pattern: console.$M(..., `...${$X}...`, ...)
+          - pattern: logger.$M(..., `...${$X}...`, ...)
+          - pattern: log.$M(..., `...${$X}...`, ...)
+      - metavariable-regex:
+          metavariable: $X
+          regex: '(?i)^(?=[A-Za-z_$][\w$.]*$).*(token|secret|api_?key|apikey|(^|_)key($|_)|password).*'
+      - focus-metavariable: $X

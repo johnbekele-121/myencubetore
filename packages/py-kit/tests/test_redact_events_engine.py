@@ -7,6 +7,7 @@ from mye_kit.redact import MASK, RedactingFilter, redact, redact_obj, register_s
 
 
 @pytest.mark.parametrize("secret", [
+    # nosemgrep: generic.secrets.security.detected-aws-access-key-id-value.detected-aws-access-key-id-value -- synthetic key for redaction test  # noqa: E501
     "sk-ant-api03-abcdefghijklmnop", "sk-proj-ABCDEFGHIJKLMNOPQRST", "AKIAABCDEFGHIJKLMNOP",
     "Bearer eyJhbGciOiJIUzI1NiJ9.payload.sig",
 ])

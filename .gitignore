@@ -23,3 +23,6 @@ prototype/local/
 .mye-local/
 
 .DS_Store
+.coverage
+coverage.xml
+coverage/

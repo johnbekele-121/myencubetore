@@ -4,7 +4,13 @@ version = "0.0.0"
 requires-python = ">=3.13"
 
 [dependency-groups]
-dev = ["pytest>=8.3", "pytest-asyncio>=0.25", "ruff>=0.8", "mypy>=1.13"]
+dev = [
+    "pytest>=8.3",
+    "pytest-asyncio>=0.25",
+    "ruff>=0.8",
+    "mypy>=1.13",
+    "pytest-cov>=7.1.0",
+]
 
 [tool.uv.workspace]
 members = ["services/agents", "services/profile", "packages/py-kit", "engines/engine-py"]
@@ -15,9 +21,21 @@ target-version = "py313"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM", "S", "RUF"]
-ignore = ["S101"]
+
+[tool.ruff.lint.per-file-ignores]
+# Bandit rules: asserts and hard-coded fake credentials are normal in tests only.
+"**/tests/**" = ["S101"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["services/agents/tests", "services/profile/tests", "packages/py-kit/tests"]
+
+[tool.coverage.run]
+source = ["services/agents/src", "services/profile/src", "packages/py-kit/src"]
+branch = true
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true
+exclude_also = ["if TYPE_CHECKING:", "raise NotImplementedError", "\\.\\.\\.$"]

@@ -1,0 +1,68 @@
+name: setup
+description: Toolchains and dependency installs shared by the CI jobs (node + pnpm, uv + python, rust + wasm-bindgen).
+
+inputs:
+  node:
+    description: Set up Node, pnpm and run pnpm install
+    default: "true"
+  python:
+    description: Set up uv and run uv sync --all-packages (builds engine-py, so it also needs rust)
+    default: "false"
+  rust:
+    description: Install the pinned Rust toolchain (rust-toolchain.toml) with a cache
+    default: "false"
+  wasm:
+    description: Install wasm-bindgen-cli at the version in Cargo.lock and build engine-wasm (needs rust)
+    default: "false"
+
+runs:
+  using: composite
+  steps:
+    # Version comes from the "packageManager" field in package.json.
+    - if: inputs.node == 'true'
+      uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+    - if: inputs.node == 'true'
+      uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version-file: .nvmrc
+        cache: pnpm
+
+    - if: inputs.node == 'true'
+      shell: bash
+      run: pnpm install --frozen-lockfile
+
+    - if: inputs.python == 'true'
+      uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      with:
+        enable-cache: true
+
+    - if: inputs.rust == 'true'
+      name: Rust toolchain (pinned by rust-toolchain.toml)
+      shell: bash
+      run: |
+        rustup show active-toolchain || rustup toolchain install
+        rustup target add wasm32-unknown-unknown
+        rustup component add clippy rustfmt
+
+    - if: inputs.rust == 'true'
+      uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+    - if: inputs.python == 'true'
+      shell: bash
+      run: uv sync --all-packages
+
+    - if: inputs.wasm == 'true'
+      name: wasm-bindgen CLI version from Cargo.lock
+      id: wb
+      shell: bash
+      run: echo "version=$(awk '/^name = "wasm-bindgen"$/{getline; gsub(/[^0-9.]/,"",$0); print; exit}' Cargo.lock)" >> "$GITHUB_OUTPUT"
+
+    - if: inputs.wasm == 'true'
+      uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
+      with:
+        tool: wasm-bindgen-cli@${{ steps.wb.outputs.version }}
+
+    - if: inputs.wasm == 'true'
+      shell: bash
+      run: bash tools/build-wasm.sh
