@@ -17,6 +17,11 @@ export type Op =
       op: "setAssumption";
       assumptionId: string;
       status: "open" | "pass" | "fail";
+      text?: string;
+    }
+  | {
+      op: "setThesis";
+      thesis: string;
     }
   | {
       op: "setScore";

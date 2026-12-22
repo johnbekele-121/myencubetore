@@ -16,6 +16,7 @@ from mye_kit.contracts import (
     ReportPatch,
     Scenario,
     SetAssumption,
+    SetThesis,
     Source,
     UiAction,
 )
@@ -78,3 +79,18 @@ def test_events_match_schema():
     for ev in bus.events:
         assert schemas.errors("events", ev) == [], ev
     assert [e["seq"] for e in bus.events] == [0, 1, 2]
+
+
+def test_new_patch_ops_and_event_fields_match_schema():
+    p = ReportPatch(
+        idea_id="shiftplate", base_version=1,
+        author=PatchAuthor(kind="persona", id="intake"), reason="Seed thesis",
+        ops=[SetThesis(thesis="Hospital canteens sell surplus to night staff."),
+             SetAssumption(assumption_id="A5", status="open", text="Caterer pays a site fee")],
+    )
+    assert schemas.errors("patch", p.dump()) == []
+    bus = LocalBus()
+    bus.publish("r1", "agent.done", agentId="cfo", durationMs=5, ok=False, error="timeout")
+    bus.publish("r1", "run.done", tokensIn=1, tokensOut=1, costUsd=0.0, failed=["cfo"], costKnown=False)
+    for ev in bus.events:
+        assert schemas.errors("events", ev) == [], ev

@@ -131,6 +131,12 @@ class SetAssumption(Model):
     op: Literal["setAssumption"] = "setAssumption"
     assumption_id: Annotated[str, Field(pattern=r"^A[0-9]{1,2}$")]
     status: Literal["open", "pass", "fail"]
+    text: Annotated[str, Field(min_length=3)] | None = None
+
+
+class SetThesis(Model):
+    op: Literal["setThesis"] = "setThesis"
+    thesis: Annotated[str, Field(min_length=10)]
 
 
 class SetScore(Model):
@@ -158,7 +164,7 @@ class AddSource(Model):
 
 
 PatchOp = Annotated[
-    AddFinding | RemoveFinding | SetAssumption | SetScore | AdjustScore | SetScenario | AddSource,
+    AddFinding | RemoveFinding | SetAssumption | SetThesis | SetScore | AdjustScore | SetScenario | AddSource,
     Field(discriminator="op"),
 ]
 
