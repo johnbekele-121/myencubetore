@@ -5,6 +5,7 @@ description = "Builder graph CRUD, import and extraction (scaffold; filled in ph
 requires-python = ">=3.13"
 dependencies = [
   "mye-kit",
+  "pydantic>=2.9",
   "starlette>=0.40",
 ]
 

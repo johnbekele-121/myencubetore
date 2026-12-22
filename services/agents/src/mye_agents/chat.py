@@ -181,11 +181,18 @@ ANCHOR_SHAPES: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
         ("source:<n>", rf"source:{_SEG}"),
         ("assumption:<id>", rf"assumption:{_SEG}"),
         ("qa:<id> | qa-input:<id> | qa-submit:<id>", rf"(qa|qa-input|qa-submit):{_SEG}"),
+        (
+            "btn:import-profile | btn:merge-facts | btn:merge-submit | "
+            "btn:confirm-fact:<id> | btn:remove-fact:<id>",
+            rf"btn:(import-profile|merge-facts|merge-submit|(confirm-fact|remove-fact):{_SEG})",
+        ),
+        ("graph-node:<id>", rf"graph-node:{_SEG}"),
+        ("coverage:<capability> | coverage:founder-fit", rf"coverage:{_SEG}"),
     )
 )
 
 # Buttons that only move or preview; every other button, and every answer submit, writes or sends.
-_FREE_BTN = re.compile(r"btn:(new-idea|show-change|edit-score-[A-Za-z0-9_.-]+)")
+_FREE_BTN = re.compile(r"btn:(new-idea|show-change|merge-facts|edit-score-[A-Za-z0-9_.-]+)")
 
 
 def anchor_in_registry(anchor: str) -> bool:

@@ -19,7 +19,7 @@ cases:
       - tool_calls:
           - {name: report_read, input: {section: all}}
           - {name: graph_query, input: {kind: graph}}
-      - tool_calls: [{name: engine_coverage, input: {requirements: [{capability: operations, need: 2, critical: true, phase: mvp}, {capability: sales, need: 3, critical: true, phase: pilot}]}}]
+      - tool_calls: [{name: engine_coverage, input: {}}]
       - tool_calls: [{name: engine_finance, input: {inputs: {budget: 3000, cashPerMonth: 800}}}]
       - tool_calls:
           - name: ask_founder

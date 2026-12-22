@@ -50,6 +50,23 @@ export type {
 } from "../gen/ts/qa.js";
 export type { ChatMode, ChatTurnRequest, ChatTurnAccepted, ChatTurnForward, ReportDigest, ChatMessage, ChatSession } from "../gen/ts/chat.js";
 export type { Stage, StageChangeRequest, StageState, PrototypeSpec, BuildPlan, LaunchBundle } from "../gen/ts/stages.js";
+export type {
+  Fact as ProfileFact,
+  FactProps as ProfileFactProps,
+  FactNodeType as ProfileFactNodeType,
+  DroppedCounts,
+  ImportRequest as ProfileImportRequest,
+  ImportResult as ProfileImportResult,
+  ImportLogEntry as ProfileImportLog,
+  FactList as ProfileFacts,
+  MergeRequest as ProfileMergeRequest,
+  OkResponse as ProfileOk,
+  FinanceDerived,
+  CoverageAgentContext,
+  CoverageResult as ProfileCoverage,
+  AgentContext as ProfileAgentContext,
+  Error as ProfileError,
+} from "../gen/ts/profile.js";
 
 export * from "./anchors.js";
 export * from "./events.js";

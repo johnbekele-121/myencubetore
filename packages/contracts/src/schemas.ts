@@ -10,6 +10,7 @@ import settings from "../schemas/settings.schema.json" with { type: "json" };
 import runs from "../schemas/runs.schema.json" with { type: "json" };
 import qa from "../schemas/qa.schema.json" with { type: "json" };
 import chat from "../schemas/chat.schema.json" with { type: "json" };
+import profile from "../schemas/profile.schema.json" with { type: "json" };
 import stages from "../schemas/stages.schema.json" with { type: "json" };
 
-export const schemas = { qa, chat, stages, runs, settings, report, patch, events, uiAction, graph, persona, engine } as const;
+export const schemas = { qa, chat, profile, stages, runs, settings, report, patch, events, uiAction, graph, persona, engine } as const;

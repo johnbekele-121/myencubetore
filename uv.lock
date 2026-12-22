@@ -674,12 +674,14 @@ version = "0.1.0"
 source = { editable = "services/profile" }
 dependencies = [
     { name = "mye-kit" },
+    { name = "pydantic" },
     { name = "starlette" },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "mye-kit", editable = "packages/py-kit" },
+    { name = "pydantic", specifier = ">=2.9" },
     { name = "starlette", specifier = ">=0.40" },
 ]
 

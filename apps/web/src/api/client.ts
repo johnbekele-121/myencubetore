@@ -2,6 +2,19 @@
 // Never logs request bodies or headers: settings calls carry API keys.
 import type {
   AnswerVerdict,
+  BuilderGraph,
+  CoverageAgentContext,
+  CoverageRow,
+  DroppedCounts,
+  GraphEdge as ContractGraphEdge,
+  GraphNode as ContractGraphNode,
+  ProfileAgentContext,
+  ProfileCoverage,
+  ProfileFact,
+  ProfileFacts,
+  ProfileImportLog,
+  ProfileImportResult,
+  Tier,
   Limits,
   PersonaId,
   Provider,
@@ -21,7 +34,7 @@ import type {
   TierMap,
 } from "@mye/contracts";
 
-export type { ReportDiff };
+export type { ReportDiff, CoverageRow };
 
 /** POST /v1/ideas/:id/answers response. */
 export interface AnswerResult {
@@ -99,6 +112,21 @@ export interface SettingsView {
   limits: Limits;
   search: Search;
   source: { providers: SettingSource; tiers: SettingSource; limits: SettingSource; search: SettingSource };
+}
+
+
+/* ---------- builder profile (shapes from packages/contracts profile.schema.json) ---------- */
+
+export type { ProfileFact, ProfileImportResult, ProfileImportLog, ProfileFacts, DroppedCounts, CoverageAgentContext, ProfileCoverage, ProfileAgentContext };
+export type ProfileTier = Tier;
+export type FactStatus = ProfileFact["status"];
+export type GraphNode = ContractGraphNode;
+export type GraphEdge = ContractGraphEdge;
+export type ProfileGraph = BuilderGraph;
+
+export interface ProfileScenario {
+  market: string;
+  funding: string;
 }
 
 /* ---------- errors ---------- */
@@ -214,6 +242,16 @@ export function createApi(opts: ApiOptions = {}) {
     },
     personas: {
       list: (o: Sig = {}) => request<PersonaCard[]>("GET", "/v1/personas", o),
+    },
+    profile: {
+      import: (body: { text: string; source: string }, o: Sig = {}) => request<ProfileImportResult>("POST", "/v1/profile/import", { ...o, body }),
+      facts: (status?: FactStatus, o: Sig = {}) => request<ProfileFacts>("GET", "/v1/profile/facts", { ...o, query: { status } }),
+      confirm: (id: string) => request<ProfileFact>("POST", `/v1/profile/facts/${e(id)}/confirm`, { body: {} }),
+      remove: (id: string) => request<{ ok: boolean }>("DELETE", `/v1/profile/facts/${e(id)}`),
+      merge: (ids: string[], text: string) => request<ProfileFact>("POST", "/v1/profile/facts/merge", { body: { ids, text } }),
+      graph: (o: Sig = {}) => request<ProfileGraph>("GET", "/v1/profile/graph", o),
+      coverage: (ideaId: string, sc: ProfileScenario, o: Sig = {}) => request<ProfileCoverage>("GET", "/v1/profile/coverage", { ...o, query: { ideaId, ...sc } }),
+      agentContext: (ideaId: string | undefined, sc: ProfileScenario, o: Sig = {}) => request<ProfileAgentContext>("GET", "/v1/profile/agent-context", { ...o, query: { ideaId, ...sc } }),
     },
     settings: {
       get: (o: Sig = {}) => request<SettingsView>("GET", "/v1/settings", o),
