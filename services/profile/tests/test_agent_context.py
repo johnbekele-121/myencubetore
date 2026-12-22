@@ -27,7 +27,8 @@ def test_agent_context_tiers(make):
     labels = {n["label"] for n in ctx["nodes"]}
     assert labels == {"Python in production", "Cloud infrastructure on AWS", "Founder"}  # profile, verbatim
     assert all(n["tier"] == "profile" for n in ctx["nodes"])
-    assert ctx["edges"] == [{"s": "f_founder".replace("f_", "r_"), "rel": "HAS_SKILL", "t": "s_python_in_production"}]
+    by_label = {n["label"]: n["id"] for n in ctx["nodes"]}
+    assert ctx["edges"] == [{"s": by_label["Founder"], "rel": "HAS_SKILL", "t": by_label["Python in production"]}]
     raw = client.get("/v1/profile/agent-context").text
     for leaked in (str(RAW_NET), str(RAW_RESERVE), "Net monthly income", "Cash reserve", "morning blocks"):
         assert leaked not in raw
@@ -79,8 +80,8 @@ def test_tagged_facts_count_toward_coverage(make):
     for f in client.post("/v1/profile/import", json={"text": GOOD}).json()["facts"]:
         client.post(f"/v1/profile/facts/{f['id']}/confirm")
     assert "b2b_sales: " in router.prompts() and "legal: " in router.prompts()  # ids come from graph.capabilities
-    tagged = [n for n in svc.store.graph()["nodes"] if n["props"].get("capabilities")]
-    assert {tuple(n["props"]["capabilities"]) for n in tagged} == {("b2b_sales", "legal"), ("b2b_sales",)}  # bogus dropped
+    tagged = [n for n in svc.store.graph()["nodes"] if n.get("props", {}).get("capabilities")]
+    assert {tuple(n["props"]["capabilities"]) for n in tagged} == {("b2b_sales", "legal")}  # bogus dropped; style-tier tags are stripped
     rows = {r["capability"]: r for r in client.get("/v1/profile/coverage?ideaId=whatever").json()["rows"]}
-    assert rows["b2b_sales"]["have"] == 3.0 and rows["b2b_sales"]["via"] == ["r_closed_enterprise_contracts"]
+    assert rows["b2b_sales"]["have"] == 3.0 and rows["b2b_sales"]["via"] == [next(n["id"] for n in tagged if n["label"] == "Closed enterprise contracts")]
     assert rows["legal"]["have"] == 3.0

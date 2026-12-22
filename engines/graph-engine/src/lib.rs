@@ -423,7 +423,7 @@ mod tests {
     fn capabilities_lists_ontology() {
         assert_eq!(
             capabilities(ontology()).get("legal").map(String::as_str),
-            Some("Legal: food law, contracts, liability")
+            Some("Legal: contracts, compliance, liability")
         );
     }
 

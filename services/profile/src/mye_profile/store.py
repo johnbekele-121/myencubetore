@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import secrets
 import sqlite3
 import threading
 from collections.abc import Iterable
@@ -19,7 +20,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from .models import MAX_LABEL, ExtractedEdge, ExtractedFact
+from .models import MAX_LABEL, ExtractedEdge, ExtractedFact, normalize_fact
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
 DEFAULT_PATH = REPO_ROOT / ".mye-local" / "profile.db"
@@ -88,8 +89,10 @@ class ProfileStore:
         raw = os.fspath(path) if path is not None else os.environ.get("MYE_PROFILE_DB_PATH", str(DEFAULT_PATH))
         if raw != ":memory:":
             p = Path(raw).resolve()
+            created = not p.parent.exists()
             p.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-            os.chmod(p.parent, 0o700)  # nosemgrep
+            if created or p.parent.name == ".mye-local":  # never re-permission a directory we do not own
+                os.chmod(p.parent, 0o700)  # nosemgrep
             if not p.exists():
                 p.touch(mode=0o600)
             os.chmod(p, 0o600)
@@ -121,6 +124,11 @@ class ProfileStore:
             except BaseException:
                 self._c.execute("ROLLBACK")
                 raise
+
+    def _scrub(self) -> None:
+        """Fold the WAL into the db and truncate it, so deleted or replaced text does not linger there."""
+        with self._lock:
+            self._c.execute("PRAGMA wal_checkpoint(TRUNCATE)")
 
     def close(self) -> None:
         with self._lock:
@@ -161,7 +169,7 @@ class ProfileStore:
     # ---------- import ----------
     def add_extraction(self, facts: Iterable[ExtractedFact], edges: Iterable[ExtractedEdge], source: str,
                        chars_in: int, kept: int, dropped: dict[str, int]) -> list[dict[str, Any]]:
-        facts = list(facts)
+        facts = [normalize_fact(f) for f in facts]
         src = f"import:{clean_source(source)}:{datetime.now(UTC).date().isoformat()}"
 
         def run(c: sqlite3.Connection) -> list[dict[str, Any]]:
@@ -171,19 +179,17 @@ class ProfileStore:
             for f in facts:
                 if f.ref in ref_to_id:
                     continue
-                base = f"{_PREFIX[f.nodeType]}_{slug(f.text)}"[:44]
-                fid, n = base, 1
-                while fid in taken or len(fid) < 2:
-                    n += 1
-                    fid = f"{base}_{n}"
+                fid = f"{_PREFIX[f.nodeType]}_{secrets.token_hex(4)}"  # opaque: wording never leaks into ids
+                while fid in taken:
+                    fid = f"{_PREFIX[f.nodeType]}_{secrets.token_hex(4)}"
                 taken.add(fid)
                 ref_to_id[f.ref] = fid
                 created.append(fid)
                 c.execute(
                     "INSERT INTO facts (id,user_id,text,node_type,tier,conf,status,src,level,props,created_at)"
                     " VALUES (?,?,?,?,?,?,'pending',?,?,?,?)",
-                    (fid, self.user, f.text, f.nodeType, f.tier, CONF[f.confidence], src,
-                     f.level if f.nodeType == "Skill" else None, json.dumps(_props(f)), _now()))
+                    (fid, self.user, f.text, f.nodeType, f.tier or "profile", CONF[f.confidence], src,
+                     f.level, json.dumps(_props(f)), _now()))
             for e in edges:
                 s, t = ref_to_id.get(e.s), ref_to_id.get(e.t)
                 if s and t and s != t:
@@ -222,6 +228,11 @@ class ProfileStore:
             rows = self._c.execute(q + " ORDER BY created_at, id LIMIT ?", (*args, limit)).fetchall()
         return [self._fact(r) for r in rows]
 
+    def pending_count(self) -> int:
+        with self._lock:
+            return int(self._c.execute("SELECT COUNT(*) FROM facts WHERE user_id=? AND status='pending'",
+                                       (self.user,)).fetchone()[0])
+
     def fact(self, fid: str) -> dict[str, Any] | None:
         with self._lock:
             r = self._c.execute("SELECT * FROM facts WHERE user_id=? AND id=?", (self.user, fid)).fetchone()
@@ -255,7 +266,9 @@ class ProfileStore:
             c.execute("DELETE FROM edges WHERE user_id=? AND (s=? OR t=?)", (self.user, fid, fid))
             self._bump(c)
             return True
-        return self._tx(run)
+        out = self._tx(run)
+        self._scrub()
+        return out
 
     def merge(self, ids: list[str], text: str) -> dict[str, Any] | None:
         """Fold facts into the first id (it keeps its type, tier and edges); the others disappear."""
@@ -265,6 +278,8 @@ class ProfileStore:
                     for i in uniq]
             if len(uniq) < 2 or any(r is None for r in rows):
                 return None
+            if len({(r["node_type"], r["tier"]) for r in rows}) != 1:
+                raise ValueError("facts of different types or tiers cannot be merged")
             keep = uniq[0]
             all_confirmed = all(r["status"] == "confirmed" for r in rows)
             status = "confirmed" if all_confirmed else "pending"
@@ -282,7 +297,9 @@ class ProfileStore:
                 self._put_node(c, kept_row, text)
             self._bump(c)
             return self._fact(kept_row)
-        return self._tx(run)
+        out = self._tx(run)
+        self._scrub()
+        return out
 
     # ---------- graph ----------
     def graph(self, tiers: tuple[str, ...] = ("profile", "private", "style")) -> dict[str, Any]:

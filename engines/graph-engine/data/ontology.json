@@ -8,7 +8,7 @@
     "pm": "Customer discovery & product mgmt",
     "b2b_sales": "B2B sales & negotiation",
     "domain_food": "Food-service / hospital domain",
-    "legal": "Legal: food law, contracts, liability",
+    "legal": "Legal: contracts, compliance, liability",
     "ops": "Pilot operations & support",
     "finance_ops": "Bookkeeping, tax, invoicing",
     "ai": "AI / ML features",
@@ -40,7 +40,7 @@
     "l_pl": { "language_pl": 1 },
     "s_design": { "design": 1 },
     "s_sales": { "b2b_sales": 1 },
-    "n_health": { "domain_food": 0.8, "b2b_sales": 0.3 },
+    "n_advisor_domain": { "domain_food": 0.8, "b2b_sales": 0.3 },
     "s_mobile": { "mobile": 1 }
   },
   "unknownWhen": { "language_pl": "u_pl" },

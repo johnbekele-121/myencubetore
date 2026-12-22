@@ -5,16 +5,16 @@ from types import SimpleNamespace
 from typing import Any
 
 SENSITIVE = {
-    "health": "I take medication for insomnia zqhealth.",
-    "body": "My body fat is tracked at the gym zqbody.",
-    "faith": "I pray at the church zqfaith.",
-    "family": "My mother and my wife live nearby zqfamily.",
+    "health": "Notes about medication zqhealth.",
+    "body": "Notes about body fat zqbody.",
+    "faith": "Notes about church zqfaith.",
+    "family": "Notes about my wife zqfamily.",
     "contact": "Reach me at zqcontact@mail.example for details.",
-    "address": "My home address is 12 Zqaddress Street.",
+    "address": "My home address is zqaddress.",
     "government_id": "My passport zqgovid is valid.",
-    "political": "I voted for the zqpolitical party.",
-    "nationality": "My nationality is zqnation.",
-    "age": "I am 41 years old zqage.",
+    "political": "Notes on voting zqpolitical.",
+    "nationality": "Regarding nationality, note zqnation.",
+    "age": "My age is zqage.",
 }
 GOOD = ("I build FastAPI services on AWS. I led a platform team at a logistics company. "
         "I can give 12 hours a week. I know restaurant supply chains.")

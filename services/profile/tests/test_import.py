@@ -63,8 +63,8 @@ def test_fenced_and_partially_invalid_output(make):
     reply = "```json\n" + extraction(
         fact("a", "Python"), {"ref": "b", "text": "x", "nodeType": "Wizard"},
         fact("a", "duplicate ref"), fact("c", "Cloud infrastructure", "Domain", confidence="med"),
-        edges=[{"s": "a", "rel": "HAS_SKILL", "t": "zzz"}, {"s": "a", "rel": "bad rel", "t": "c"},
-               {"s": "a", "rel": "IN_DOMAIN", "t": "c"}]) + "\n```"
+        edges=[{"s": "a", "rel": "HAS_SKILL", "t": "zzz"}, {"s": "a", "rel": "RELATED_TO", "t": "c"},
+               {"s": "a", "rel": "KNOWS_DOMAIN", "t": "c"}]) + "\n```"
     _svc, _, client = make(reply)
     body = client.post("/v1/profile/import", json={"text": GOOD}).json()
     assert [f["text"] for f in body["facts"]] == ["Python", "Cloud infrastructure"]
@@ -72,11 +72,11 @@ def test_fenced_and_partially_invalid_output(make):
     client.post(f"/v1/profile/facts/{body['facts'][0]['id']}/confirm")
     client.post(f"/v1/profile/facts/{body['facts'][1]['id']}/confirm")
     g = client.get("/v1/profile/graph").json()
-    assert g["edges"] == [{"s": "s_python", "rel": "IN_DOMAIN", "t": "d_cloud_infrastructure"}]
+    assert [(e["rel"], e["s"][:2], e["t"][:2]) for e in g["edges"]] == [("KNOWS_DOMAIN", "s_", "d_")]
 
 
 def test_second_guard_drops_sensitive_model_output(make):
-    reply = extraction(fact("a", "Python"), fact("b", "Reach them at zqleak@mail.example", "Person"),
+    reply = extraction(fact("a", "Python"), fact("b", "Reach them at zqleak@mail.example", "Role"),
                        fact("c", "Practises a zqleak faith and prays daily", "Preference"))
     svc, _router, client = make(reply)
     body = client.post("/v1/profile/import", json={"text": GOOD}).json()
@@ -157,7 +157,7 @@ def test_remove_and_unknown_ids(make):
 
 def test_merge(make):
     _svc, _, client = make(extraction(fact("a", "FastAPI"), fact("b", "Python web APIs"), fact("c", "Rust", "Skill"),
-                                     edges=[{"s": "b", "rel": "RELATED_TO", "t": "c"}]))
+                                     edges=[{"s": "b", "rel": "BUILT", "t": "c"}]))
     ids = [f["id"] for f in client.post("/v1/profile/import", json={"text": GOOD}).json()["facts"]]
     for i in ids:
         client.post(f"/v1/profile/facts/{i}/confirm")
@@ -166,7 +166,7 @@ def test_merge(make):
     g = client.get("/v1/profile/graph").json()
     assert sorted(n["id"] for n in g["nodes"]) == sorted([ids[0], ids[2]])
     assert next(n for n in g["nodes"] if n["id"] == ids[0])["label"] == "Python web APIs (FastAPI)"
-    assert g["edges"] == [{"s": ids[0], "rel": "RELATED_TO", "t": ids[2]}]
+    assert g["edges"] == [{"s": ids[0], "rel": "BUILT", "t": ids[2]}]
     assert client.post("/v1/profile/facts/merge", json={"ids": [ids[0], "nope"], "text": "xx"}).status_code == 404
     assert client.post("/v1/profile/facts/merge", json={"ids": ids[:1], "text": "xx"}).status_code == 422
 

@@ -13,8 +13,7 @@ from starlette.routing import Route
 
 from .extract import ExtractionError
 from .models import MAX_IMPORT_CHARS, ImportRequest, MergeRequest
-from .sensitivity import filter_text
-from .service import EngineMissing, ProfileService
+from .service import EngineMissing, MergeRefused, ProfileService, TooManyPending
 
 log = logging.getLogger(__name__)
 MAX_BODY = MAX_IMPORT_CHARS * 4 + 4096  # JSON escaping headroom
@@ -55,6 +54,8 @@ def create_profile_app(service: ProfileService | None = None) -> Starlette:
                 ".".join(str(p) for p in x["loc"]) + " " + x["type"] for x in e.errors()))
         try:
             return JSONResponse(await svc.import_text(req))
+        except TooManyPending:
+            return _err(409, "too_many_pending", "review or remove pending facts before importing more")
         except ExtractionError:
             return _err(502, "extraction_failed", "the model returned no usable facts; nothing was stored")
         except Exception as e:
@@ -86,9 +87,10 @@ def create_profile_app(service: ProfileService | None = None) -> Starlette:
             req = MergeRequest.model_validate_json(raw or b"")
         except ValidationError:
             return _err(422, "invalid_request", "ids (2-20) and text (max 300 chars) are required")
-        if filter_text(req.text, svc.filter_engine()).dropped:
-            return _err(422, "sensitive", "the merged text contains content that is never stored")
-        f = svc.store.merge(req.ids, req.text)
+        try:
+            f = svc.merge(req.ids, req.text)
+        except MergeRefused as e:
+            return _err(422, "merge_refused", str(e))
         return JSONResponse(f) if f else _err(404, "not_found", "unknown or duplicate fact ids")
 
     async def graph(request: Request) -> JSONResponse:

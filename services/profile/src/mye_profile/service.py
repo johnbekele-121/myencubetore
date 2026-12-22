@@ -17,7 +17,7 @@ from collections.abc import Callable
 from typing import Any
 
 from .extract import ExtractionError, extract
-from .models import ImportRequest
+from .models import ImportRequest, has_amount
 from .sensitivity import filter_text
 from .store import ProfileStore, clean_source
 
@@ -27,8 +27,29 @@ _METRIC_KEY = {"net_monthly": "netMonthlyPln", "expenses_monthly": "expensesMont
                "startup_budget": "startupBudgetPln", "reserve": "reservePln"}
 
 
+MAX_PENDING = 200
+AGENT_PROPS = ("capabilities", "blocking")  # the only node props agents may see (level is a node field)
+
+
 class EngineMissing(RuntimeError):
     pass
+
+
+class TooManyPending(RuntimeError):
+    pass
+
+
+class MergeRefused(ValueError):
+    pass
+
+
+def agent_node(n: dict[str, Any]) -> dict[str, Any]:
+    """A profile-tier node as agents see it: label verbatim, props reduced to the whitelist."""
+    out = {k: v for k, v in n.items() if k != "props"}
+    props = {k: v for k, v in n.get("props", {}).items() if k in AGENT_PROPS}
+    if props:
+        out["props"] = props
+    return out
 
 
 class ProfileService:
@@ -56,6 +77,8 @@ class ProfileService:
     # ---------- import ----------
     async def import_text(self, req: ImportRequest) -> dict[str, Any]:
         """Filter first (engine, no model), then extract on the fast tier, then store facts as pending."""
+        if await asyncio.to_thread(self.store.pending_count) >= MAX_PENDING:
+            raise TooManyPending("too many unreviewed facts")
         chars = len(req.text)
         res = await asyncio.to_thread(filter_text, req.text, self.filter_engine())
         dropped = dict(res.dropped)
@@ -63,12 +86,17 @@ class ProfileService:
         if not res.kept or self._router is None:
             await asyncio.to_thread(self.store.log_import, req.source, chars, len(res.kept), dropped)
             return {"dropped": dropped, "facts": [], "invalid": 0}
+        router = self._router()
         try:
-            ex = await extract(self._router(), res.kept, clean_source(req.source), user_id=self._user,
+            ex = await extract(router, res.kept, clean_source(req.source), user_id=self._user,
                                engine_call=self.filter_engine())
         except ExtractionError:
             await asyncio.to_thread(self.store.log_import, req.source, chars, len(res.kept), dropped)
             raise
+        finally:
+            forget = getattr(router, "forget", None)  # per-run usage entry must not accumulate per import
+            if forget is not None:
+                forget("profile-import")
         for c, n in (ex.dropped or {}).items():
             dropped[c] = dropped.get(c, 0) + n
         dropped = dict(sorted(dropped.items()))
@@ -86,25 +114,27 @@ class ProfileService:
                 vals[p["metric"]] = p["value"]
         if "net_monthly" not in vals:
             return {}
-        inp: dict[str, Any] = {"netMonthlyPln": int(vals["net_monthly"]), "startupBudgetPln": 0,
-                               "reservePln": 0, "items": []}
-        if "expenses_monthly" in vals:
-            inp["expensesMonthlyPln"] = int(vals["expenses_monthly"])
-        if "startup_budget" in vals:
-            inp["startupBudgetPln"] = int(vals["startup_budget"])
-        if "reserve" in vals:
-            inp["reservePln"] = int(vals["reserve"])
+        try:
+            inp: dict[str, Any] = {"netMonthlyPln": int(vals["net_monthly"]), "startupBudgetPln": 0,
+                                   "reservePln": 0, "items": []}
+            for metric, key in (("expenses_monthly", "expensesMonthlyPln"), ("startup_budget", "startupBudgetPln"),
+                                ("reserve", "reservePln")):
+                if metric in vals:
+                    inp[key] = int(vals[metric])
+        except (OverflowError, ValueError, TypeError):  # NaN or infinity that reached the db: no derived numbers
+            return {}
         plan = self.engine_call("finance.plan", inp)
         return {"ventureCashPerMonthPln": plan["toVenturePln"], "expensesConfirmed": plan["expensesConfirmed"]}
 
     # ---------- agent-facing views ----------
     def agent_graph(self) -> dict[str, Any]:
         """BuilderGraph JSON, profile tier only (what graph_query kind=graph and engine_coverage see)."""
-        return self.store.graph(("profile",))
+        g = self.store.graph(("profile",))
+        return {**g, "nodes": [agent_node(n) for n in g["nodes"]]}
 
     def agent_context(self, idea_id: str | None = None, market: str = "PL", funding: str = "bootstrapped") -> dict[str, Any]:
         full = self.store.graph()
-        profile = [n for n in full["nodes"] if n["tier"] == "profile"]
+        profile = [agent_node(n) for n in full["nodes"] if n["tier"] == "profile"]
         pids = {n["id"] for n in profile}
         out: dict[str, Any] = {
             "graphVersion": full["version"],
@@ -114,7 +144,7 @@ class ProfileService:
         }
         try:
             out["financeDerived"] = self._finance_derived([n for n in full["nodes"] if n["tier"] == "private"])
-        except (EngineMissing, RuntimeError, KeyError) as e:  # no engine: agents just get no derived cash
+        except (EngineMissing, RuntimeError, KeyError, OverflowError, ValueError, TypeError) as e:  # no engine: agents just get no derived cash
             log.warning("derived finance unavailable: %s", type(e).__name__)
         if idea_id:
             try:
@@ -133,6 +163,19 @@ class ProfileService:
         return self.engine_call("graph.coverage", {
             "graph": graph, "idea": idea_id, "scenario": {"market": market, "funding": funding},
             "financeDerived": fd, "useStyle": False})
+
+    def merge(self, ids: list[str], text: str) -> dict[str, Any] | None:
+        facts = [self.store.fact(i) for i in dict.fromkeys(ids)]
+        if len(facts) < 2 or any(f is None for f in facts):
+            return None
+        if len({(f["nodeType"], f["tier"]) for f in facts if f}) != 1:
+            raise MergeRefused("facts of different types or tiers cannot be merged")
+        first = facts[0] or {}
+        if first["tier"] != "private" and has_amount(text):
+            raise MergeRefused("amounts belong to private-tier facts")
+        if filter_text(text, self.filter_engine()).dropped:
+            raise MergeRefused("the merged text contains content that is never stored")
+        return self.store.merge(ids, text)
 
     def reader(self) -> ProfileGraphReader:
         return ProfileGraphReader(self)
