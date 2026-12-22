@@ -44,3 +44,8 @@ Deferred (with reason):
 - `rejected` patches in run events → phase 2 contract change (SSE relay work touches events anyway)
 - recorded real-provider SSE fixtures → needs a key; add when `MYE_SMOKE_KEY` is available
 - cache-token pricing at cache rates → phase 3 (prices move to settings)
+
+## Real-model smoke (2026-12-22, Anthropic via the local gateway, intake + market)
+- first attempt: 0 patches landed — propose_patch exposed `ops` as bare objects, so the model guessed shapes; fixed by generating the ops schema from patch.schema.json, auto-filling finding id/persona, multi-error messages
+- after the fix: 2/2 personas ok, 3 patches landed (v4), thesis + 8 assumptions + 8 estimate-grounded findings, 1 pending adjustScore; 57.6k in / 4.0k out tokens, $0.23 (upper bound), 35 s
+- ownership enforcement observed working: intake's dimension-bound finding rejected, model self-corrected
