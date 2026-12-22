@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Limits, SearchWrite, TierMap } from "@mye/contracts";
 import { Button, Card, ErrorState, Spinner, useToast } from "@mye/ui";
 import { anchorProps } from "../../anchors";
@@ -17,14 +17,32 @@ const limitsDraft = (l: Limits): LimitsDraft => ({
   maxRuns: String(l.maxRuns ?? 2),
 });
 
-/** Tiers, limits and search with one save button. Remounted (via key) after the server view changes, which also clears the search key. */
+/** Tiers, limits and search with one save button. Never remounted: each draft resets only after its own section saved. */
 function Sections({ api, view }: { api: Api; view: SettingsView }) {
   const toast = useToast();
-  const [tiers, setTiers] = useState<TierMap>(view.tiers);
-  const [limits, setLimits] = useState<LimitsDraft>(() => limitsDraft(view.limits));
-  const [search, setSearch] = useState<SearchDraft>({ backend: view.search.backend, apiKey: "" });
+  // A null draft means "show the server value". A draft is dropped only after its own section saved.
+  const [tiersEdit, setTiers] = useState<TierMap | null>(null);
+  const [limitsEdit, setLimits] = useState<LimitsDraft | null>(null);
+  const [searchEdit, setSearch] = useState<SearchDraft | null>(null);
+  const tiers = tiersEdit ?? view.tiers;
+  const limits = limitsEdit ?? limitsDraft(view.limits);
+  const search = searchEdit ?? { backend: view.search.backend, apiKey: "" };
   const [errors, setErrors] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
+
+  const resetPending = useRef(new Set<string>());
+  const tiersJson = JSON.stringify(view.tiers);
+  const limitsJson = JSON.stringify(view.limits);
+  const searchJson = JSON.stringify(view.search);
+  useEffect(() => {
+    if (resetPending.current.delete("Tiers")) setTiers(null);
+  }, [tiersJson]);
+  useEffect(() => {
+    if (resetPending.current.delete("Limits")) setLimits(null);
+  }, [limitsJson]);
+  useEffect(() => {
+    if (resetPending.current.delete("Search")) setSearch(null);
+  }, [searchJson]);
 
   const tiersDirty = JSON.stringify(tiers) !== JSON.stringify(view.tiers);
   const limitsDirty = JSON.stringify(limits) !== JSON.stringify(limitsDraft(view.limits));
@@ -75,8 +93,10 @@ function Sections({ api, view }: { api: Api; view: SettingsView }) {
     if (tiersDirty) await step("Tiers", () => api.settings.putTiers(tiers));
     if (limitsBody) await step("Limits", () => api.settings.putLimits(limitsBody));
     if (searchBody) await step("Search", () => api.settings.putSearch(searchBody));
-    // Clear the search key once it is stored; keep it for a retry if the search save failed.
-    if (searchBody && saved.includes("Search")) setSearch((s) => ({ ...s, apiKey: "" }));
+    // Drop a draft (including the search key) only once its section is stored; failed sections keep theirs.
+    // Drafts are dropped when the refetched view arrives (effects below), so nothing flickers back to stale values.
+    for (const l of saved) resetPending.current.add(l);
+    if (saved.includes("Search")) setSearch((s) => (s ? { ...s, apiKey: "" } : s));
     setSaving(false);
     setErrors(failures);
     if (saved.length) {
@@ -123,7 +143,7 @@ export function SettingsScreen({ api }: { api: Api }) {
     <div className="settings">
       {q.error ? <ErrorState title="Could not refresh settings" details={errorMessages(q.error)} onRetry={q.refetch} /> : null}
       <Providers api={api} providers={view.providers} />
-      <Sections key={JSON.stringify([view.tiers, view.limits, view.search, view.providers.map((p) => [p.id, p.models.map((m) => m.id)])])} api={api} view={view} />
+      <Sections api={api} view={view} />
     </div>
   );
 }

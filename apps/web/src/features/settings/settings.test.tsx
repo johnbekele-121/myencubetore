@@ -219,4 +219,55 @@ describe("settings screen", () => {
     expect(await screen.findByText("Limits: maxRuns: too high")).toBeInTheDocument();
     expect(bodyOf(fetch, "PUT", "/v1/settings/limits")).toEqual({ maxConcurrency: 4, dailyTokenBudget: 0, maxRuns: 5 });
   });
+
+  it("keeps the failed section's error and draft on partial failure", async () => {
+    const view = makeSettingsView();
+    const other = { ...envProvider, origin: "saved" as const, models: [{ id: "other-model", tools: "json" as const, streaming: true }] };
+    view.providers = [...view.providers, other];
+    const { user } = setup(
+      { "PUT /v1/settings/tiers": () => view, "PUT /v1/settings/limits": () => json({ error: "invalid", messages: ["maxRuns: too high"] }, 422) },
+      view,
+    );
+    await user.click(await screen.findByRole("button", { name: "Add fast fallback" }));
+    const conc = screen.getByLabelText("Max concurrency");
+    await user.clear(conc);
+    await user.type(conc, "4");
+    await user.click(screen.getByRole("button", { name: "Save settings" }));
+    expect(await screen.findByText(/Saved tiers/)).toBeInTheDocument();
+    expect(await screen.findByText("Limits: maxRuns: too high")).toBeInTheDocument();
+    await new Promise((r) => setTimeout(r, 30));
+    expect(screen.getByText("Limits: maxRuns: too high")).toBeInTheDocument();
+    expect(screen.getByLabelText("Max concurrency")).toHaveValue("4");
+  });
+
+  it("adding a provider does not wipe an unsaved limits edit", async () => {
+    let added = false;
+    const withNew = () => {
+      const v = makeSettingsView();
+      v.providers = [...v.providers, { ...envProvider, origin: "saved" as const, id: "my-gateway", name: "My gateway", hasKey: true }];
+      return v;
+    };
+    const { user } = setup({
+      "GET /v1/settings": () => (added ? withNew() : makeSettingsView()),
+      "POST /v1/settings/providers": () => {
+        added = true;
+        return withNew();
+      },
+    });
+    const conc = await screen.findByLabelText("Max concurrency");
+    await user.clear(conc);
+    await user.type(conc, "7");
+    await user.click(screen.getByRole("button", { name: "Add provider" }));
+    const dlg = within(screen.getByRole("dialog"));
+    await user.type(dlg.getByLabelText("Name"), "My gateway");
+    await user.type(dlg.getByLabelText("ID"), "my-gateway");
+    await user.type(dlg.getByLabelText("Base URL"), "https://gw.example.com/v1");
+    await user.type(dlg.getByLabelText("API key"), KEY);
+    await user.click(dlg.getByRole("button", { name: "Add model" }));
+    await user.type(dlg.getByLabelText("Model 1 id"), "m-1");
+    await user.click(dlg.getByRole("button", { name: "Save provider" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(await screen.findByRole("heading", { name: "My gateway" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Max concurrency")).toHaveValue("7");
+  });
 });
