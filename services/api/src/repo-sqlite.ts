@@ -2,6 +2,7 @@ import Database from "better-sqlite3";
 import { gunzipSync, gzipSync } from "node:zlib";
 import type { Report } from "@mye/contracts";
 import { migrate } from "./db/migrations.js";
+import { SqliteQaRepo } from "./qa-repo.js";
 import { ConflictError, type Repo } from "./repo.js";
 import type { Idea, Stage, StoredVersion, VersionSummary } from "./types.js";
 
@@ -29,6 +30,8 @@ const toIdea = (r: IdeaRow): Idea => ({ id: r.id, userId: r.user_id, raw: r.raw,
 
 export class SqliteRepo implements Repo {
   readonly db: Database.Database;
+  /** Founder Q&A rows (same database). */
+  readonly qa: SqliteQaRepo;
   private readonly cache = new Map<string, Database.Statement>();
 
   constructor(path: string) {
@@ -40,6 +43,7 @@ export class SqliteRepo implements Repo {
     this.db.pragma("foreign_keys = ON");
     this.db.pragma("busy_timeout = 5000");
     migrate(this.db);
+    this.qa = new SqliteQaRepo(this.db);
   }
 
   close() {

@@ -29,6 +29,7 @@ export class RunEventCapError extends Error {
   }
 }
 
+const newQuestionId = () => `q-${crypto.randomUUID().slice(0, 12)}`;
 const isTerminal = (e: { type: string }) => e.type === "run.done" || e.type === "run.error";
 
 /**
@@ -228,7 +229,9 @@ export class EventRelay {
       if (base.state === "done" || base.state === "error") return;
       this.repo.putRun({ ...base, state: "running", updatedAt: nowIso });
     } else if (e.type === "run.done") {
-      const { tokensIn, tokensOut, costUsd, costKnown, failed, rejected } = e;
+      const { tokensIn, tokensOut, costUsd, costKnown, failed, rejected, questions } = e;
+      // Questions queued by ask_founder become open Questions of the run's idea (deduped per idea by the repo).
+      if (questions?.length && base.ideaId !== "unknown") this.repo.qa.addQuestions(base.ideaId, questions, nowIso, newQuestionId);
       this.repo.putRun({ ...base, state: "done", updatedAt: nowIso, status: { ...base.status, endedAt: e.ts, tokensIn, tokensOut, costUsd, ...(costKnown !== undefined ? { costKnown } : {}), ...(failed ? { failed } : {}), ...(rejected ? { rejected } : {}) } });
     } else {
       this.repo.putRun({ ...base, state: "error", updatedAt: nowIso, status: { ...base.status, endedAt: e.ts, error: { code: e.code, message: e.message.slice(0, 500) } } });

@@ -1,0 +1,134 @@
+import type Database from "better-sqlite3";
+import type { AnswerRecord, ProposedQuestion, Question } from "@mye/contracts";
+
+/** Max questions kept per idea (QuestionList.questions maxItems). */
+export const MAX_QUESTIONS_PER_IDEA = 500;
+
+/**
+ * Q&A persistence. Synchronous on purpose: the event relay stores questions inside its own SQLite
+ * transaction when run.done arrives.
+ */
+export interface QaRepo {
+  /** Stores new open questions; (by, question) already present for the idea is skipped. Returns those stored. */
+  addQuestions(ideaId: string, proposed: readonly ProposedQuestion[], createdAt: string, newId: () => string): Question[];
+  listQuestions(ideaId: string): Question[];
+  getQuestion(ideaId: string, questionId: string): Question | null;
+  /** Stores the answer and status. Returns the updated question, or null when it is unknown or already accepted. */
+  recordAnswer(ideaId: string, questionId: string, answer: AnswerRecord, status: Question["status"]): Question | null;
+}
+
+const dedupeKey = (by: string, question: string) => `${by}\u0000${question.trim().replace(/\s+/g, " ").toLowerCase()}`;
+
+export class InMemoryQaRepo implements QaRepo {
+  private rows = new Map<string, Question[]>();
+
+  addQuestions(ideaId: string, proposed: readonly ProposedQuestion[], createdAt: string, newId: () => string): Question[] {
+    const list = this.rows.get(ideaId) ?? [];
+    const seen = new Set(list.map((q) => dedupeKey(q.by, q.question)));
+    const added: Question[] = [];
+    for (const p of proposed) {
+      if (list.length >= MAX_QUESTIONS_PER_IDEA) break;
+      const k = dedupeKey(p.by, p.question);
+      if (seen.has(k)) continue;
+      seen.add(k);
+      const q: Question = { id: newId(), ideaId, by: p.by, dimension: p.dimension, question: p.question, why: p.why, rubric: [...p.rubric], status: "open", createdAt };
+      list.push(q);
+      added.push(structuredClone(q));
+    }
+    this.rows.set(ideaId, list);
+    return added;
+  }
+  listQuestions(ideaId: string) {
+    return structuredClone(this.rows.get(ideaId) ?? []);
+  }
+  getQuestion(ideaId: string, questionId: string) {
+    const q = this.rows.get(ideaId)?.find((x) => x.id === questionId);
+    return q ? structuredClone(q) : null;
+  }
+  recordAnswer(ideaId: string, questionId: string, answer: AnswerRecord, status: Question["status"]) {
+    const q = this.rows.get(ideaId)?.find((x) => x.id === questionId);
+    if (!q || q.status === "accepted") return null;
+    q.answer = structuredClone(answer);
+    q.status = status;
+    return structuredClone(q);
+  }
+}
+
+interface QuestionRow {
+  id: string;
+  idea_id: string;
+  by_persona: string;
+  dimension: string;
+  question: string;
+  why: string;
+  rubric_json: string;
+  status: Question["status"];
+  created_at: string;
+  answer_json: string | null;
+}
+
+const toQuestion = (r: QuestionRow): Question => ({
+  id: r.id,
+  ideaId: r.idea_id,
+  by: r.by_persona as Question["by"],
+  dimension: r.dimension,
+  question: r.question,
+  why: r.why,
+  rubric: JSON.parse(r.rubric_json) as Question["rubric"],
+  status: r.status,
+  createdAt: r.created_at,
+  ...(r.answer_json ? { answer: JSON.parse(r.answer_json) as AnswerRecord } : {}),
+});
+
+/** Q&A rows in the same database as the rest of the api (table `questions`, migration 2). */
+export class SqliteQaRepo implements QaRepo {
+  private readonly cache = new Map<string, Database.Statement>();
+  constructor(private readonly db: Database.Database) {}
+
+  private q(sql: string): Database.Statement {
+    let s = this.cache.get(sql);
+    if (!s) {
+      s = this.db.prepare(sql);
+      this.cache.set(sql, s);
+    }
+    return s;
+  }
+
+  addQuestions(ideaId: string, proposed: readonly ProposedQuestion[], createdAt: string, newId: () => string): Question[] {
+    const count = this.q("SELECT COUNT(*) AS n FROM questions WHERE idea_id = ?");
+    const ins = this.q(
+      `INSERT OR IGNORE INTO questions (id, idea_id, by_persona, dimension, question, question_key, why, rubric_json, status, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'open', ?)`,
+    );
+    return this.db.transaction(() => {
+      let n = (count.get(ideaId) as { n: number }).n;
+      const added: Question[] = [];
+      for (const p of proposed) {
+        if (n >= MAX_QUESTIONS_PER_IDEA) break;
+        const id = newId();
+        const r = ins.run(id, ideaId, p.by, p.dimension, p.question, dedupeKey(p.by, p.question), p.why, JSON.stringify(p.rubric), createdAt);
+        if (r.changes === 1) {
+          n++;
+          added.push({ id, ideaId, by: p.by, dimension: p.dimension, question: p.question, why: p.why, rubric: [...p.rubric], status: "open", createdAt });
+        }
+      }
+      return added;
+    })();
+  }
+
+  listQuestions(ideaId: string) {
+    return (this.q("SELECT * FROM questions WHERE idea_id = ? ORDER BY rowid").all(ideaId) as QuestionRow[]).map(toQuestion);
+  }
+
+  getQuestion(ideaId: string, questionId: string) {
+    const r = this.q("SELECT * FROM questions WHERE idea_id = ? AND id = ?").get(ideaId, questionId) as QuestionRow | undefined;
+    return r ? toQuestion(r) : null;
+  }
+
+  recordAnswer(ideaId: string, questionId: string, answer: AnswerRecord, status: Question["status"]) {
+    const r = this.q("UPDATE questions SET answer_json = ?, status = ? WHERE idea_id = ? AND id = ? AND status != 'accepted'").run(
+      JSON.stringify(answer), status, ideaId, questionId,
+    );
+    return r.changes === 1 ? this.getQuestion(ideaId, questionId) : null;
+  }
+}
