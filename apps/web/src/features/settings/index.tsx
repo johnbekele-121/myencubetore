@@ -75,7 +75,8 @@ function Sections({ api, view }: { api: Api; view: SettingsView }) {
     if (tiersDirty) await step("Tiers", () => api.settings.putTiers(tiers));
     if (limitsBody) await step("Limits", () => api.settings.putLimits(limitsBody));
     if (searchBody) await step("Search", () => api.settings.putSearch(searchBody));
-    setSearch((s) => ({ ...s, apiKey: "" }));
+    // Clear the search key once it is stored; keep it for a retry if the search save failed.
+    if (searchBody && saved.includes("Search")) setSearch((s) => ({ ...s, apiKey: "" }));
     setSaving(false);
     setErrors(failures);
     if (saved.length) {
