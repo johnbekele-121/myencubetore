@@ -1,0 +1,45 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://myencubetore.dev/schemas/graph.schema.json",
+  "title": "BuilderGraph",
+  "description": "Property graph of what a builder brings. Identity attributes (nationality, age, health, religion, family, appearance) have no node type and must never be stored.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["userId", "version", "nodes", "edges"],
+  "properties": {
+    "userId": { "type": "string" },
+    "version": { "type": "integer", "minimum": 1 },
+    "nodes": { "type": "array", "items": { "$ref": "#/$defs/Node" } },
+    "edges": { "type": "array", "items": { "$ref": "#/$defs/Edge" } }
+  },
+  "$defs": {
+    "NodeType": { "enum": ["Person", "Skill", "Domain", "Role", "Org", "Education", "Place", "Asset", "Finance", "Constraint", "Goal", "Idea", "Preference", "Unknown"] },
+    "Tier": { "enum": ["profile", "private", "style"], "description": "profile: agents read. private: agents get derived values only. style: plan formatting only, never scoring." },
+    "Node": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "type", "label", "tier", "conf", "status", "src"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-z0-9_]{2,48}$" },
+        "type": { "$ref": "#/$defs/NodeType" },
+        "label": { "type": "string", "maxLength": 160 },
+        "props": { "type": "object", "additionalProperties": { "type": ["string", "number", "boolean"] } },
+        "level": { "type": "number", "minimum": 0, "maximum": 3, "description": "Skill proficiency: 1 working, 2 strong, 3 production-proven" },
+        "tier": { "$ref": "#/$defs/Tier" },
+        "conf": { "enum": ["none", "low", "medium", "high"] },
+        "status": { "enum": ["imported", "confirmed", "resolved"] },
+        "src": { "type": "string", "description": "Provenance, e.g. 'import:chat-export:2026-12-22'" }
+      }
+    },
+    "Edge": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["s", "rel", "t"],
+      "properties": {
+        "s": { "type": "string" },
+        "rel": { "type": "string", "pattern": "^[A-Z_]{2,32}$" },
+        "t": { "type": "string" }
+      }
+    }
+  }
+}

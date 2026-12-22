@@ -1,0 +1,23 @@
+{
+  "name": "myencubetore",
+  "private": true,
+  "packageManager": "pnpm@10.32.1",
+  "engines": { "node": ">=22.11" },
+  "scripts": {
+    "dev": "node tools/dev.mjs",
+    "gen": "pnpm --filter @mye/contracts gen",
+    "build": "turbo run build",
+    "typecheck": "turbo run typecheck",
+    "lint": "turbo run lint",
+    "test": "turbo run test",
+    "test:rust": "cargo test --workspace",
+    "test:py": "uv run --all-packages pytest -q",
+    "check": "pnpm gen && git diff --exit-code -- packages/contracts/gen engines/contracts-types/src && turbo run lint typecheck test && cargo fmt --all --check && cargo clippy --workspace -- -D warnings && cargo test --workspace && uv run ruff check && uv run --all-packages pytest -q",
+    "format": "prettier --write . && cargo fmt --all && uv run ruff format"
+  },
+  "devDependencies": {
+    "prettier": "^3.4.2",
+    "turbo": "^2.3.3",
+    "typescript": "^5.7.2"
+  }
+}

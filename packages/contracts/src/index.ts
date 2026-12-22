@@ -1,0 +1,22 @@
+// Public surface of @mye/contracts. Types are generated from ../schemas (run `pnpm gen`);
+// this file only re-exports them under stable names plus hand-written runtime helpers.
+export type {
+  Report,
+  Scenario,
+  Dimension,
+  Finding,
+  Grounding,
+  Assumption,
+  Source,
+  PersonaId,
+} from "../gen/ts/report.js";
+export type { ReportPatch, Op as PatchOp } from "../gen/ts/patch.js";
+export type { RunEvent, Mode } from "../gen/ts/events.js";
+export type { UiAction } from "../gen/ts/ui-action.js";
+export type { BuilderGraph, Node as GraphNode, Edge as GraphEdge, NodeType, Tier } from "../gen/ts/graph.js";
+export type { PersonaSpec } from "../gen/ts/persona.js";
+export type { EngineCall, Requirement, CoverageRow } from "../gen/ts/engine.js";
+
+export * from "./anchors.js";
+export * from "./events.js";
+export * from "./schemas.js";

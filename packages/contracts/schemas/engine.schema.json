@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://myencubetore.dev/schemas/engine.schema.json",
+  "title": "EngineCall",
+  "description": "Request/response envelope for engine-lambda and engine-wasm. Engines are pure: same input, same output.",
+  "type": "object",
+  "required": ["op", "input"],
+  "properties": {
+    "op": { "enum": ["score.overall", "score.applyPatch", "graph.coverage", "graph.founderFit", "finance.plan", "search.query", "sensitivity.filter"] },
+    "input": { "type": "object" }
+  },
+  "$defs": {
+    "Requirement": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["capability", "need", "critical"],
+      "properties": {
+        "capability": { "type": "string" },
+        "need": { "type": "number", "minimum": 0, "maximum": 3 },
+        "critical": { "type": "boolean" },
+        "phase": { "type": "string" }
+      }
+    },
+    "CoverageRow": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["capability", "need", "have", "status", "via"],
+      "properties": {
+        "capability": { "type": "string" },
+        "need": { "type": "number" },
+        "have": { "type": "number" },
+        "status": { "enum": ["covered", "partial", "gap", "unknown"] },
+        "via": { "type": "array", "items": { "type": "string" }, "description": "Graph node ids providing the evidence" },
+        "plan": { "enum": ["you", "learn", "outsource", "advisor", "partner", "confirm"] }
+      }
+    }
+  }
+}

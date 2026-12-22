@@ -1,0 +1,17 @@
+[package]
+name = "engine-wasm"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "WASM wrapper around engine-core for apps/web (build with wasm-pack)"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+engine-core.workspace = true
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "0.2"

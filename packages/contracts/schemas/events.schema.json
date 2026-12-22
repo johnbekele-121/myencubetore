@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://myencubetore.dev/schemas/events.schema.json",
+  "title": "RunEvent",
+  "description": "Events published to AppSync Events channel runs/{runId} (or the local bus). Consumers must ignore unknown types.",
+  "type": "object",
+  "required": ["runId", "seq", "ts", "type"],
+  "properties": {
+    "runId": { "type": "string" },
+    "seq": { "type": "integer", "minimum": 0, "description": "Monotonic per run; clients reorder by seq" },
+    "ts": { "type": "string", "format": "date-time" },
+    "type": { "type": "string" }
+  },
+  "oneOf": [
+    { "properties": { "type": { "const": "run.started" }, "mode": { "$ref": "#/$defs/Mode" }, "agents": { "type": "array", "items": { "type": "string" } } }, "required": ["type", "mode", "agents"] },
+    { "properties": { "type": { "const": "agent.started" }, "agentId": { "type": "string" } }, "required": ["type", "agentId"] },
+    { "properties": { "type": { "const": "agent.done" }, "agentId": { "type": "string" }, "durationMs": { "type": "integer" } }, "required": ["type", "agentId", "durationMs"] },
+    { "properties": { "type": { "const": "tool.call" }, "agentId": { "type": "string" }, "callId": { "type": "string" }, "tool": { "type": "string" }, "summary": { "type": "string", "maxLength": 200 } }, "required": ["type", "agentId", "callId", "tool", "summary"] },
+    { "properties": { "type": { "const": "tool.result" }, "agentId": { "type": "string" }, "callId": { "type": "string" }, "ok": { "type": "boolean" }, "ms": { "type": "integer" } }, "required": ["type", "agentId", "callId", "ok", "ms"] },
+    { "properties": { "type": { "const": "text.delta" }, "agentId": { "type": "string" }, "text": { "type": "string" } }, "required": ["type", "agentId", "text"] },
+    { "properties": { "type": { "const": "ui.action" }, "action": { "$ref": "ui-action.schema.json" } }, "required": ["type", "action"] },
+    { "properties": { "type": { "const": "report.patch.proposed" }, "patch": { "$ref": "patch.schema.json" } }, "required": ["type", "patch"] },
+    { "properties": { "type": { "const": "report.version.created" }, "ideaId": { "type": "string" }, "version": { "type": "integer" }, "overallBefore": { "type": "number" }, "overallAfter": { "type": "number" }, "changed": { "type": "array", "items": { "type": "string" } } }, "required": ["type", "ideaId", "version", "overallAfter"] },
+    { "properties": { "type": { "const": "run.done" }, "tokensIn": { "type": "integer" }, "tokensOut": { "type": "integer" }, "costUsd": { "type": "number" } }, "required": ["type", "tokensIn", "tokensOut", "costUsd"] },
+    { "properties": { "type": { "const": "run.error" }, "code": { "enum": ["budget", "provider", "timeout", "validation", "internal"] }, "message": { "type": "string" } }, "required": ["type", "code", "message"] }
+  ],
+  "$defs": {
+    "Mode": { "enum": ["chat", "agent", "multi", "nav", "computer", "pipeline"] }
+  }
+}

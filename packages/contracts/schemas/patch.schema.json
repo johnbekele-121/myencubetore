@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://myencubetore.dev/schemas/patch.schema.json",
+  "title": "ReportPatch",
+  "description": "A change an agent or the founder proposes to a report. Only services/api applies patches, after score-engine validation.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["ideaId", "baseVersion", "author", "reason", "ops"],
+  "properties": {
+    "ideaId": { "type": "string" },
+    "baseVersion": { "type": "integer", "minimum": 1, "description": "Optimistic concurrency: rejected if the report moved on" },
+    "author": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "id"],
+      "properties": {
+        "kind": { "enum": ["persona", "founder", "system"] },
+        "id": { "type": "string" },
+        "runId": { "type": "string" }
+      }
+    },
+    "reason": { "type": "string", "minLength": 3, "description": "One-line rationale shown in report history" },
+    "ops": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 50,
+      "items": { "$ref": "#/$defs/Op" }
+    }
+  },
+  "$defs": {
+    "Op": {
+      "oneOf": [
+        { "type": "object", "additionalProperties": false, "required": ["op", "finding"], "properties": { "op": { "const": "addFinding" }, "finding": { "$ref": "report.schema.json#/$defs/Finding" } } },
+        { "type": "object", "additionalProperties": false, "required": ["op", "findingId"], "properties": { "op": { "const": "removeFinding" }, "findingId": { "type": "string" } } },
+        { "type": "object", "additionalProperties": false, "required": ["op", "assumptionId", "status"], "properties": { "op": { "const": "setAssumption" }, "assumptionId": { "type": "string", "pattern": "^A[0-9]{1,2}$" }, "status": { "enum": ["open", "pass", "fail"] } } },
+        { "type": "object", "additionalProperties": false, "required": ["op", "dimension", "score"], "properties": { "op": { "const": "setScore" }, "dimension": { "type": "string" }, "score": { "type": "number", "minimum": 0, "maximum": 10 }, "manual": { "type": "boolean", "default": false } } },
+        { "type": "object", "additionalProperties": false, "required": ["op", "dimension", "delta", "evidence"], "properties": { "op": { "const": "adjustScore" }, "dimension": { "type": "string" }, "delta": { "type": "number", "minimum": -2, "maximum": 2 }, "evidence": { "type": "string" } } },
+        { "type": "object", "additionalProperties": false, "required": ["op", "scenario"], "properties": { "op": { "const": "setScenario" }, "scenario": { "$ref": "report.schema.json#/$defs/Scenario" } } },
+        { "type": "object", "additionalProperties": false, "required": ["op", "source"], "properties": { "op": { "const": "addSource" }, "source": { "$ref": "report.schema.json#/$defs/Source" } } }
+      ]
+    }
+  }
+}

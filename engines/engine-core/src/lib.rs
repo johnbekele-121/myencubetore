@@ -1,0 +1,189 @@
+//! Pure dispatch of `EngineCall` ops (`engine.schema.json`) to the engines.
+//!
+//! Response envelope: `{"ok": true, "output": …}` or
+//! `{"ok": false, "error": {"code": …, "message": …}}`. Shared by
+//! `engine-lambda` (services call it) and `engine-wasm` (the browser).
+
+use contracts_types::{
+    BuilderGraph, Dimension, EngineCall, EngineOp, Report, ReportPatch, Scenario,
+};
+use serde::de::DeserializeOwned;
+use serde::Deserialize;
+use serde_json::{json, Value};
+
+#[derive(Debug)]
+pub struct EngineError {
+    pub code: &'static str,
+    pub message: String,
+}
+
+impl EngineError {
+    fn new(code: &'static str, message: impl ToString) -> Self {
+        Self {
+            code,
+            message: message.to_string(),
+        }
+    }
+}
+
+fn parse<T: DeserializeOwned>(v: Value) -> Result<T, EngineError> {
+    serde_json::from_value(v).map_err(|e| EngineError::new("bad_input", e))
+}
+
+#[derive(Deserialize)]
+struct OverallIn {
+    dimensions: Vec<Dimension>,
+    #[serde(default = "gate")]
+    gate: f64,
+}
+fn gate() -> f64 {
+    6.5
+}
+
+#[derive(Deserialize)]
+struct PatchIn {
+    report: Report,
+    patch: ReportPatch,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GraphIn {
+    graph: BuilderGraph,
+    idea: String,
+    scenario: Scenario,
+    #[serde(default)]
+    finance_derived: Value,
+    #[serde(default)]
+    use_style: bool,
+}
+
+#[derive(Deserialize)]
+struct TextIn {
+    text: String,
+}
+
+/// Run one op. Pure: same call, same result.
+pub fn dispatch(call: EngineCall) -> Result<Value, EngineError> {
+    let ont = graph_engine::ontology();
+    let to = |v: &dyn erased::Ser| v.to_value();
+    match call.op {
+        EngineOp::ScoreOverall => {
+            let i: OverallIn = parse(call.input)?;
+            let o = score_engine::overall(&i.dimensions);
+            Ok(json!({"overall": o, "verdict": score_engine::verdict(o, i.gate)}))
+        }
+        EngineOp::ScoreApplyPatch => {
+            let i: PatchIn = parse(call.input)?;
+            let (report, diff) = score_engine::apply_patch(&i.report, &i.patch)
+                .map_err(|e| EngineError::new(e.code(), &e))?;
+            Ok(json!({"report": report, "diff": diff}))
+        }
+        EngineOp::GraphCoverage | EngineOp::GraphFounderFit => {
+            let i: GraphIn = parse(call.input)?;
+            let reqs = graph_engine::requirements(ont, &i.idea, &i.scenario)
+                .map_err(|e| EngineError::new("unknown_idea", e))?;
+            let rows = graph_engine::coverage(ont, &i.graph, &reqs);
+            let fit = graph_engine::founder_fit(&rows, &reqs, &i.graph);
+            if call.op == EngineOp::GraphFounderFit {
+                return Ok(json!({"founderFit": fit}));
+            }
+            let ctx = graph_engine::agent_context(&i.graph, &rows, i.finance_derived, i.use_style);
+            Ok(json!({"rows": rows, "founderFit": fit, "agentContext": ctx}))
+        }
+        EngineOp::FinancePlan => {
+            let i: finance_engine::FinanceInput = parse(call.input)?;
+            Ok(to(&finance_engine::plan(&i)))
+        }
+        EngineOp::SearchQuery => {
+            let i: search_engine::Query = parse(call.input)?;
+            Ok(json!({"hits": search_engine::search(&i)}))
+        }
+        EngineOp::SensitivityFilter => {
+            let i: TextIn = parse(call.input)?;
+            Ok(to(&sensitivity::filter(&i.text)))
+        }
+    }
+}
+
+/// JSON in, envelope out. Never panics on bad input.
+pub fn dispatch_value(v: Value) -> Value {
+    match serde_json::from_value::<EngineCall>(v) {
+        Err(e) => json!({"ok": false, "error": {"code": "bad_call", "message": e.to_string()}}),
+        Ok(call) => match dispatch(call) {
+            Ok(output) => json!({"ok": true, "output": output}),
+            Err(e) => json!({"ok": false, "error": {"code": e.code, "message": e.message}}),
+        },
+    }
+}
+
+/// String wrapper used by the WASM binding.
+pub fn dispatch_json(s: &str) -> String {
+    let v = serde_json::from_str(s).unwrap_or(Value::Null);
+    dispatch_value(v).to_string()
+}
+
+mod erased {
+    use serde::Serialize;
+    use serde_json::Value;
+
+    /// Object-safe "serialize to Value" so `dispatch` can share one helper.
+    pub trait Ser {
+        fn to_value(&self) -> Value;
+    }
+    impl<T: Serialize> Ser for T {
+        fn to_value(&self) -> Value {
+            serde_json::to_value(self).unwrap_or(Value::Null)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_op_round_trips_through_the_envelope() {
+        let dims = json!([{"key":"gtm","label":"GTM","weight":1.0,"score":7.0,"owner":"bizdev"}]);
+        let r = dispatch_value(json!({"op":"score.overall","input":{"dimensions":dims}}));
+        assert_eq!(r["ok"], true);
+        assert_eq!(r["output"]["verdict"], "go");
+
+        let r = dispatch_value(
+            json!({"op":"sensitivity.filter","input":{"text":"I build APIs. I feel stressed."}}),
+        );
+        assert_eq!(r["output"]["kept"].as_array().unwrap().len(), 1);
+
+        let r = dispatch_value(json!({"op":"search.query","input":{"query":"break-even",
+            "corpus":[{"anchor":"kpi:breakeven","label":"Break-even","text":"break-even sites"}]}}));
+        assert_eq!(r["output"]["hits"][0]["anchor"], "kpi:breakeven");
+
+        let r = dispatch_value(
+            json!({"op":"finance.plan","input":{"netMonthlyPln":8000,"expensesMonthlyPln":5000,
+            "startupBudgetPln":0,"reservePln":0,"items":[]}}),
+        );
+        assert_eq!(r["output"]["surplusPln"], 3000);
+
+        let graph = json!({"userId":"u","version":1,"nodes":[{"id":"s_py","type":"Skill","label":"Python","level":3,
+            "tier":"profile","conf":"high","status":"confirmed","src":"t"}],"edges":[]});
+        let r = dispatch_value(
+            json!({"op":"graph.coverage","input":{"graph":graph,"idea":"shiftplate",
+            "scenario":{"market":"PL","funding":"bootstrapped"}}}),
+        );
+        assert_eq!(r["ok"], true, "{r}");
+        assert!(r["output"]["rows"].as_array().unwrap().len() >= 14);
+    }
+
+    #[test]
+    fn errors_are_envelopes() {
+        assert_eq!(
+            dispatch_value(json!({"op":"nope","input":{}}))["error"]["code"],
+            "bad_call"
+        );
+        assert_eq!(
+            dispatch_value(json!({"op":"score.overall","input":{}}))["error"]["code"],
+            "bad_input"
+        );
+        assert!(dispatch_json("not json").contains("bad_call"));
+    }
+}

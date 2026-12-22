@@ -1,0 +1,25 @@
+# deps & builds
+node_modules/
+dist/
+target/
+.turbo/
+*.tsbuildinfo
+__pycache__/
+.venv/
+.pytest_cache/
+.ruff_cache/
+cdk.out/
+pkg/
+
+# env & secrets: never commit
+.env
+.env.*
+!.env.example
+*.pem
+
+# local-only material (contains personal data)
+prototype/local/
+.claude/settings.local.json
+.mye-local/
+
+.DS_Store

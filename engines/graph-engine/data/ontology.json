@@ -1,0 +1,79 @@
+{
+  "capabilities": {
+    "product_eng": "Build the software product",
+    "mobile": "Mobile app (iOS/Android)",
+    "cloud": "Cloud infra & DevOps",
+    "security": "Security, SSO & data protection",
+    "design": "Product / UX design",
+    "pm": "Customer discovery & product mgmt",
+    "b2b_sales": "B2B sales & negotiation",
+    "domain_food": "Food-service / hospital domain",
+    "legal": "Legal: food law, contracts, liability",
+    "ops": "Pilot operations & support",
+    "finance_ops": "Bookkeeping, tax, invoicing",
+    "ai": "AI / ML features",
+    "data": "Data & analytics",
+    "language_pl": "Polish business language",
+    "us_presence": "US entity & US-based sales",
+    "fundraising": "Fundraising & investor relations"
+  },
+  "enables": {
+    "s_py": { "product_eng": 1 },
+    "s_next": { "product_eng": 0.8, "mobile": 0.6, "design": 0.2 },
+    "s_sysd": { "product_eng": 1 },
+    "s_agentic": { "ai": 1 },
+    "s_rag": { "ai": 1 },
+    "s_llm": { "ai": 1 },
+    "s_aws": { "cloud": 1 },
+    "s_events": { "cloud": 0.8 },
+    "s_secnet": { "security": 1, "cloud": 0.6 },
+    "s_obs": { "cloud": 0.6, "ops": 0.4 },
+    "s_data": { "data": 1 },
+    "s_db": { "data": 0.8, "product_eng": 0.5 },
+    "s_sre": { "cloud": 0.9, "ops": 0.6 },
+    "s_qa": { "security": 0.6, "product_eng": 0.4 },
+    "d_dd": { "pm": 0.6, "b2b_sales": 0.2, "fundraising": 0.2 },
+    "r_re": { "pm": 0.6 },
+    "a_blog": { "fundraising": 0.3, "b2b_sales": 0.2 },
+    "i_infra": { "b2b_sales": 0.4, "pm": 0.3 },
+    "l_en": { "b2b_sales": 0.3 },
+    "l_pl": { "language_pl": 1 },
+    "s_design": { "design": 1 },
+    "s_sales": { "b2b_sales": 1 },
+    "n_health": { "domain_food": 0.8, "b2b_sales": 0.3 },
+    "s_mobile": { "mobile": 1 }
+  },
+  "unknownWhen": { "language_pl": "u_pl" },
+  "playbook": {
+    "product_eng": "you", "mobile": "learn", "cloud": "you", "security": "you", "design": "outsource",
+    "pm": "you", "b2b_sales": "partner", "domain_food": "advisor", "legal": "outsource", "ops": "you",
+    "finance_ops": "outsource", "ai": "you", "data": "you", "language_pl": "confirm", "us_presence": "partner",
+    "fundraising": "advisor"
+  },
+  "ideas": {
+    "shiftplate": {
+      "base": [
+        { "capability": "product_eng", "need": 3, "critical": true, "phase": "MVP" },
+        { "capability": "mobile", "need": 2, "critical": false, "phase": "MVP" },
+        { "capability": "cloud", "need": 2, "critical": false, "phase": "MVP" },
+        { "capability": "security", "need": 2, "critical": false, "phase": "MVP" },
+        { "capability": "design", "need": 2, "critical": false, "phase": "MVP" },
+        { "capability": "pm", "need": 2, "critical": true, "phase": "Discovery" },
+        { "capability": "b2b_sales", "need": 3, "critical": true, "phase": "Pilot" },
+        { "capability": "domain_food", "need": 2, "critical": true, "phase": "Pilot" },
+        { "capability": "legal", "need": 2, "critical": true, "phase": "Pilot" },
+        { "capability": "ops", "need": 2, "critical": false, "phase": "Pilot" },
+        { "capability": "finance_ops", "need": 1, "critical": false, "phase": "Company" },
+        { "capability": "ai", "need": 1, "critical": false, "phase": "Phase 2" },
+        { "capability": "data", "need": 1, "critical": false, "phase": "Phase 2" }
+      ],
+      "byMarket": {
+        "PL": [{ "capability": "language_pl", "need": 3, "critical": true, "phase": "Pilot" }],
+        "*": [{ "capability": "us_presence", "need": 2, "critical": true, "phase": "Pilot" }]
+      },
+      "byFunding": {
+        "angel": [{ "capability": "fundraising", "need": 2, "critical": false, "phase": "Raise" }]
+      }
+    }
+  }
+}

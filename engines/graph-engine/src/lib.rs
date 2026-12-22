@@ -1,0 +1,386 @@
+//! Builder-graph capability coverage, founder fit and agent context.
+//!
+//! The ontology (capabilities, `ENABLES` weights, playbook modes, idea
+//! requirements) is data in `data/ontology.json`, embedded at compile time.
+//! Identity attributes have no node type in the schema and are never read here.
+
+use std::collections::BTreeMap;
+use std::sync::OnceLock;
+
+use contracts_types::{
+    BuilderGraph, CoverageRow, CoverageStatus, Funding, Node, NodeStatus, NodeType, PlanMode,
+    Requirement, Scenario, Tier,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use thiserror::Error;
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IdeaRequirements {
+    pub base: Vec<Requirement>,
+    #[serde(default)]
+    pub by_market: BTreeMap<String, Vec<Requirement>>,
+    #[serde(default)]
+    pub by_funding: BTreeMap<String, Vec<Requirement>>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Ontology {
+    pub capabilities: BTreeMap<String, String>,
+    pub enables: BTreeMap<String, BTreeMap<String, f64>>,
+    #[serde(default)]
+    pub unknown_when: BTreeMap<String, String>,
+    pub playbook: BTreeMap<String, PlanMode>,
+    pub ideas: BTreeMap<String, IdeaRequirements>,
+}
+
+#[derive(Debug, Error, PartialEq)]
+pub enum GraphError {
+    #[error("unknown idea {0}")]
+    UnknownIdea(String),
+}
+
+/// Embedded default ontology.
+pub fn ontology() -> &'static Ontology {
+    static O: OnceLock<Ontology> = OnceLock::new();
+    O.get_or_init(|| {
+        serde_json::from_str(include_str!("../data/ontology.json")).expect("valid ontology.json")
+    })
+}
+
+/// Requirements for an idea under a scenario: base + market-specific (or `*`) + funding-specific.
+pub fn requirements(
+    o: &Ontology,
+    idea: &str,
+    sc: &Scenario,
+) -> Result<Vec<Requirement>, GraphError> {
+    let i = o
+        .ideas
+        .get(idea)
+        .ok_or_else(|| GraphError::UnknownIdea(idea.into()))?;
+    let mut r = i.base.clone();
+    if let Some(m) = i.by_market.get(&sc.market).or_else(|| i.by_market.get("*")) {
+        r.extend(m.iter().cloned());
+    }
+    let f = match sc.funding {
+        Funding::Bootstrapped => "bootstrapped",
+        Funding::Angel => "angel",
+        Funding::Vc => "vc",
+        Funding::Grant => "grant",
+    };
+    if let Some(x) = i.by_funding.get(f) {
+        r.extend(x.iter().cloned());
+    }
+    Ok(r)
+}
+
+/// Contribution level of a node: skills use their level, unknowns count 0, other evidence counts 3.
+fn node_level(n: &Node) -> f64 {
+    match n.node_type {
+        NodeType::Skill => n
+            .level
+            .or_else(|| n.props.get("level").and_then(Value::as_f64))
+            .unwrap_or(0.0),
+        NodeType::Unknown => 0.0,
+        _ => 3.0,
+    }
+}
+
+fn round1(x: f64) -> f64 {
+    (x * 10.0).round() / 10.0
+}
+
+/// How much of a capability the graph provides: strongest contributor plus a
+/// quarter of the second, capped at 3. Returns the value and the evidence node ids.
+pub fn have(o: &Ontology, g: &BuilderGraph, cap: &str) -> (f64, Vec<String>) {
+    let mut c: Vec<(f64, &str)> = o
+        .enables
+        .iter()
+        .filter_map(|(id, m)| Some((m.get(cap)?, g.node(id)?)))
+        .map(|(w, n)| (node_level(n) * w, n.id.as_str()))
+        .collect();
+    c.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let v = match c.as_slice() {
+        [] => 0.0,
+        [a] => a.0,
+        [a, b, ..] => a.0 + 0.25 * b.0,
+    };
+    (
+        round1(v.min(3.0)),
+        c.iter().take(2).map(|x| x.1.to_string()).collect(),
+    )
+}
+
+/// One row per requirement with status and staffing plan.
+pub fn coverage(o: &Ontology, g: &BuilderGraph, reqs: &[Requirement]) -> Vec<CoverageRow> {
+    reqs.iter()
+        .map(|r| {
+            let (h, via) = have(o, g, &r.capability);
+            let unknown = o
+                .unknown_when
+                .get(&r.capability)
+                .is_some_and(|u| g.node(u).is_some());
+            let status = if unknown {
+                CoverageStatus::Unknown
+            } else if h >= r.need {
+                CoverageStatus::Covered
+            } else if h > 0.0 {
+                CoverageStatus::Partial
+            } else {
+                CoverageStatus::Gap
+            };
+            let plan = if status == CoverageStatus::Covered {
+                Some(PlanMode::You)
+            } else {
+                o.playbook.get(&r.capability).copied()
+            };
+            CoverageRow {
+                capability: r.capability.clone(),
+                need: r.need,
+                have: h,
+                status,
+                via,
+                plan,
+            }
+        })
+        .collect()
+}
+
+/// Hours per week from the node linked by `AVAILABLE`: a confirmed fact's
+/// `value`, else an unknown's `estimate`, else 10.
+pub fn hours_per_week(g: &BuilderGraph) -> (f64, bool) {
+    g.edges
+        .iter()
+        .filter(|e| e.rel == "AVAILABLE")
+        .filter_map(|e| g.node(&e.t))
+        .find_map(|n| match n.node_type {
+            NodeType::Unknown => n
+                .props
+                .get("estimate")
+                .and_then(Value::as_f64)
+                .map(|v| (v, false)),
+            _ => n
+                .props
+                .get("value")
+                .and_then(Value::as_f64)
+                .map(|v| (v, true)),
+        })
+        .unwrap_or((10.0, false))
+}
+
+/// Unresolved constraints flagged `blocking` cost 0.25 each.
+fn blocking_constraints(g: &BuilderGraph) -> impl Iterator<Item = &Node> {
+    g.nodes.iter().filter(|n| {
+        n.node_type == NodeType::Constraint
+            && n.status != NodeStatus::Resolved
+            && n.props
+                .get("blocking")
+                .and_then(Value::as_bool)
+                .unwrap_or(false)
+    })
+}
+
+/// Founder fit 0–10: 2 + 8 × weighted coverage (critical capabilities weigh 2),
+/// minus 0.25 per blocking constraint, minus 0.5 below 8 h/week. Rounded to 0.1.
+pub fn founder_fit(rows: &[CoverageRow], reqs: &[Requirement], g: &BuilderGraph) -> f64 {
+    let (mut num, mut den) = (0.0, 0.0);
+    for (row, req) in rows.iter().zip(reqs) {
+        let w = if req.critical { 2.0 } else { 1.0 };
+        num += w * row.have.min(row.need);
+        den += w * row.need;
+    }
+    let mut s = 2.0 + 8.0 * if den > 0.0 { num / den } else { 0.0 };
+    s -= 0.25 * blocking_constraints(g).count() as f64;
+    if hours_per_week(g).0 < 8.0 {
+        s -= 0.5;
+    }
+    round1(s.clamp(0.0, 10.0))
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentContext {
+    pub graph_version: u32,
+    pub covered: Vec<Value>,
+    pub gaps: Vec<Value>,
+    pub constraints: Vec<Value>,
+    pub capacity: Value,
+    pub finance_derived: Value,
+    pub planning_style: Vec<String>,
+    pub never_used: Vec<&'static str>,
+}
+
+/// What agents receive. Evidence is referenced by node id only; `private`
+/// nodes contribute nothing but the caller-supplied derived finance values;
+/// `style` labels appear only when `use_style` is set. No node props are copied.
+pub fn agent_context(
+    g: &BuilderGraph,
+    rows: &[CoverageRow],
+    finance_derived: Value,
+    use_style: bool,
+) -> AgentContext {
+    let visible = |id: &str| g.node(id).is_some_and(|n| n.tier == Tier::Profile);
+    let (hours, confirmed) = hours_per_week(g);
+    AgentContext {
+        graph_version: g.version,
+        covered: rows
+            .iter()
+            .filter(|r| r.status == CoverageStatus::Covered)
+            .map(|r| json!({"capability": r.capability, "evidence": r.via.iter().filter(|v| visible(v)).collect::<Vec<_>>()}))
+            .collect(),
+        gaps: rows
+            .iter()
+            .filter(|r| r.status != CoverageStatus::Covered)
+            .map(|r| json!({"capability": r.capability, "status": r.status, "plan": r.plan}))
+            .collect(),
+        constraints: blocking_constraints(g)
+            .filter(|n| n.tier == Tier::Profile)
+            .map(|n| json!({"id": n.id}))
+            .collect(),
+        capacity: json!({"hoursPerWeek": hours, "hoursConfirmed": confirmed}),
+        finance_derived,
+        planning_style: if use_style {
+            g.nodes.iter().filter(|n| n.tier == Tier::Style).map(|n| n.label.clone()).collect()
+        } else {
+            vec![]
+        },
+        never_used: vec!["nationality", "age", "health", "religion", "family", "appearance"],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use contracts_types::Funding;
+
+    /// Synthetic "Example builder": a backend/cloud engineer with no sales, design or food-service evidence.
+    fn example() -> BuilderGraph {
+        let n = |id: &str, t: &str, level: Option<f64>, tier: &str, props: Value| -> Value {
+            json!({"id": id, "type": t, "label": id, "level": level, "tier": tier, "conf": "high",
+                   "status": "imported", "src": "fixture", "props": props})
+        };
+        let nodes = vec![
+            n("me", "Person", None, "profile", json!({})),
+            n("s_py", "Skill", Some(3.0), "profile", json!({})),
+            n("s_sysd", "Skill", Some(3.0), "profile", json!({})),
+            n("s_next", "Skill", Some(2.0), "profile", json!({})),
+            n("s_aws", "Skill", Some(3.0), "profile", json!({})),
+            n("s_secnet", "Skill", Some(2.0), "profile", json!({})),
+            n("s_sre", "Skill", Some(3.0), "profile", json!({})),
+            n("s_data", "Skill", Some(3.0), "profile", json!({})),
+            n("s_agentic", "Skill", Some(3.0), "profile", json!({})),
+            n("r_re", "Role", None, "profile", json!({})),
+            n(
+                "u_pl",
+                "Unknown",
+                None,
+                "profile",
+                json!({"ask": "Polish level?"}),
+            ),
+            n(
+                "u_hours",
+                "Unknown",
+                None,
+                "profile",
+                json!({"estimate": 10}),
+            ),
+            n("f_net", "Finance", None, "private", json!({"value": 9999})),
+            n(
+                "c_job",
+                "Constraint",
+                None,
+                "profile",
+                json!({"blocking": true}),
+            ),
+            n("p_rhythm", "Preference", None, "style", json!({})),
+        ];
+        serde_json::from_value(json!({"userId": "u_example", "version": 1, "nodes": nodes,
+            "edges": [{"s": "me", "rel": "AVAILABLE", "t": "u_hours"}]}))
+        .unwrap()
+    }
+
+    fn sc(m: &str, f: Funding) -> Scenario {
+        Scenario {
+            market: m.into(),
+            funding: f,
+        }
+    }
+
+    #[test]
+    fn have_is_max_plus_quarter_second() {
+        let (v, via) = have(ontology(), &example(), "product_eng");
+        // s_py 3×1 and s_sysd 3×1 → 3 + 0.75 capped at 3
+        assert_eq!(v, 3.0);
+        assert_eq!(via.len(), 2);
+        let (m, _) = have(ontology(), &example(), "mobile"); // s_next 2×0.6
+        assert_eq!(m, 1.2);
+        assert_eq!(have(ontology(), &example(), "legal").0, 0.0);
+    }
+
+    #[test]
+    fn coverage_statuses_and_plans() {
+        let o = ontology();
+        let reqs = requirements(o, "shiftplate", &sc("PL", Funding::Angel)).unwrap();
+        assert!(reqs.iter().any(|r| r.capability == "language_pl"));
+        assert!(reqs.iter().any(|r| r.capability == "fundraising"));
+        let rows = coverage(o, &example(), &reqs);
+        let get = |c: &str| rows.iter().find(|r| r.capability == c).unwrap();
+        assert_eq!(get("product_eng").status, CoverageStatus::Covered);
+        assert_eq!(get("product_eng").plan, Some(PlanMode::You));
+        assert_eq!(get("mobile").status, CoverageStatus::Partial);
+        assert_eq!(get("legal").plan, Some(PlanMode::Outsource));
+        assert_eq!(get("language_pl").status, CoverageStatus::Unknown);
+        let us = requirements(o, "shiftplate", &sc("US", Funding::Bootstrapped)).unwrap();
+        assert!(us.iter().any(|r| r.capability == "us_presence"));
+        assert!(requirements(o, "nope", &sc("US", Funding::Vc)).is_err());
+    }
+
+    #[test]
+    fn founder_fit_in_range_and_sensitive_to_constraints() {
+        let o = ontology();
+        let g = example();
+        let reqs = requirements(o, "shiftplate", &sc("US", Funding::Bootstrapped)).unwrap();
+        let fit = founder_fit(&coverage(o, &g, &reqs), &reqs, &g);
+        assert!((4.0..8.0).contains(&fit), "fit {fit}");
+        let mut resolved = g.clone();
+        resolved
+            .nodes
+            .iter_mut()
+            .find(|n| n.id == "c_job")
+            .unwrap()
+            .status = NodeStatus::Resolved;
+        let fit2 = founder_fit(&coverage(o, &resolved, &reqs), &reqs, &resolved);
+        assert!((fit2 - fit - 0.3).abs() < 0.11, "{fit} → {fit2}");
+    }
+
+    #[test]
+    fn agent_context_never_leaks_private_or_identity() {
+        let o = ontology();
+        let mut g = example();
+        // Even if an importer slipped identity props onto a node, they must not surface.
+        g.nodes[0]
+            .props
+            .insert("nationality".into(), json!("Atlantis"));
+        g.nodes[0].props.insert("age".into(), json!(99));
+        let reqs = requirements(o, "shiftplate", &sc("US", Funding::Bootstrapped)).unwrap();
+        let rows = coverage(o, &g, &reqs);
+        let ctx = serde_json::to_string(&agent_context(
+            &g,
+            &rows,
+            json!({"ventureCashPerMonthPln": 1150}),
+            false,
+        ))
+        .unwrap();
+        assert!(!ctx.contains("9999"), "private value leaked");
+        assert!(
+            !ctx.contains("Atlantis") && !ctx.contains("99,"),
+            "identity leaked: {ctx}"
+        );
+        assert!(!ctx.contains("p_rhythm"), "style used without consent");
+        assert!(ctx.contains("1150"));
+        let with_style = serde_json::to_string(&agent_context(&g, &rows, json!({}), true)).unwrap();
+        assert!(with_style.contains("p_rhythm"));
+    }
+}

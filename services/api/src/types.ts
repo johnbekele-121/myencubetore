@@ -1,0 +1,27 @@
+import type { Report, ReportPatch } from "@mye/contracts";
+
+export const STAGES = ["dd", "prototype", "plan", "launch"] as const;
+export type Stage = (typeof STAGES)[number];
+
+export interface Idea {
+  id: string;
+  userId: string;
+  raw: string;
+  stage: Stage;
+  currentVersion: number; // 0 until the pipeline writes version 1
+  createdAt: string;
+}
+
+export interface VersionSummary {
+  version: number;
+  author: string;
+  reason: string;
+  overall: number;
+  createdAt: string;
+}
+
+export interface StoredVersion {
+  report: Report;
+  summary: VersionSummary;
+  patch?: ReportPatch;
+}

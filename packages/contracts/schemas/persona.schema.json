@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://myencubetore.dev/schemas/persona.schema.json",
+  "title": "PersonaSpec",
+  "description": "Frontmatter of services/agents/personas/<id>.md. The markdown body is the system prompt.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "name", "initials", "wave", "tier", "mandate", "tools", "owns", "output"],
+  "properties": {
+    "id": { "$ref": "report.schema.json#/$defs/PersonaId" },
+    "name": { "type": "string" },
+    "initials": { "type": "string", "pattern": "^[A-Z]{2}$" },
+    "color": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$" },
+    "wave": { "type": "integer", "minimum": 0, "maximum": 4 },
+    "tier": { "enum": ["fast", "standard", "deep"] },
+    "mandate": { "type": "string", "maxLength": 240 },
+    "owns": { "type": "array", "items": { "type": "string" }, "description": "Dimension keys this persona scores" },
+    "reads": { "type": "array", "items": { "type": "string" }, "description": "Persona ids whose dossiers are in context" },
+    "tools": { "type": "array", "items": { "enum": ["web_search", "fetch_source", "cite", "graph_query", "engine_score", "engine_finance", "engine_coverage", "report_read", "propose_patch", "ask_founder"] } },
+    "output": { "enum": ["dossier", "questions", "verdict", "answer"] },
+    "maxToolCalls": { "type": "integer", "minimum": 1, "maximum": 40, "default": 12 },
+    "evals": { "type": "string", "description": "Path to eval cases, relative to services/agents/evals" }
+  }
+}

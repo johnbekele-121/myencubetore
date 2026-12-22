@@ -1,0 +1,44 @@
+/* myencubetore design tokens. Light on bare :root, dark via OS preference unless the user forced light, or forced dark. */
+:root {
+  --bg: #f1f3ef; --panel: #ffffff; --ink: #13201c; --muted: #56655f; --line: #d5dcd7;
+  --accent: #0b7a6b; --accent-soft: #dcefea; --heat: #a86300; --hl: #fff4cf;
+  --good: #1d7f46; --warn: #a86300; --crit: #b83426;
+  --good-bg: #e2f3e8; --warn-bg: #fbefd9; --crit-bg: #f8e1de;
+  --shadow: 0 1px 2px rgba(19, 32, 28, 0.05), 0 2px 8px rgba(19, 32, 28, 0.04);
+  --shadow-lg: 0 2px 4px rgba(19, 32, 28, 0.05), 0 12px 32px rgba(19, 32, 28, 0.08);
+  --display: "Bricolage Grotesque", "Avenir Next", system-ui, sans-serif;
+  --body: "IBM Plex Sans", system-ui, -apple-system, sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, Menlo, monospace;
+  --radius: 12px;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0e1513; --panel: #16201d; --ink: #e4ece8; --muted: #9aaaa3; --line: #2a3833;
+    --accent: #3fc2ac; --accent-soft: #163a33; --heat: #e9a23b; --hl: #2e2914;
+    --good: #5bcb89; --warn: #e9a23b; --crit: #f0776a;
+    --good-bg: #17301f; --warn-bg: #352812; --crit-bg: #3a1c19;
+    --shadow: 0 1px 2px rgba(0, 0, 0, 0.35); --shadow-lg: 0 2px 4px rgba(0, 0, 0, 0.35), 0 12px 32px rgba(0, 0, 0, 0.35);
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0e1513; --panel: #16201d; --ink: #e4ece8; --muted: #9aaaa3; --line: #2a3833;
+  --accent: #3fc2ac; --accent-soft: #163a33; --heat: #e9a23b; --hl: #2e2914;
+  --good: #5bcb89; --warn: #e9a23b; --crit: #f0776a;
+  --good-bg: #17301f; --warn-bg: #352812; --crit-bg: #3a1c19;
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.35); --shadow-lg: 0 2px 4px rgba(0, 0, 0, 0.35), 0 12px 32px rgba(0, 0, 0, 0.35);
+  color-scheme: dark;
+}
+
+.mye-box { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 18px; min-width: 0; box-shadow: var(--shadow); }
+.mye-pill { font: 500 11px/1 var(--mono); padding: 5px 8px; border-radius: 99px; white-space: nowrap; text-transform: uppercase; letter-spacing: 0.05em; display: inline-block; }
+.mye-pill[data-tone="good"] { background: var(--good-bg); color: var(--good); }
+.mye-pill[data-tone="warn"] { background: var(--warn-bg); color: var(--warn); }
+.mye-pill[data-tone="crit"] { background: var(--crit-bg); color: var(--crit); }
+.mye-pill[data-tone="neutral"] { background: var(--bg); color: var(--muted); }
+.mye-kpi { background: var(--panel); padding: 14px 16px; }
+.mye-kpi b { display: block; font: 700 21px/1.2 var(--display); font-variant-numeric: tabular-nums; }
+.mye-kpi span { font-size: 13px; color: var(--muted); }
+.mye-kpi.is-new { background: var(--hl); }
+.mye-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 1px; background: var(--line); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+.mye-label { font: 500 11.5px/1.2 var(--mono); text-transform: uppercase; letter-spacing: 0.09em; color: var(--muted); margin: 0 0 10px; }

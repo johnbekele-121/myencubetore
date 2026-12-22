@@ -1,0 +1,21 @@
+[project]
+name = "myencubetore-workspace"
+version = "0.0.0"
+requires-python = ">=3.13"
+
+[tool.uv.workspace]
+members = ["services/agents", "services/profile", "packages/py-kit"]
+
+[tool.uv]
+dev-dependencies = ["pytest>=8.3", "ruff>=0.8", "mypy>=1.13"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py313"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "S", "RUF"]
+ignore = ["S101"]
+
+[tool.pytest.ini_options]
+testpaths = ["services/agents/tests", "services/profile/tests", "packages/py-kit/tests"]

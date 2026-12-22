@@ -1,0 +1,96 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://myencubetore.dev/schemas/report.schema.json",
+  "title": "Report",
+  "description": "One immutable version of an idea's due-diligence report.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["ideaId", "version", "scenario", "thesis", "dimensions", "findings", "assumptions", "sources", "createdAt"],
+  "properties": {
+    "ideaId": { "type": "string", "pattern": "^[a-z0-9-]{3,64}$" },
+    "version": { "type": "integer", "minimum": 1 },
+    "scenario": { "$ref": "#/$defs/Scenario" },
+    "thesis": { "type": "string", "minLength": 10 },
+    "dimensions": { "type": "array", "items": { "$ref": "#/$defs/Dimension" } },
+    "findings": { "type": "array", "items": { "$ref": "#/$defs/Finding" } },
+    "assumptions": { "type": "array", "items": { "$ref": "#/$defs/Assumption" } },
+    "sources": { "type": "array", "items": { "$ref": "#/$defs/Source" } },
+    "gate": { "type": "number", "minimum": 0, "maximum": 10, "default": 6.5 },
+    "createdAt": { "type": "string", "format": "date-time" }
+  },
+  "$defs": {
+    "Scenario": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["market", "funding"],
+      "properties": {
+        "market": { "type": "string", "pattern": "^[A-Z]{2}$", "description": "ISO 3166-1 alpha-2 launch market" },
+        "funding": { "enum": ["bootstrapped", "angel", "vc", "grant"] }
+      }
+    },
+    "Dimension": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["key", "label", "weight", "score", "owner"],
+      "properties": {
+        "key": { "type": "string", "pattern": "^[a-z_]+$" },
+        "label": { "type": "string" },
+        "weight": { "type": "number", "exclusiveMinimum": 0, "maximum": 3 },
+        "score": { "type": "number", "minimum": 0, "maximum": 10 },
+        "manual": { "type": "boolean", "default": false },
+        "owner": { "$ref": "#/$defs/PersonaId" }
+      }
+    },
+    "Finding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "persona", "text", "grounding"],
+      "properties": {
+        "id": { "type": "string", "description": "Anchor id, e.g. finding:compliance:0" },
+        "persona": { "$ref": "#/$defs/PersonaId" },
+        "text": { "type": "string", "minLength": 3 },
+        "dimension": { "type": "string" },
+        "grounding": { "$ref": "#/$defs/Grounding" },
+        "markets": { "type": "array", "items": { "type": "string", "pattern": "^[A-Z]{2}$" }, "description": "Empty = all markets" },
+        "founderInput": { "type": "boolean", "default": false }
+      }
+    },
+    "Grounding": {
+      "description": "Every claim is cited, tied to a builder-graph node, or explicitly an estimate.",
+      "oneOf": [
+        { "type": "object", "additionalProperties": false, "required": ["kind", "sourceIds"], "properties": { "kind": { "const": "cited" }, "sourceIds": { "type": "array", "minItems": 1, "items": { "type": "integer", "minimum": 1 } } } },
+        { "type": "object", "additionalProperties": false, "required": ["kind", "nodeIds"], "properties": { "kind": { "const": "graph" }, "nodeIds": { "type": "array", "minItems": 1, "items": { "type": "string" } } } },
+        { "type": "object", "additionalProperties": false, "required": ["kind", "method"], "properties": { "kind": { "const": "estimate" }, "method": { "type": "string", "minLength": 3 } } }
+      ]
+    },
+    "Assumption": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "text", "status"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^A[0-9]{1,2}$" },
+        "text": { "type": "string" },
+        "status": { "enum": ["open", "pass", "fail"] },
+        "testedBy": { "type": "array", "items": { "$ref": "#/$defs/PersonaId" } }
+      }
+    },
+    "Source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "title", "publisher", "kind", "url"],
+      "properties": {
+        "id": { "type": "integer", "minimum": 1 },
+        "title": { "type": "string" },
+        "publisher": { "type": "string" },
+        "kind": { "enum": ["statute", "regulation", "case-law", "government-data", "industry-data", "research", "company", "pricing", "docs"] },
+        "url": { "type": "string", "format": "uri" },
+        "quote": { "type": "string", "description": "Passage that supports the claim" },
+        "retrievedAt": { "type": "string", "format": "date-time" },
+        "cacheKey": { "type": "string", "description": "S3 key of the fetched page snapshot" }
+      }
+    },
+    "PersonaId": {
+      "enum": ["intake", "market", "customer", "intel", "compliance", "tech", "bizdev", "cfo", "redteam", "founder", "ic"]
+    }
+  }
+}
