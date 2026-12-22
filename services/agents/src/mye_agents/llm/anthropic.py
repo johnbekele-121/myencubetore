@@ -298,8 +298,11 @@ class AnthropicProvider:
                 r = await client.get(self._url("models"), headers=headers, params=params)
                 if r.status_code >= 400:
                     self._raise_http(r.status_code, r.headers, r.content)
-                data = r.json()
-                ids.extend(str(m["id"]) for m in data.get("data", []) if "id" in m)
+                try:
+                    data = r.json()
+                    ids.extend(str(m["id"]) for m in data.get("data", []) if "id" in m)
+                except (ValueError, AttributeError, TypeError) as e:
+                    raise ProviderError(f"provider {self.id} returned an invalid models listing") from e
                 after = data.get("last_id")
                 if not (data.get("has_more") and after):
                     break

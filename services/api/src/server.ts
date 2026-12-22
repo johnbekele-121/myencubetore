@@ -8,6 +8,7 @@ import { Hono } from "hono";
 import { createApp, type ApiDeps } from "./app.js";
 import { internalTokenFromEnv } from "./auth.js";
 import { agentsUrlFromEnv, dbPathFromEnv, engineFromEnv, portFromEnv, repoFromEnv, webDistFromEnv } from "./config.js";
+import { settingsProxy } from "./settings-proxy.js";
 import { localGuard, v1BodyLimit } from "./guard.js";
 import { EventRelay, problem, relayPublisher, relayRoutes } from "./relay/index.js";
 import type { SqliteRepo } from "./repo-sqlite.js";
@@ -63,6 +64,14 @@ export function createServer(deps: ServerDeps) {
       ...(deps.heartbeatMs !== undefined ? { heartbeatMs: deps.heartbeatMs } : {}),
       ...(deps.maxSubscribers !== undefined ? { maxSubscribers: deps.maxSubscribers } : {}),
       ...(deps.maxStreamMs !== undefined ? { maxStreamMs: deps.maxStreamMs } : {}),
+      ...(deps.fetch ? { fetch: deps.fetch } : {}),
+    }),
+  );
+  app.route(
+    "/",
+    settingsProxy({
+      agentsUrl: deps.agentsUrl ?? "http://127.0.0.1:4600",
+      internalToken: deps.internalToken,
       ...(deps.fetch ? { fetch: deps.fetch } : {}),
     }),
   );
