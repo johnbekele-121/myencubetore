@@ -23,7 +23,7 @@ export const ANCHOR_REGISTRY: Partial<Record<AnchorArea, AnchorEntry[]>> = {
     { owner: "versions", shape: "btn:show-change", note: "show diff" },
     { owner: "report", shape: "btn:approve-prototype", note: "approve the gate and move to Prototype" },
     { owner: "report", shape: "btn:edit-score-<key>", note: "try a new score for a dimension (engine preview)" },
-    { owner: "settings", shape: "btn:test-connection | btn:save-settings", note: "settings actions" },
+    { owner: "settings", shape: "btn:test-connection:<providerId> | btn:save-settings", note: "settings actions" },
   ],
   scn: [{ owner: "workspace", shape: "scn:market:<CC> | scn:market:other | scn:funding:<f>", note: "scenario chips" }],
   persona: [{ owner: "desk", shape: "persona:<id>", note: "agent desk card" }],
