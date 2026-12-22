@@ -11,6 +11,7 @@ asking for the summary).
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import json
 import logging
 import re
@@ -142,7 +143,7 @@ def _first_message(persona: Persona, inputs: AgentInputs) -> str:
 class AgentLoop:
     def __init__(
         self, router: Any, publisher: Any, *, text_flush_ms: int = 50, text_flush_chars: int = 400,
-        deadline_s: float = 600.0,
+        deadline_s: float = 600.0, tool_descriptions: dict[str, str] | None = None,
     ) -> None:
         """router: mye_agents.router.Router; publisher: mye_kit.events.EventPublisher."""
         self.router = router
@@ -150,6 +151,7 @@ class AgentLoop:
         self.text_flush_ms = text_flush_ms
         self.text_flush_chars = text_flush_chars
         self.deadline_s = deadline_s
+        self.tool_descriptions = tool_descriptions or {}  # name -> description shown to the model (chat mode)
 
     def _pub(self, run_id: str, type_: str, **payload: Any) -> None:
         """Best-effort publish: a broken event bus never fails a persona."""
@@ -213,7 +215,8 @@ class AgentLoop:
         """Returns an error string for a persona-level failure, else None."""
         spec = persona.spec
         agent_id = persona.id
-        tools = tool_specs(spec)
+        tools = [dataclasses.replace(t, description=self.tool_descriptions.get(t.name, t.description))
+                 for t in tool_specs(spec)]
         tags = {"persona": persona.id, "run": inputs.run_id}
         messages: list[Message] = [Message.user(_first_message(persona, inputs))]
         calls_made = 0

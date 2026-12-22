@@ -48,7 +48,7 @@ export type {
   EvaluateAnswerRequest,
   EvaluateAnswerResponse,
 } from "../gen/ts/qa.js";
-export type { ChatMode, ChatTurnRequest, ChatTurnAccepted, ChatMessage, ChatSession } from "../gen/ts/chat.js";
+export type { ChatMode, ChatTurnRequest, ChatTurnAccepted, ChatTurnForward, ReportDigest, ChatMessage, ChatSession } from "../gen/ts/chat.js";
 export type { Stage, StageChangeRequest, StageState, PrototypeSpec, BuildPlan, LaunchBundle } from "../gen/ts/stages.js";
 export type {
   Fact as ProfileFact,
