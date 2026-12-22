@@ -26,6 +26,9 @@ importers:
       '@mye/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
+      '@mye/engine':
+        specifier: workspace:*
+        version: link:../../packages/engine
       '@mye/events':
         specifier: workspace:*
         version: link:../../packages/events
