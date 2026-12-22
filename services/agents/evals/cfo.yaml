@@ -1,0 +1,126 @@
+# Financial Modeler: owns `economics`. Never calculates; engine outputs are findings grounded as estimates.
+persona: cfo
+cases:
+  - id: strong-engine-backed-economics
+    description: Runs the finance engine twice, quotes the output as an estimate with a method, adjusts economics, asks about the payer.
+    live: true
+    graph_context: {ventureCashPerMonth: 800, startupBudget: 3000}
+    engine:
+      finance.plan: {unitMargin: 4.1, paybackMonths: 5, breakEvenCustomers: 38}
+    steps:
+      - tool_calls:
+          - {name: report_read, input: {section: all}}
+          - {name: graph_query, input: {kind: context}}
+      - tool_calls: [{name: engine_finance, input: {inputs: {price: 29, containers: 20, washCost: 6, deliveryCost: 8}}}]
+      - tool_calls: [{name: engine_finance, input: {inputs: {price: 29, containers: 20, washCost: 9, deliveryCost: 8}}}]
+      - tool_calls:
+          - name: ask_founder
+            input:
+              question: Who pays the delivery fee, and what return does that payer get?
+              why: Delivery is the largest variable cost and the payer is undecided.
+              dimension: economics
+              rubric: [names the payer, quantifies the return, shows a test, is specific to delivery]
+          - name: propose_patch
+            input:
+              reason: unit economics
+              ops:
+                - op: addFinding
+                  finding:
+                    text: The finance engine reports a unit margin of 4.1 and break-even at 38 customers.
+                    dimension: economics
+                    grounding: {kind: estimate, method: "finance engine: price 29, 20 containers, wash 6, delivery 8"}
+                - {op: adjustScore, dimension: economics, delta: 0.5, evidence: positive unit margin in the engine run}
+      - text: Wash cost moves the result most. Payback is five months in the base case.
+    expect:
+      tools_ok: [report_read, graph_query, engine_finance, engine_finance, ask_founder, propose_patch]
+      patches: 1
+      questions: 1
+      dimensions: [economics]
+      grounding_kinds: [estimate]
+
+  - id: web-search-refused
+    description: cfo has fetch_source and cite but no web_search; pricing pages must be supplied by URL.
+    steps:
+      - tool_calls: [{name: web_search, input: {query: payment processor fees}}]
+      - text: Search is not available to the financial modeler.
+    expect:
+      tools_refused: [web_search]
+      patches: 0
+
+  - id: foreign-dimension-rejected
+    description: Economics only; a market finding and a founder score are refused.
+    steps:
+      - tool_calls:
+          - name: propose_patch
+            input:
+              reason: market view
+              ops:
+                - op: addFinding
+                  finding: {text: Demand is strong., dimension: market, grounding: {kind: estimate, method: guess}}
+      - tool_calls: [{name: propose_patch, input: {reason: founder view, ops: [{op: adjustScore, dimension: founder, delta: 1, evidence: capable}]}}]
+      - text: Both refused.
+    expect:
+      tools_refused: [propose_patch, propose_patch]
+      patches: 0
+
+  - id: ungrounded-number-rejected
+    description: A finding with a number but no grounding is refused; the estimate with the engine method lands.
+    engine:
+      finance.plan: {unitMargin: 4.1}
+    steps:
+      - tool_calls: [{name: engine_finance, input: {inputs: {price: 29}}}]
+      - tool_calls:
+          - name: propose_patch
+            input:
+              reason: margin
+              ops:
+                - op: addFinding
+                  finding: {text: The unit margin is 4.1., dimension: economics}
+      - tool_calls:
+          - name: propose_patch
+            input:
+              reason: margin, grounded
+              ops:
+                - op: addFinding
+                  finding:
+                    text: The unit margin is 4.1.
+                    dimension: economics
+                    grounding: {kind: estimate, method: "finance engine: price 29"}
+      - text: The margin comes straight from the finance engine.
+    expect:
+      tools_ok: [engine_finance, propose_patch]
+      tools_refused: [propose_patch]
+      patches: 1
+      findings: 1
+
+  - id: cited-processor-fee
+    description: Third-party fee cited from a pricing page and used in a cited finding.
+    pages:
+      "https://pay.example.com/pricing":
+        title: Payments pricing
+        text: "Card payments cost 1.5 percent plus 0.25 per transaction."
+    steps:
+      - tool_calls: [{name: fetch_source, input: {url: "https://pay.example.com/pricing"}}]
+      - tool_calls:
+          - name: cite
+            input:
+              url: https://pay.example.com/pricing
+              title: Payments pricing
+              publisher: Example Pay
+              kind: pricing
+              quote: Card payments cost 1.5 percent plus 0.25 per transaction.
+      - tool_calls:
+          - name: propose_patch
+            input:
+              reason: processor fees
+              ops:
+                - op: addFinding
+                  finding:
+                    text: The payment processor lists 1.5 percent plus 0.25 per card transaction.
+                    dimension: economics
+                    grounding: {kind: cited, sourceIds: [1]}
+      - text: Fee inputs for the finance run are now sourced.
+    expect:
+      tools_ok: [fetch_source, cite, propose_patch]
+      ops_include: [addSource, addFinding]
+      grounding_kinds: [cited]
