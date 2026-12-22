@@ -202,10 +202,12 @@ def _default_router_factory(settings: ServerSettings, state: _State) -> Any:
     if settings.fake_llm:
         return build_router(True)
     service = state.settings_service
-    if service is None:
+    if service is None:  # vault unavailable: environment providers, in-memory daily budget
         routing = load_routing()
         return Router(from_env(os.environ, routing), routing=routing)
-    router = Router([], routing=service.routing)
+    from .budget import SqliteBudget
+
+    router = Router([], routing=service.routing, budget=SqliteBudget(service.db))
     _reconfigure(router, service, settings.user_id)
     return router
 
@@ -285,6 +287,7 @@ class _State:
         self.engine: Any = None
         self.runs: OrderedDict[str, RunRecord] = OrderedDict()
         self.search_factory: Any = None
+        self.usage_store: Any = None
         self._offline_fetcher: Any = None
 
     async def ensure_settings(self) -> SettingsService | None:
@@ -353,6 +356,16 @@ class _State:
                 svc, svc.vault, PageCache(), budget=RouterBudget(self.get_router))
         return self.search_factory.build(self.settings.user_id)
 
+    def get_usage_store(self) -> Any:
+        """Per-run usage persistence over the settings service's AgentsDb; None offline (fake, no service)."""
+        if self.usage_store is None and self.settings_service is not None:
+            from .budget import RunUsageStore
+
+            db = getattr(self.settings_service, "db", None)
+            if db is not None:
+                self.usage_store = RunUsageStore(db)
+        return self.usage_store
+
     def get_engine(self) -> Any:
         if self.engine is None:
             self.engine = self.engine_factory()
@@ -405,7 +418,7 @@ async def _execute(state: _State, rec: RunRecord, req: RunRequest, concurrency: 
         pipe = Pipeline(
             router=state.get_router(), publisher=state.publisher, sink=state.sink_factory(),
             tools=ToolDeps(engine=state.get_engine(), search=search, fetcher=fetcher,
-                           graph=FakeGraph()), **extra)
+                           graph=FakeGraph()), usage_store=state.get_usage_store(), **extra)
         result = await pipe.run(req)
     except asyncio.CancelledError:
         _finish(rec, "error", RunError(code="internal", message="cancelled"))
@@ -502,10 +515,19 @@ def create_app(
         return _json(202, RunStartResponse(run_id=run_id, idea_id=body.idea_id).dump())
 
     async def get_run(request: Request) -> Response:
-        rec = state.runs.get(request.path_params["run_id"])
+        run_id = request.path_params["run_id"]
+        rec = state.runs.get(run_id)
         if rec is None:
             return _json(404, {"error": "not found"})
-        return _json(200, rec.status().dump())
+        status = rec.status()
+        store = state.get_usage_store() if not rec.active else None
+        if store is not None and status.tokens_in is None:
+            stored = store.usage_for_run(run_id)
+            if stored is not None:
+                status = status.model_copy(update={
+                    "tokens_in": stored.tokens_in, "tokens_out": stored.tokens_out,
+                    "cost_usd": stored.cost_usd, "cost_known": stored.cost_known})
+        return _json(200, status.dump())
 
     async def cancel_run(request: Request) -> Response:
         rec = state.runs.get(request.path_params["run_id"])

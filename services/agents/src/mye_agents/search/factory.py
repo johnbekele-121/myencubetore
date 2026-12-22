@@ -33,26 +33,16 @@ class SearchBudget(Protocol):
 
 
 class RouterBudget:
-    """SearchBudget over a Router's token budget (same counter and limit as its own calls).
-
-    The router exposes no public accessor for its budget, so this reads `Router._budget` (a `TokenBudget`) and
-    `Router._limit()`; swap these two lines for public methods if the router grows them.
-    """
+    """SearchBudget over a Router's token budget (same counter and limit as its own calls)."""
 
     def __init__(self, router: Callable[[], Any]) -> None:
         self._router = router
 
     def check(self, user_id: str) -> None:
-        from ..router import BudgetExceeded
-
-        r = self._router()
-        limit = r._limit()
-        if limit > 0 and r._budget.used(user_id) >= limit:
-            raise BudgetExceeded(f"daily token budget of {limit} reached")
+        self._router().check_budget(user_id)
 
     def record(self, user_id: str, tokens: int) -> None:
-        if tokens > 0:
-            self._router()._budget.add(user_id, tokens)
+        self._router().charge(user_id, tokens)
 
 
 class DefaultSearchFactory:

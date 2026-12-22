@@ -170,10 +170,10 @@ async def test_budget_exceeded_and_accumulates():
     budget = InMemoryBudget()
     f = Fake("a", [[done(60, 50)], [done()]])
     r, _ = make([f], routing=routing, budget=budget)
-    await run(r)
+    await run(r, rq=req(50))  # reserves 50 <= 100, reconciles to the actual 110
     assert budget.used("u") == 110
     with pytest.raises(BudgetExceeded) as ei:
-        await run(r)
+        await run(r, rq=req(50))
     assert ei.value.code == "budget" and len(f.calls) == 1
     # zero limit disables the check
     off = {**ROUTING, "budget": {"dailyTokensPerUser": 0}}
