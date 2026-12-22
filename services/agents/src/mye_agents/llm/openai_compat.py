@@ -1,4 +1,9 @@
-"""OpenAI Chat Completions adapter (OpenAI and every OpenAI-compatible proxy), no SDK."""
+"""OpenAI Chat Completions adapter (OpenAI and every OpenAI-compatible proxy), no SDK.
+
+User-configured headers are applied after the defaults on purpose, so they may override `authorization`
+(gateways that want a different scheme). Hop-by-hop headers are rejected when settings are saved
+(`FORBIDDEN_HEADERS`).
+"""
 
 from __future__ import annotations
 
@@ -350,6 +355,8 @@ class OpenAICompatProvider:
             items = data.get("data") or data.get("models") or []
         else:
             items = []
+        if not isinstance(items, list):
+            raise ProviderError(f"provider {self.id} returned an invalid models listing")
         ids: list[str] = []
         for it in items:
             if isinstance(it, str):
