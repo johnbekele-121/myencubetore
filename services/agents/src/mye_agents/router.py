@@ -219,7 +219,11 @@ class Router:
             raise BudgetExceeded(f"daily token budget of {limit} reached")
         cands = self._candidates(snap, tier)
         if not cands:
-            raise NoProviderAvailable(NO_PROVIDER_HINT)
+            if not snap.configs:
+                raise NoProviderAvailable(NO_PROVIDER_HINT)
+            raise NoProviderAvailable(
+                f"no usable provider or model for tier {tier!r}: open Settings and assign a provider "
+                "and model to this tier")
         cap = self._tier_max(tier)
         if cap is not None and req.max_tokens > cap:
             req = dataclasses.replace(req, max_tokens=cap)

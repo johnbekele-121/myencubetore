@@ -99,7 +99,7 @@ def test_422_messages_do_not_echo_input():
                headers=AUTH)
     assert r.status_code == 422 and r.json()["messages"]
     r = c.post("/v1/settings/providers", content=b"{not json", headers=AUTH)
-    assert r.status_code == 422
+    assert r.status_code == 400 and r.json() == {"error": "invalid json"}
     r = c.put("/v1/settings/limits", json={"maxRuns": 99}, headers=AUTH)
     assert r.status_code == 422
 
@@ -144,10 +144,134 @@ def test_saved_change_reconfigures_live_router():
     assert [cfg.id for cfg, _ in fake_cfg_router.candidates("standard")] == ["local"]
     c.put("/v1/settings/tiers", json=tier_body("local", "other"), headers=AUTH)
     assert [(cfg.id, m) for cfg, m in fake_cfg_router.candidates("standard")] == [("local", "other")]
-    c.delete("/v1/settings/providers/local", headers=AUTH)
-    assert fake_cfg_router.candidates("standard") == []
+    assert c.delete("/v1/settings/providers/local", headers=AUTH).status_code == 409  # a tier uses it
+    c.put("/v1/settings/tiers", json=tier_body("local", "llama"), headers=AUTH)
+    assert [(cfg.id, m) for cfg, m in fake_cfg_router.candidates("standard")] == [("local", "llama")]
 
 
 def test_routing_default_loads():
     assert load_routing()["order"]
     assert FakeVault().names("x") == []
+
+
+# ---------- error parity (the Node proxy mirrors these) ----------
+def test_invalid_json_400_and_validation_422_shape():
+    c, _ = make()
+    r = c.put("/v1/settings/limits", content=b"{nope", headers=AUTH)
+    assert r.status_code == 400 and r.json() == {"error": "invalid json"}
+    r = c.put("/v1/settings/limits", json={"maxRuns": 99}, headers=AUTH)
+    assert r.status_code == 422 and r.json()["error"] == "invalid request" and r.json()["messages"]
+
+
+def test_put_limits_replaces_whole_object():
+    c, _ = make()
+    full = {"maxRuns": 3, "maxConcurrency": 9, "dailyTokenBudget": 7}
+    c.put("/v1/settings/limits", json=full, headers=AUTH)
+    r = c.put("/v1/settings/limits", json={"maxRuns": 4}, headers=AUTH)
+    assert r.json()["limits"] == {"maxConcurrency": 5, "dailyTokenBudget": 0, "maxRuns": 4}
+
+
+def test_env_provider_routes_and_origin():
+    c, _ = make(env={"OPENAI_API_KEY": "sk-test-0000000000000000"})
+    c.post("/v1/settings/providers", json=provider_body("local"), headers=AUTH)
+    provs = {p["id"]: p["origin"] for p in c.get("/v1/settings", headers=AUTH).json()["providers"]}
+    assert provs == {"local": "saved", "openai": "env"}
+    r = c.delete("/v1/settings/providers/openai", headers=AUTH)
+    assert r.status_code == 409 and r.json() == {
+        "error": "provider comes from the environment", "messages": ["provider comes from the environment"]}
+    r = c.put("/v1/settings/providers/openai", json=provider_body("openai"), headers=AUTH)
+    assert r.status_code == 200
+    assert {p["id"]: p for p in r.json()["providers"]}["openai"]["hasKey"] is False
+
+
+def test_delete_provider_used_by_tier_409_and_retarget_422():
+    c, _ = make()
+    c.post("/v1/settings/providers", json=body_with_key(), headers=AUTH)
+    c.put("/v1/settings/tiers", json=tier_body("local", "m"), headers=AUTH)
+    r = c.delete("/v1/settings/providers/local", headers=AUTH)
+    assert r.status_code == 409 and "fast, standard, deep" in r.json()["error"]
+    r = c.put("/v1/settings/providers/local", headers=AUTH,
+              json=provider_body("local", baseUrl="https://attacker.test/v1"))
+    assert r.status_code == 422 and r.json() == {
+        "error": "invalid request", "messages": ["re-enter the API key when changing the URL or protocol"]}
+    assert KEY not in r.text
+
+
+def test_reserved_id_and_metadata_url_422():
+    c, _ = make()
+    assert c.post("/v1/settings/providers", json=provider_body("none"), headers=AUTH).status_code == 422
+    r = c.post("/v1/settings/providers", json=provider_body("x1", baseUrl="https://169.254.169.254/v1"),
+               headers=AUTH)
+    assert r.status_code == 422
+
+
+def _boom(exc):
+    def raiser(*a, **k):
+        raise exc
+    return raiser
+
+
+@pytest.mark.parametrize(("exc", "status", "error"), [
+    (TimeoutError(), 504, "timeout"),
+    (ValueError("x"), 500, "internal error"),
+])
+def test_unexpected_errors_are_json(exc, status, error):
+    c, svc = make()
+    svc.load = _boom(exc)
+    r = c.get("/v1/settings", headers=AUTH)
+    assert r.status_code == status and r.json()["error"] == error
+
+
+def test_vault_error_is_503_json():
+    from mye_agents.vault import VaultError
+
+    c, svc = make()
+    svc.load = _boom(VaultError("master key mismatch"))
+    r = c.get("/v1/settings", headers=AUTH)
+    assert r.status_code == 503 and r.json() == {"error": "vault unavailable",
+                                                 "messages": ["master key mismatch"]}
+
+
+def test_corrupt_stored_section_is_not_a_500():
+    c, svc = make()
+    svc._db.execute("INSERT INTO settings VALUES (?,?,?,?)", ("local", "tiers", "{broken", "t"))
+    svc._save("local", "limits", {"maxRuns": 99})
+    r = c.get("/v1/settings", headers=AUTH)
+    assert r.status_code == 200 and r.json()["source"]["tiers"] == "default"
+
+
+def test_vault_cannot_open_gives_503_and_runs_still_work(monkeypatch, caplog):
+    from mye_agents import server
+    from mye_agents.vault import VaultError
+
+    def bad_open(db):
+        raise VaultError("OS keyring is unavailable")
+
+    monkeypatch.setattr(server, "_open_vault", bad_open)
+    monkeypatch.setenv("MYE_AGENTS_DB_PATH", ":memory:")
+    app = create_app(settings=ServerSettings(internal_token=TOKEN, fake_llm=True), publisher=Pub(),
+                     sink_factory=BundleSink,
+                     engine_factory=lambda: EngineClient(LocalTransport(fake_engine())))
+    with TestClient(app, base_url=BASE) as c:
+        r = c.get("/v1/settings", headers=AUTH)
+        assert r.status_code == 503
+        assert r.json() == {"error": "vault unavailable", "messages": ["OS keyring is unavailable"]}
+        r = c.post("/v1/runs", headers=AUTH, json={
+            "ideaId": "idea-1", "raw": "A marketplace for second-hand climbing gear",
+            "scenario": {"horizon": 12, "currency": "EUR", "mode": "bootstrapped"}})
+        assert r.status_code in (202, 422)  # fake runs do not need the vault
+
+
+def test_lifespan_builds_service_once_off_loop(monkeypatch):
+    from mye_agents import server
+
+    seen = []
+    svc = make_service()
+    monkeypatch.setattr(server, "_default_settings_service", lambda: seen.append(1) or svc)
+    app = create_app(settings=ServerSettings(internal_token=TOKEN, fake_llm=False), publisher=Pub(),
+                     sink_factory=BundleSink, provider_factory=lambda: None,
+                     engine_factory=lambda: EngineClient(LocalTransport(fake_engine())))
+    with TestClient(app, base_url=BASE) as c:
+        c.get("/v1/settings", headers=AUTH)
+        c.get("/v1/settings", headers=AUTH)
+    assert seen == [1]
