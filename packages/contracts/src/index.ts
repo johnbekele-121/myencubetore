@@ -12,6 +12,13 @@ export type {
 } from "../gen/ts/report.js";
 export type { ReportPatch, Op as PatchOp } from "../gen/ts/patch.js";
 export type { RunEvent, Mode } from "../gen/ts/events.js";
+export type {
+  RunStartRequest,
+  RunStartResponse,
+  RunStatus,
+  RejectedPatch,
+  InternalEventBatch,
+} from "../gen/ts/runs.js";
 export type { UiAction } from "../gen/ts/ui-action.js";
 export type { BuilderGraph, Node as GraphNode, Edge as GraphEdge, NodeType, Tier } from "../gen/ts/graph.js";
 export type { PersonaSpec } from "../gen/ts/persona.js";

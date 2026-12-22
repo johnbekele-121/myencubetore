@@ -10,7 +10,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from pydantic.alias_generators import to_camel
 
 PersonaId = Literal[
@@ -281,3 +281,56 @@ EventType = Literal[
     "report.patch.proposed", "report.version.created", "run.done", "run.error",
 ]
 EVENT_TYPES: tuple[str, ...] = EventType.__args__  # type: ignore[attr-defined]
+
+
+# ---------- runs (Node <-> Python localhost HTTP) ----------
+RunErrorCode = Literal["budget", "provider", "timeout", "validation", "internal"]
+
+
+class RunStartRequest(Model):
+    idea_id: Annotated[str, Field(pattern=r"^[a-z0-9-]{3,64}$")]
+    raw: Annotated[str, Field(min_length=10, max_length=4000)]
+    scenario: Scenario
+    personas: Annotated[list[PersonaId], Field(min_length=1)] | None = None
+
+    @field_validator("personas")
+    @classmethod
+    def _unique_personas(cls, v: list[str] | None) -> list[str] | None:
+        if v is not None and len(set(v)) != len(v):
+            raise ValueError("personas must be unique")
+        return v
+
+
+class RunStartResponse(Model):
+    run_id: str
+    idea_id: str
+
+
+class RejectedPatch(Model):
+    persona: PersonaId
+    error: Annotated[str, Field(max_length=500)]
+
+
+class RunError(Model):
+    code: RunErrorCode
+    message: Annotated[str, Field(max_length=500)]
+
+
+class RunStatus(Model):
+    run_id: str
+    idea_id: str
+    state: Literal["queued", "running", "done", "error"]
+    started_at: str
+    ended_at: str | None = None
+    version: Annotated[int, Field(ge=1)] | None = None
+    failed: list[str] | None = None
+    rejected: list[RejectedPatch] | None = None
+    tokens_in: int | None = None
+    tokens_out: int | None = None
+    cost_usd: float | None = None
+    cost_known: bool | None = None
+    error: RunError | None = None
+
+
+class InternalEventBatch(Model):
+    events: Annotated[list[dict[str, Any]], Field(min_length=1, max_length=500)]

@@ -6,8 +6,12 @@ requires-python = ">=3.13"
 dependencies = [
   "pydantic>=2.9",
   "jsonschema>=4.23",
-  "boto3>=1.35",
+  "httpx>=0.28",
+  "mye-engine",
 ]
+
+[tool.uv.sources]
+mye-engine = { workspace = true }
 
 [build-system]
 requires = ["hatchling"]

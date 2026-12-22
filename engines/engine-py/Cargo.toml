@@ -1,0 +1,21 @@
+[package]
+name = "engine-py"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "In-process Python binding (PyO3) over engine-core; built by maturin"
+
+[lib]
+name = "mye_engine"
+crate-type = ["cdylib", "rlib"]
+
+[features]
+# Enabled by maturin only; keeps `cargo test --workspace` linking cleanly.
+python = ["dep:pyo3", "pyo3/extension-module"]
+
+[dependencies]
+engine-core.workspace = true
+serde_json.workspace = true
+pyo3 = { version = "0.27", features = ["abi3-py313"], optional = true }

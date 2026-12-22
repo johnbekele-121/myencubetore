@@ -5,24 +5,27 @@ import { createApp } from "../src/app.js";
 import { InMemoryRepo } from "../src/repo.js";
 import { fakeEngine, patch, report1 } from "./fixtures.js";
 
-const H = { "x-mye-user": "u1", "content-type": "application/json" };
+const TOKEN = "fake-token-0000000000000000000000000000";
+const H = { authorization: `Bearer ${TOKEN}`, "x-mye-user": "u1", "content-type": "application/json" };
 let app: ReturnType<typeof createApp>;
 let published: RunEvent[];
 
+const intake = (ops: Parameters<typeof patch>[0]) => ({ ...patch(ops), author: { kind: "persona" as const, id: "intake", runId: "run-1" } });
 const call = (path: string, init: RequestInit = {}) => app.request(`/v1${path}`, { headers: H, ...init });
 const post = (path: string, body: unknown) => call(path, { method: "POST", body: JSON.stringify(body) });
 
 beforeEach(async () => {
   published = [];
   const events: Publisher = { publish: async (_r, evs) => void published.push(...evs) };
-  app = createApp({ repo: new InMemoryRepo(), engine: fakeEngine, events, newId: () => "shiftplate" });
+  app = createApp({ repo: new InMemoryRepo(), engine: fakeEngine, events, internalToken: TOKEN, newId: () => "shiftplate" });
   await post("/ideas", { raw: "Hospital canteen surplus for night-shift staff" });
   await post("/reports/shiftplate/versions", report1);
 });
 
 describe("api", () => {
   it("rejects unauthenticated calls", async () => {
-    expect((await app.request("/v1/ideas")).status).toBe(401);
+    const closed = createApp({ repo: new InMemoryRepo(), engine: fakeEngine, userOf: () => null });
+    expect((await closed.request("/v1/ideas")).status).toBe(401);
   });
 
   it("applies a grounded patch, appends a version and emits an event", async () => {
@@ -51,7 +54,7 @@ describe("api", () => {
   it("applies setThesis and creates assumptions, creating version N+1", async () => {
     const res = await post(
       "/reports/shiftplate/patches",
-      patch([
+      intake([
         { op: "setThesis", thesis: "Night-shift staff buy discounted surplus meals." },
         { op: "setAssumption", assumptionId: "A5", status: "open", text: "Staff will pay for surplus meals" },
         { op: "setAssumption", assumptionId: "A6", status: "open", text: "Canteens can pack within 15 minutes" },

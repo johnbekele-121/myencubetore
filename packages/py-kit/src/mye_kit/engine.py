@@ -1,8 +1,8 @@
-"""Client for the Rust engines (engine-lambda). Envelope: {"op", "input"} -> {"output"} | {"error"}.
+"""Client for the Rust engines. Envelope: {"op", "input"} -> {"ok": true, "output"} | {"ok": false, "error"}.
 
 Transports:
-- LambdaTransport: boto3 lambda invoke (production).
-- HttpTransport: POST to a local engine dev server (`pnpm dev`).
+- InProcessTransport: the `mye_engine` PyO3 module, called in-process (default).
+- HttpTransport: POST to an engine HTTP server.
 - LocalTransport: any callable(op, input) -> output (tests, fakes).
 """
 
@@ -24,22 +24,15 @@ class Transport(Protocol):
     def send(self, envelope: dict[str, Any]) -> dict[str, Any]: ...
 
 
-class LambdaTransport:
-    def __init__(self, function_name: str, client: Any | None = None) -> None:
-        self.function_name = function_name
-        if client is None:
-            import boto3
-
-            client = boto3.client("lambda")
-        self.client = client
+class InProcessTransport:
+    """Calls the Rust engines through the `mye_engine` extension module (imported lazily)."""
 
     def send(self, envelope: dict[str, Any]) -> dict[str, Any]:
-        resp = self.client.invoke(FunctionName=self.function_name, InvocationType="RequestResponse",
-                                  Payload=json.dumps(envelope).encode())
-        body = json.loads(resp["Payload"].read() or b"{}")
-        if resp.get("FunctionError"):
-            raise EngineError(body.get("errorMessage", "engine function error"))
-        return body
+        try:
+            import mye_engine
+        except ImportError as e:
+            raise EngineError("engine_unavailable: run `uv sync --all-packages`") from e
+        return json.loads(mye_engine.call(json.dumps(envelope)))
 
 
 class HttpTransport:
@@ -69,6 +62,13 @@ class EngineClient:
         if op not in ENGINE_OPS:
             raise EngineError(f"unknown engine op {op!r}")
         resp = self.transport.send({"op": op, "input": input})
-        if "error" in resp:
-            raise EngineError(str(resp["error"]))
+        err = resp.get("error")
+        if err is not None or resp.get("ok") is False:
+            if isinstance(err, dict):
+                raise EngineError(f"{err.get('code', 'engine_error')}: {err.get('message', '')}")
+            raise EngineError(str(err) if err is not None else "engine_error")
         return resp.get("output")
+
+
+def default_engine() -> EngineClient:
+    return EngineClient(InProcessTransport())

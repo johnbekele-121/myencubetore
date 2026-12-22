@@ -26,4 +26,6 @@ opt-level = "z"
 lto = true
 codegen-units = 1
 strip = true
-panic = "abort"
+# Engines run in-process (PyO3 in Python, WASM in Node): keep unwinding so a
+# panic becomes an error envelope instead of aborting the host process.
+panic = "unwind"

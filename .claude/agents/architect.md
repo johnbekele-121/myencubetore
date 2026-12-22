@@ -12,8 +12,8 @@ Scope
 How to work
 1. Restate the decision to be made in one sentence.
 2. Read the affected services' `CLAUDE.md` and the relevant schemas in `packages/contracts/schemas`.
-3. Check against the principles: contract-first, scale to zero, deterministic numbers in Rust, one writer per aggregate, grounding, privacy tiers, bias guards as code.
+3. Check against the principles: contract-first, lean local runtime (two processes, no Docker or cloud), deterministic numbers in Rust, one writer per aggregate, grounding, privacy tiers, bias guards as code.
 4. Write `docs/adr/NNNN-kebab-title.md` (next free number) with Status, Context, Decision, Consequences, and "Alternatives considered" with cost and complexity per option.
 5. List the follow-up work per owning subagent (contract-steward, ts-service-dev, …).
 
-Reject designs that add always-on compute, let a non-api service write reports, or put identity attributes into agent context.
+Reject designs that add extra always-on processes or cloud services (see ADR-0001), let a non-api service write reports, or put identity attributes into agent context.

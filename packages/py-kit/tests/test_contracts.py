@@ -1,5 +1,6 @@
 """Pydantic models must dump to payloads the JSON Schemas accept (guards drift)."""
 
+from jsonschema import Draft202012Validator
 from mye_kit import schemas
 from mye_kit.contracts import (
     AddFinding,
@@ -9,11 +10,16 @@ from mye_kit.contracts import (
     Edge,
     EstimateGrounding,
     Finding,
+    InternalEventBatch,
     Node,
     PatchAuthor,
     PersonaSpec,
+    RejectedPatch,
     Report,
     ReportPatch,
+    RunStartRequest,
+    RunStartResponse,
+    RunStatus,
     Scenario,
     SetAssumption,
     SetThesis,
@@ -21,6 +27,8 @@ from mye_kit.contracts import (
     UiAction,
 )
 from mye_kit.events import LocalBus
+
+RAW = "Hospital canteens sell surplus to night staff."
 
 
 def sample_report() -> Report:
@@ -94,3 +102,72 @@ def test_new_patch_ops_and_event_fields_match_schema():
     bus.publish("r1", "run.done", tokensIn=1, tokensOut=1, costUsd=0.0, failed=["cfo"], costKnown=False)
     for ev in bus.events:
         assert schemas.errors("events", ev) == [], ev
+
+
+def def_errors(name: str, payload):
+    """Validate against a $def of runs.schema.json."""
+    ref = {"$ref": f"{schemas.BASE_URI}runs.schema.json#/$defs/{name}"}
+    v = Draft202012Validator(ref, registry=schemas._registry())
+    return [e.message for e in v.iter_errors(payload)]
+
+
+def _start(**kw):
+    base = {"ideaId": "shiftplate", "raw": RAW, "scenario": {"market": "PL", "funding": "angel"}}
+    return {**base, **kw}
+
+
+def test_run_start_request_round_trip_and_rejections():
+    req = RunStartRequest(idea_id="shiftplate", raw=RAW, scenario=Scenario(market="PL", funding="angel"),
+                          personas=["market", "cfo"])
+    d = req.dump()
+    assert def_errors("RunStartRequest", d) == []
+    assert RunStartRequest.model_validate(d).dump() == d
+    assert def_errors("RunStartRequest", _start(raw="short"))
+    assert def_errors("RunStartRequest", _start(ideaId="Bad Id"))
+    assert def_errors("RunStartRequest", _start(personas=["wizard"]))
+    assert def_errors("RunStartRequest", _start(personas=[]))
+
+
+def test_run_status_response_batch_and_rejected():
+    assert def_errors("RunStartResponse", RunStartResponse(run_id="r1", idea_id="shiftplate").dump()) == []
+    st = RunStatus(run_id="r1", idea_id="shiftplate", state="done", started_at="2026-01-01T00:00:00.000Z",
+                   ended_at="2026-01-01T00:01:00.000Z", version=2,
+                   rejected=[RejectedPatch(persona="cfo", error="stale")],
+                   tokens_in=1, tokens_out=2, cost_usd=0.1, cost_known=True)
+    assert def_errors("RunStatus", st.dump()) == []
+    bus = LocalBus()
+    bus.publish("r1", "run.done", tokensIn=1, tokensOut=1, costUsd=0.0,
+                rejected=[RejectedPatch(persona="cfo", error="stale").dump()])
+    assert schemas.errors("events", bus.events[0]) == []
+    batch = InternalEventBatch(events=bus.events)
+    assert def_errors("InternalEventBatch", batch.dump()) == []
+    assert def_errors("InternalEventBatch", {"events": []})
+    bad = dict(bus.events[0], rejected=[{"persona": "nobody", "error": "x"}])
+    assert schemas.errors("events", bad)
+
+
+def test_run_start_request_schema_and_pydantic_agree():
+    from pydantic import ValidationError
+
+    cases = [
+        _start(),
+        _start(personas=["market", "cfo"]),
+        _start(personas=["market", "market"]),
+        _start(personas=[]),
+        _start(personas=["wizard"]),
+        _start(raw="short"),
+        _start(raw="x" * 4001),
+        _start(ideaId="Bad Id"),
+        _start(ideaId="ab"),
+        _start(extra=1),
+        _start(scenario={"market": "PL"}),
+        {"raw": RAW, "scenario": {"market": "PL", "funding": "angel"}},
+    ]
+    for payload in cases:
+        schema_ok = def_errors("RunStartRequest", payload) == []
+        try:
+            RunStartRequest.model_validate(payload)
+            model_ok = True
+        except ValidationError:
+            model_ok = False
+        assert schema_ok == model_ok, payload

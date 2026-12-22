@@ -36,6 +36,18 @@ export class ReorderBuffer {
     return out;
   }
 
+  /** Number of events held back behind a gap. */
+  get size(): number {
+    return this.pending.size;
+  }
+
+  /** Skip the gap at the head: jump to the lowest buffered seq and deliver what is contiguous from there. */
+  skipGap(): RunEvent[] {
+    if (this.pending.size === 0) return [];
+    this.next = Math.min(...this.pending.keys());
+    return this.drain();
+  }
+
   get expected(): number {
     return this.next;
   }

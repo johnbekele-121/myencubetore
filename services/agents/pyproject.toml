@@ -1,16 +1,18 @@
 [project]
 name = "mye-agents"
 version = "0.1.0"
-description = "Persona agents, orchestrator, tools, model router and BYOK for myencubetore"
+description = "Persona agents, orchestrator, tools, model router and local provider keys for myencubetore"
 requires-python = ">=3.13"
 dependencies = [
   "mye-kit",
   "httpx>=0.28",
   "jsonschema>=4.23",
-  "boto3>=1.35",
   "pydantic>=2.9",
   "pyyaml>=6.0",
   "cryptography>=43",
+  "starlette>=0.40",
+  "uvicorn>=0.32",
+  "mye-profile",
 ]
 
 [project.scripts]
@@ -19,6 +21,7 @@ mye-evals = "mye_agents.evals:main"
 
 [tool.uv.sources]
 mye-kit = { workspace = true }
+mye-profile = { workspace = true }
 
 [build-system]
 requires = ["hatchling"]

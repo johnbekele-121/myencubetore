@@ -19,6 +19,7 @@ export class InMemoryRepo implements Repo {
   private versions = new Map<string, StoredVersion[]>();
 
   async createIdea(idea: Idea) {
+    if (this.ideas.has(`${idea.userId}/${idea.id}`)) throw new ConflictError(`idea ${idea.id} exists`);
     this.ideas.set(`${idea.userId}/${idea.id}`, structuredClone(idea));
   }
   async getIdea(userId: string, ideaId: string) {

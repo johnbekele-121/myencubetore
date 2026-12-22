@@ -1,7 +1,7 @@
 """Locate and validate against the JSON Schemas in packages/contracts/schemas.
 
 Lookup order: $MYE_SCHEMAS_DIR, then walk up from this file to the repo root.
-Lambda bundles must copy the schemas directory and set MYE_SCHEMAS_DIR.
+Packaged or relocated installs must copy the schemas directory and set MYE_SCHEMAS_DIR.
 """
 
 from __future__ import annotations

@@ -8,16 +8,25 @@
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "lint": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run",
-    "dev": "tsx watch src/dev.ts"
+    "dev": "tsx watch --conditions=source src/server.ts",
+    "start": "tsx --conditions=source src/server.ts"
   },
   "dependencies": {
-    "@aws-sdk/client-dynamodb": "^3.716.0",
-    "@aws-sdk/client-lambda": "^3.716.0",
-    "@aws-sdk/lib-dynamodb": "^3.716.0",
     "@hono/node-server": "^1.13.7",
+    "@mye/chat": "workspace:*",
     "@mye/contracts": "workspace:*",
+    "@mye/engine": "workspace:*",
     "@mye/events": "workspace:*",
+    "ajv": "^8.20.0",
+    "ajv-formats": "^3.0.1",
+    "better-sqlite3": "^11.7.0",
     "hono": "^4.6.14"
   },
-  "devDependencies": { "@types/node": "^22.10.2", "tsx": "^4.19.2", "typescript": "^5.7.2", "vitest": "^2.1.8" }
+  "devDependencies": {
+    "@types/better-sqlite3": "^7.6.12",
+    "@types/node": "^22.10.2",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2",
+    "vitest": "^2.1.8"
+  }
 }

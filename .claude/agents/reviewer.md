@@ -11,7 +11,7 @@ Check, in order
 3. Single writer: anything other than `services/api` mutating reports.
 4. Arithmetic in prompts or agent code instead of engine ops.
 5. Grounding: findings without cited, graph or estimate grounding.
-6. Scale to zero: any always-on resource.
+6. Lean local runtime: a new process, port, Docker or cloud dependency, or unbounded memory or queues.
 7. Tests: is the change covered by the narrowest meaningful test?
 
 Output: a list ranked by severity, each with `path:line`, the problem, and a concrete fix. Say "no findings" if clean.

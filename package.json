@@ -13,7 +13,9 @@
     "test:rust": "cargo test --workspace",
     "test:py": "uv run --all-packages pytest -q",
     "check": "pnpm gen && git diff --exit-code -- packages/contracts/gen engines/contracts-types/src && turbo run lint typecheck test && cargo fmt --all --check && cargo clippy --workspace -- -D warnings && cargo test --workspace && uv run ruff check && uv run --all-packages pytest -q",
-    "format": "prettier --write . && cargo fmt --all && uv run ruff format"
+    "format": "prettier --write . && cargo fmt --all && uv run ruff format",
+    "smoke": "node tools/smoke-local.mjs",
+    "build:wasm": "bash tools/build-wasm.sh"
   },
   "devDependencies": {
     "prettier": "^3.4.2",

@@ -6,5 +6,6 @@ import uiAction from "../schemas/ui-action.schema.json" with { type: "json" };
 import graph from "../schemas/graph.schema.json" with { type: "json" };
 import persona from "../schemas/persona.schema.json" with { type: "json" };
 import engine from "../schemas/engine.schema.json" with { type: "json" };
+import runs from "../schemas/runs.schema.json" with { type: "json" };
 
-export const schemas = { report, patch, events, uiAction, graph, persona, engine } as const;
+export const schemas = { runs, report, patch, events, uiAction, graph, persona, engine } as const;

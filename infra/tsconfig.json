@@ -1,5 +1,0 @@
-{
-  "extends": "../tsconfig.base.json",
-  "compilerOptions": { "rootDir": ".", "types": ["node"], "exactOptionalPropertyTypes": false },
-  "include": ["bin/**/*.ts", "lib/**/*.ts", "test/**/*.ts"]
-}
