@@ -50,12 +50,37 @@ export function ownershipViolations(report: Report, patch: ReportPatch): string[
   return out.slice(0, MAX_VIOLATIONS);
 }
 
-/** Founders edit prose and statuses, never agent-owned scores. A manual setScore is the founder's explicit override. */
-export function founderViolations(patch: ReportPatch): string[] {
+/**
+ * Founders: explicit allow-list, deny by default. Allowed ops:
+ * setThesis, setAssumption, setScenario, setScore (manual only), addFinding (persona "founder", no dimension or a founder-owned one),
+ * removeFinding (founder-authored findings only). Everything else (adjustScore, addSource, ...) is denied.
+ */
+export function founderViolations(report: Report, patch: ReportPatch): string[] {
   const out: string[] = [];
+  const owners = new Map(report.dimensions.map((d) => [d.key, d.owner as string]));
   for (const op of patch.ops) {
-    if (op.op === "adjustScore") out.push(`adjustScore ${op.dimension}: scores come only from personas`);
-    if (op.op === "setScore" && !op.manual) out.push(`setScore ${op.dimension}: founders may only set manual scores`);
+    switch (op.op) {
+      case "setThesis":
+      case "setAssumption":
+      case "setScenario":
+        break;
+      case "setScore":
+        if (!op.manual) out.push(`setScore ${op.dimension}: founders may only set manual scores`);
+        break;
+      case "addFinding":
+        if (op.finding.persona !== "founder") out.push(`addFinding ${op.finding.id}: founders may only add findings as persona founder`);
+        if (op.finding.dimension !== undefined && owners.get(op.finding.dimension) !== "founder") {
+          out.push(`addFinding ${op.finding.id}: dimension ${op.finding.dimension} is not founder-owned`);
+        }
+        break;
+      case "removeFinding": {
+        const f = report.findings.find((x) => x.id === op.findingId);
+        if (f && f.persona !== "founder") out.push(`removeFinding ${op.findingId}: written by ${f.persona}, founders may only remove their own`);
+        break;
+      }
+      default:
+        out.push(`${(op as { op: string }).op}: not permitted for founders`);
+    }
   }
   return out.slice(0, MAX_VIOLATIONS);
 }

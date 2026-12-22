@@ -32,6 +32,8 @@ export class SqliteRepo implements Repo {
   private readonly cache = new Map<string, Database.Statement>();
 
   constructor(path: string) {
+    // Single-user local runtime: versions/patches are keyed by idea id alone (ideas are user-scoped, ids are not).
+    // Multi-user would add user_id to those keys via a new migration.
     this.db = new Database(path);
     this.db.pragma("journal_mode = WAL");
     this.db.pragma("synchronous = NORMAL");
@@ -120,7 +122,7 @@ export class SqliteRepo implements Repo {
   putRun(run: RunRecord): void {
     this.q(
       `INSERT INTO runs (id, idea_id, user_id, state, status_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT(id) DO UPDATE SET state = excluded.state, status_json = excluded.status_json, updated_at = excluded.updated_at`,
+       ON CONFLICT(id) DO UPDATE SET idea_id = CASE WHEN runs.idea_id = 'unknown' THEN excluded.idea_id ELSE runs.idea_id END, state = excluded.state, status_json = excluded.status_json, updated_at = excluded.updated_at`,
     ).run(run.id, run.ideaId, run.userId, run.state, JSON.stringify(run.status), run.createdAt, run.updatedAt);
   }
 
@@ -139,6 +141,14 @@ export class SqliteRepo implements Repo {
       for (const e of events) n += ins.run(runId, e.seq, e.ts, e.type, JSON.stringify(e)).changes;
       return n;
     })();
+  }
+
+  hasEvent(runId: string, seq: number): boolean {
+    return this.q("SELECT 1 FROM events WHERE run_id = ? AND seq = ?").get(runId, seq) !== undefined;
+  }
+
+  countEvents(runId: string): number {
+    return (this.q("SELECT COUNT(*) AS n FROM events WHERE run_id = ?").get(runId) as { n: number }).n;
   }
 
   eventsSince(runId: string, afterSeq: number, limit = 500): StoredEvent[] {

@@ -10,6 +10,7 @@ import { fakeEngine } from "./fixtures.js";
 
 const TOKEN = "fake-token-0000000000000000000000000000";
 const TS = "2026-12-22T00:00:00.000Z";
+const HOST = { host: "127.0.0.1:4500" };
 const auth = { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" };
 const ev = (seq: number, type = "text.delta", extra: Record<string, unknown> = {}) =>
   type === "text.delta" ? { runId: "run-1", seq, ts: TS, type, agentId: "market", text: `t${seq}`, ...extra } : { runId: "run-1", seq, ts: TS, type, ...extra };
@@ -27,7 +28,9 @@ async function readSse(res: Response): Promise<{ id: string; event: string }[]> 
 
 let repo: SqliteRepo;
 let python: Server | undefined;
+const servers: { close: () => void }[] = [];
 afterEach(() => {
+  for (const r of servers.splice(0)) r.close();
   repo.close();
   python?.close();
   python = undefined;
@@ -36,8 +39,24 @@ beforeEach(() => {
   repo = new SqliteRepo(":memory:");
 });
 
+/** Hono's app.request sends no Host header; add the loopback Host (and a JSON content-type for bodies) like a real client. */
+const withHost = <A extends { request: (p: string, i?: RequestInit) => Response | Promise<Response> }>(app: A): A => {
+  const request = (path: string, init: RequestInit = {}) => {
+    const headers = new Headers(init.headers);
+    if (!headers.has("host")) headers.set("host", HOST.host);
+    if (init.method && init.method !== "GET" && !headers.has("content-type")) headers.set("content-type", "application/json");
+    return app.request(path, { ...init, headers });
+  };
+  return { ...app, request } as A;
+};
+
 const mk = (extra: Parameters<typeof createServer>[0] extends infer T ? Partial<T> : never = {}) =>
-  createServer({ repo, engine: fakeEngine, internalToken: TOKEN, agentsUrl: "http://127.0.0.1:1", webDist: "/nonexistent-dir-xyz", heartbeatMs: 20, ...extra });
+  mkRaw(extra, true);
+const mkRaw = (extra: Parameters<typeof createServer>[0] extends infer T ? Partial<T> : never, wrap: boolean) => {
+  const s = createServer({ repo, engine: fakeEngine, internalToken: TOKEN, agentsUrl: "http://127.0.0.1:1", webDist: "/nonexistent-dir-xyz", heartbeatMs: 20, port: 4500, ...extra });
+  servers.push(s.relay);
+  return wrap ? { ...s, app: withHost(s.app) } : s;
+};
 
 describe("POST /internal/events", () => {
   it("401 without or with a wrong token", async () => {
@@ -129,6 +148,7 @@ describe("GET /v1/runs/:runId/events", () => {
 
   it("relay.close() ends open streams (graceful shutdown)", async () => {
     const { app, relay } = mk();
+    await post(app, [ev(0)]);
     const res = await app.request("/v1/runs/run-1/events");
     const reader = res.body!.getReader();
     await reader.read().then(() => {}, () => {}).catch(() => {}); // may be heartbeat

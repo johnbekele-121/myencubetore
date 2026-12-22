@@ -1,12 +1,14 @@
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { streamSSE } from "hono/streaming";
-import { validateEventBatchShape, validateRunStart } from "@mye/events";
-import { isInternal } from "../auth.js";
+import { validateEventBatchShape, validateRunStart } from "@mye/events/validate";
+import { isInternal, LOCAL_USER_ID } from "../auth.js";
 import type { SqliteRepo } from "../repo-sqlite.js";
-import { EventValidationError, type EventRelay } from "./relay.js";
+import { EventValidationError, RunEventCapError, RunTerminalError, type EventRelay } from "./relay.js";
 
 export const MAX_EVENT_BODY_BYTES = 2 * 1024 * 1024;
+export const MAX_SSE_SUBSCRIBERS = 64;
+export const MAX_SSE_LIFETIME_MS = 30 * 60_000;
 const RUN_ID = /^[A-Za-z0-9_.-]{1,128}$/;
 
 export interface RelayRoutesDeps {
@@ -16,6 +18,10 @@ export interface RelayRoutesDeps {
   /** Base URL of the Python agents server. */
   agentsUrl: string;
   heartbeatMs?: number;
+  /** Max concurrent SSE streams (429 beyond). Default 64. */
+  maxSubscribers?: number;
+  /** Max lifetime of one SSE stream; the client reconnects with Last-Event-ID. Default 30 min. */
+  maxStreamMs?: number;
   fetch?: typeof fetch;
   now?: () => Date;
   userId?: string;
@@ -34,7 +40,9 @@ export function relayRoutes(deps: RelayRoutesDeps) {
   const doFetch = deps.fetch ?? fetch;
   const now = deps.now ?? (() => new Date());
   const heartbeatMs = deps.heartbeatMs ?? 15_000;
-  const userId = deps.userId ?? "local";
+  const userId = deps.userId ?? LOCAL_USER_ID;
+  const maxSubscribers = deps.maxSubscribers ?? MAX_SSE_SUBSCRIBERS;
+  const maxStreamMs = deps.maxStreamMs ?? MAX_SSE_LIFETIME_MS;
 
   /* ---------- Python -> Node event batches ---------- */
   app.post(
@@ -57,6 +65,8 @@ export function relayRoutes(deps: RelayRoutesDeps) {
         return c.json({ stored });
       } catch (e) {
         if (e instanceof EventValidationError) return problem(422, "invalid event", { index: e.index, detail: e.detail });
+        if (e instanceof RunTerminalError) return problem(409, "run already finished", { runId: e.runId });
+        if (e instanceof RunEventCapError) return problem(413, "too many events for this run", { runId: e.runId });
         throw e;
       }
     },
@@ -69,10 +79,20 @@ export function relayRoutes(deps: RelayRoutesDeps) {
     const raw = c.req.header("last-event-id") ?? c.req.query("after");
     const parsed = raw === undefined || raw === "" ? -1 : Number(raw);
     if (!Number.isInteger(parsed)) return problem(400, "after / Last-Event-ID must be an integer");
-    const sub = deps.relay.subscribe(runId, parsed);
+    // Unknown run: no runs row and nothing stored. (The proxy writes the row when a run starts.)
+    if (!deps.repo.getRun(runId) && deps.repo.eventsSince(runId, -1, 1).length === 0) return problem(404, "run not found");
+    if (deps.relay.subscriberCount >= maxSubscribers) return problem(429, "too many open event streams");
     c.header("x-accel-buffering", "no");
+    const signal = c.req.raw.signal;
     return streamSSE(c, async (stream) => {
-      stream.onAbort(() => sub.close());
+      // Subscribe only now that the stream is live, and tie it to every way the client can go away.
+      const sub = deps.relay.subscribe(runId, parsed);
+      const stop = () => sub.close();
+      stream.onAbort(stop);
+      signal.addEventListener("abort", stop);
+      const lifetime = setTimeout(stop, maxStreamMs);
+      lifetime.unref();
+      if (signal.aborted) stop();
       try {
         while (!stream.aborted) {
           const e = await sub.next(heartbeatMs);
@@ -81,6 +101,8 @@ export function relayRoutes(deps: RelayRoutesDeps) {
           else await stream.writeSSE({ id: String(e.seq), event: e.type, data: JSON.stringify(e) });
         }
       } finally {
+        clearTimeout(lifetime);
+        signal.removeEventListener("abort", stop);
         sub.close();
       }
     });
@@ -115,9 +137,12 @@ export function relayRoutes(deps: RelayRoutesDeps) {
       const text = await r.text();
       try {
         const { runId } = JSON.parse(text) as { runId?: unknown };
-        if (typeof runId === "string" && !deps.repo.getRun(runId)) {
+        if (typeof runId === "string") {
+          const cur = deps.repo.getRun(runId);
           const t = now().toISOString();
-          deps.repo.putRun({ id: runId, ideaId: v.value.ideaId, userId, state: "queued", status: {}, createdAt: t, updatedAt: t });
+          if (!cur) deps.repo.putRun({ id: runId, ideaId: v.value.ideaId, userId, state: "queued", status: {}, createdAt: t, updatedAt: t });
+          // The relay may have seen the run's first events before this reply; fix the placeholder idea id.
+          else if (cur.ideaId === "unknown") deps.repo.putRun({ ...cur, ideaId: v.value.ideaId, updatedAt: t });
         }
       } catch {
         /* non-JSON reply: pass it through untouched */

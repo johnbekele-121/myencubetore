@@ -17,6 +17,8 @@
     "@mye/contracts": "workspace:*",
     "@mye/engine": "workspace:*",
     "@mye/events": "workspace:*",
+    "ajv": "^8.20.0",
+    "ajv-formats": "^3.0.1",
     "better-sqlite3": "^11.7.0",
     "hono": "^4.6.14"
   },

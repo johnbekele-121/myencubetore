@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import type { Report, ReportPatch } from "@mye/contracts";
-import { Sequencer, type Publisher } from "@mye/events";
+import { API_SEQ_BASE, Sequencer, type Publisher } from "@mye/events";
 import type { AnswerEvaluator } from "./answers.js";
 import { EngineError, type EngineClient } from "./engine.js";
 import { groundingViolations } from "./grounding.js";
@@ -9,6 +9,7 @@ import { isInternal, LOCAL_USER_ID } from "./auth.js";
 import { founderViolations, ownershipViolations } from "./ownership.js";
 import { ConflictError, type Repo } from "./repo.js";
 import { STAGES, type Idea, type Stage } from "./types.js";
+import { checkPatch, checkReport } from "./validate.js";
 
 export interface ApiDeps {
   repo: Repo;
@@ -37,6 +38,9 @@ class Rejection extends HTTPException {
 }
 
 const IDEA_ID = /^[a-z0-9-]{3,64}$/;
+/** runs.schema RunStartRequest.raw maxLength */
+const IDEA_RAW_MAX = 4000;
+const IDEA_RAW_MIN = 10;
 
 export function createApp(deps: ApiDeps) {
   const now = deps.now ?? (() => new Date());
@@ -60,13 +64,33 @@ export function createApp(deps: ApiDeps) {
     return idea;
   };
 
+  /** Parses the JSON body; anything unparsable is a 400, never a 500. */
+  const readJson = async (c: { req: { json: () => Promise<unknown> } }): Promise<unknown> => {
+    try {
+      return await c.req.json();
+    } catch {
+      throw new Rejection(400, "body must be valid JSON", ["body is not valid JSON"]);
+    }
+  };
+  const objectBody = async (c: { req: { json: () => Promise<unknown> } }): Promise<Record<string, unknown>> => {
+    const b = await readJson(c);
+    if (typeof b !== "object" || b === null || Array.isArray(b)) throw new Rejection(400, "body must be a JSON object", ["body must be a JSON object"]);
+    return b as Record<string, unknown>;
+  };
+
   /* ---------- ideas ---------- */
   app.post("/ideas", async (c) => {
-    const body = await c.req.json<{ raw?: string; id?: string }>();
-    const raw = body.raw?.trim() ?? "";
-    if (raw.length < 10) throw new HTTPException(400, { message: "raw idea must be at least 10 characters" });
-    const id = body.id ?? newId();
-    if (!IDEA_ID.test(id)) throw new HTTPException(400, { message: "id must match ^[a-z0-9-]{3,64}$" });
+    const body = await objectBody(c);
+    const violations: string[] = [];
+    if (typeof body.raw !== "string") violations.push("raw must be a string");
+    const raw = typeof body.raw === "string" ? body.raw.trim() : "";
+    if (typeof body.raw === "string" && (raw.length < IDEA_RAW_MIN || raw.length > IDEA_RAW_MAX)) {
+      violations.push(`raw must be ${IDEA_RAW_MIN}..${IDEA_RAW_MAX} characters after trimming`);
+    }
+    if (body.id !== undefined && (typeof body.id !== "string" || !IDEA_ID.test(body.id))) violations.push("id must match ^[a-z0-9-]{3,64}$");
+    if (violations.length) throw new Rejection(400, `invalid idea: ${violations.join("; ")}`, violations);
+    const id = typeof body.id === "string" ? body.id : newId();
+    if (!IDEA_ID.test(id)) throw new Rejection(400, "id must match ^[a-z0-9-]{3,64}$", ["id must match ^[a-z0-9-]{3,64}$"]);
     const idea: Idea = { id, userId: c.get("userId"), raw, stage: "dd", currentVersion: 0, createdAt: now().toISOString() };
     try {
       await deps.repo.createIdea(idea);
@@ -99,7 +123,9 @@ export function createApp(deps: ApiDeps) {
     if (!c.get("internal")) throw new Rejection(403, "only the pipeline may write whole report versions");
     const idea = await ideaOr404(c.get("userId"), c.req.param("ideaId"));
     if (idea.currentVersion !== 0) throw new HTTPException(409, { message: "report already initialised; send a patch" });
-    const report = await c.req.json<Report>();
+    const checked = checkReport(await readJson(c));
+    if (!checked.ok) throw new Rejection(400, "invalid report", checked.violations);
+    const report: Report = checked.value;
     if (report.ideaId !== idea.id || report.version !== 1) throw new HTTPException(400, { message: "expected version 1 of this idea" });
     const { overall } = await engineOr502(() => deps.engine.overall(report));
     await appendOr409(idea, { report, summary: { version: 1, author: "system:pipeline", reason: "Initial report", overall, createdAt: now().toISOString() } });
@@ -108,11 +134,11 @@ export function createApp(deps: ApiDeps) {
 
   app.post("/reports/:ideaId/patches", async (c) => {
     const idea = await ideaOr404(c.get("userId"), c.req.param("ideaId"));
-    const patch = await c.req.json<ReportPatch>();
-    const shape = patchShapeViolations(patch);
-    if (shape.length) throw new HTTPException(400, { message: `invalid patch: ${shape.join("; ")}` });
+    const checked = checkPatch(await readJson(c));
+    if (!checked.ok) throw new Rejection(400, "invalid patch", checked.violations);
+    const patch: ReportPatch = checked.value;
     const author = patch.author;
-    if ((author?.kind === "persona" || author?.kind === "system") && !c.get("internal")) {
+    if ((author.kind === "persona" || author.kind === "system") && !c.get("internal")) {
       throw new Rejection(403, `${author.kind} patches are accepted from internal callers only`);
     }
     const result = await applyPatch(idea, patch);
@@ -123,7 +149,11 @@ export function createApp(deps: ApiDeps) {
   app.post("/ideas/:id/answers", async (c) => {
     const idea = await ideaOr404(c.get("userId"), c.req.param("id"));
     if (!deps.answers) throw new HTTPException(501, { message: "answer evaluation is not wired yet (services/agents)" });
-    const body = await c.req.json<{ questionId: string; text: string }>();
+    const raw = await objectBody(c);
+    if (typeof raw.questionId !== "string" || typeof raw.text !== "string") {
+      throw new Rejection(400, "questionId and text must be strings", ["questionId and text must be strings"]);
+    }
+    const body = { questionId: raw.questionId, text: raw.text };
     const verdict = await deps.answers.evaluate({ ideaId: idea.id, questionId: body.questionId, text: body.text, baseVersion: idea.currentVersion });
     const applied = verdict.patch ? await applyPatch(idea, verdict.patch) : null;
     return c.json({ ...verdict, applied });
@@ -132,13 +162,14 @@ export function createApp(deps: ApiDeps) {
   /* ---------- stage gates ---------- */
   app.post("/ideas/:id/stage", async (c) => {
     const idea = await ideaOr404(c.get("userId"), c.req.param("id"));
-    const { to } = await c.req.json<{ to: Stage }>();
+    const { to } = (await objectBody(c)) as { to?: Stage };
+    if (!to || !STAGES.includes(to)) throw new Rejection(400, "to must be a stage", [`to must be one of ${STAGES.join(", ")}`]);
     const from = STAGES.indexOf(idea.stage);
     if (STAGES.indexOf(to) !== from + 1) throw new HTTPException(409, { message: `can only move ${idea.stage} → ${STAGES[from + 1] ?? "(done)"}` });
     if (to === "prototype") {
       const latest = idea.currentVersion ? await deps.repo.getVersion(idea.id, idea.currentVersion) : null;
       if (!latest) throw new HTTPException(409, { message: "no report yet" });
-      const { overall, passesGate } = await engineOr502(() => deps.engine.overall(latest.report));
+      const { overall, passesGate } = await engineOr502(() => deps.engine.overall(latest.report), true);
       if (!passesGate) return c.json({ ok: false, overall, gate: latest.report.gate ?? 6.5, reason: "below gate" }, 409);
     }
     await deps.repo.setStage(idea.userId, idea.id, to);
@@ -160,8 +191,20 @@ export function createApp(deps: ApiDeps) {
     }
     const base = await deps.repo.getVersion(idea.id, idea.currentVersion);
     if (!base) throw new HTTPException(409, { message: "no report yet" });
-    const denied =
-      patch.author.kind === "persona" ? ownershipViolations(base.report, patch) : patch.author.kind === "founder" ? founderViolations(patch) : [];
+    let denied: string[];
+    switch (patch.author.kind) {
+      case "persona":
+        denied = ownershipViolations(base.report, patch);
+        break;
+      case "founder":
+        denied = founderViolations(base.report, patch);
+        break;
+      case "system":
+        denied = [];
+        break;
+      default:
+        throw new Rejection(400, "unknown author.kind", ["author.kind must be persona, founder or system"]);
+    }
     if (denied.length) throw new Rejection(403, `not permitted: ${denied.join("; ")}`, denied);
     const problems = groundingViolations(base.report, patch);
     if (problems.length) throw new Rejection(422, `ungrounded patch: ${problems.join("; ")}`, problems);
@@ -174,8 +217,8 @@ export function createApp(deps: ApiDeps) {
       summary: { version, author: `${patch.author.kind}:${patch.author.id}`, reason: patch.reason, overall: res.overallAfter, createdAt: report.createdAt },
     });
     if (deps.events && patch.author.runId) {
-      // seq offset 1e6 keeps API events after the producing run's own events
-      const seq = new Sequencer(patch.author.runId, 1_000_000 + version);
+      // API_SEQ_BASE keeps API events after the producing run's own events
+      const seq = new Sequencer(patch.author.runId, API_SEQ_BASE + version);
       await deps.events
         .publish(patch.author.runId, [seq.next({ type: "report.version.created", ideaId: idea.id, version, overallBefore: res.overallBefore, overallAfter: res.overallAfter, changed: res.changed })])
         .catch((e: Error) => console.warn(JSON.stringify({ level: "warn", msg: "event publish failed", err: e.message })));
@@ -195,27 +238,16 @@ export function createApp(deps: ApiDeps) {
   return app;
 }
 
-/** Edge checks for the text-carrying ops (mirrors patch.schema.json). Create-needs-text is enforced by the engine. */
-function patchShapeViolations(patch: ReportPatch): string[] {
-  const out: string[] = [];
-  for (const op of patch.ops ?? []) {
-    if (op.op === "setThesis" && (typeof op.thesis !== "string" || op.thesis.length < 10)) out.push("setThesis: thesis must be at least 10 characters");
-    if (op.op === "setAssumption" && op.text !== undefined && (typeof op.text !== "string" || op.text.length < 3)) {
-      out.push(`setAssumption ${op.assumptionId}: text must be at least 3 characters`);
-    }
-  }
-  return out;
-}
-
 /** Engine codes that mean the engine itself failed; every other code is a rejected patch (422). */
 const ENGINE_FAULTS = new Set(["engine_crash", "engine_unavailable", "engine_empty", "bad_call"]);
 
-async function engineOr502<T>(fn: () => Promise<T>): Promise<T> {
+/** `storedInput`: the engine was given a report we already stored, so bad_input is our fault (502), not the caller's. */
+async function engineOr502<T>(fn: () => Promise<T>, storedInput = false): Promise<T> {
   try {
     return await fn();
   } catch (e) {
     if (e instanceof EngineError) {
-      const status: 409 | 422 | 502 = e.code === "stale" ? 409 : ENGINE_FAULTS.has(e.code) ? 502 : 422;
+      const status: 409 | 422 | 502 = e.code === "stale" ? 409 : ENGINE_FAULTS.has(e.code) || (storedInput && e.code === "bad_input") ? 502 : 422;
       throw new Rejection(status, `engine: ${e.message}`, [`${e.code}: ${e.message}`]);
     }
     throw e;

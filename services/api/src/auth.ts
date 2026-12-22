@@ -14,9 +14,9 @@ export function internalTokenFromEnv(): string | undefined {
 
 export function isInternal(req: Request, token: string | undefined): boolean {
   if (!token) return false;
-  const h = req.headers.get("authorization") ?? "";
-  if (!h.startsWith("Bearer ")) return false;
-  const a = Buffer.from(h.slice(7));
+  const m = /^bearer[ \t]+(.+)$/i.exec((req.headers.get("authorization") ?? "").trim());
+  if (!m) return false;
+  const a = Buffer.from(m[1]!.trim());
   const b = Buffer.from(token);
   return a.length === b.length && timingSafeEqual(a, b);
 }

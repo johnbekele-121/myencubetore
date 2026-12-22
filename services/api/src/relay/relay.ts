@@ -1,9 +1,12 @@
-import { validateRunEvent } from "@mye/events";
+import { validateRunEvent } from "@mye/events/validate";
 import type { RunEvent } from "@mye/contracts";
+import { LOCAL_USER_ID } from "../auth.js";
 import type { RunRecord, SqliteRepo, StoredEvent } from "../repo-sqlite.js";
 
 export const EVENT_RETENTION_DAYS = 30;
-const LOCAL_USER = "local";
+/** Max stored events per run (a runaway agent must not fill the disk). */
+export const MAX_EVENTS_PER_RUN = 20_000;
+export const PURGE_INTERVAL_MS = 6 * 3_600_000;
 
 export class EventValidationError extends Error {
   constructor(
@@ -11,6 +14,18 @@ export class EventValidationError extends Error {
     readonly detail: string,
   ) {
     super(`event ${index} invalid: ${detail}`);
+  }
+}
+
+export class RunTerminalError extends Error {
+  constructor(readonly runId: string) {
+    super(`run ${runId} already finished`);
+  }
+}
+
+export class RunEventCapError extends Error {
+  constructor(readonly runId: string) {
+    super(`run ${runId} exceeded the event cap`);
   }
 }
 
@@ -116,6 +131,7 @@ export class Subscription implements AsyncIterable<StoredEvent> {
 export interface RelayOptions {
   /** Max queued events per subscriber before it is disconnected. */
   maxQueue?: number;
+  maxEventsPerRun?: number;
   now?: () => Date;
 }
 
@@ -127,6 +143,8 @@ export class EventRelay {
   private readonly subs = new Map<string, Set<Subscription>>();
   private readonly maxQueue: number;
   private readonly now: () => Date;
+  private readonly maxEventsPerRun: number;
+  private purgeTimer: NodeJS.Timeout | undefined;
   private closed = false;
 
   constructor(
@@ -134,7 +152,20 @@ export class EventRelay {
     opts: RelayOptions = {},
   ) {
     this.maxQueue = opts.maxQueue ?? 1000;
+    this.maxEventsPerRun = opts.maxEventsPerRun ?? MAX_EVENTS_PER_RUN;
     this.now = opts.now ?? (() => new Date());
+  }
+
+  /** Purge periodically; the timer is unref'd and cleared by close(). */
+  startPurgeTimer(intervalMs = PURGE_INTERVAL_MS) {
+    this.purgeTimer ??= setInterval(() => {
+      try {
+        this.purge();
+      } catch (e) {
+        console.warn(JSON.stringify({ level: "warn", msg: "event purge failed", err: (e as Error).message }));
+      }
+    }, intervalMs);
+    this.purgeTimer.unref();
   }
 
   /** Delete events past retention. Call once at startup. */
@@ -158,22 +189,41 @@ export class EventRelay {
     });
     const byRun = new Map<string, RunEvent[]>();
     for (const e of valid) (byRun.get(e.runId) ?? byRun.set(e.runId, []).get(e.runId)!).push(e);
-    let stored = 0;
-    for (const [runId, evs] of byRun) {
-      // Per-event insert so duplicates (same runId+seq) are neither re-stored nor re-delivered.
-      const fresh = this.repo.db.transaction(() => evs.filter((e) => this.repo.appendEvents(runId, [e as unknown as StoredEvent]) === 1))();
-      stored += fresh.length;
-      for (const e of fresh) this.trackRun(e);
-      for (const e of fresh) this.fanOut(runId, e as unknown as StoredEvent);
+    // One transaction: events, run state and caps commit together; nothing is fanned out until it commits.
+    const fresh: RunEvent[] = this.repo.db.transaction(() => {
+      const out: RunEvent[] = [];
+      for (const [runId, evs] of byRun) {
+        const cur = this.repo.getRun(runId);
+        let terminal = cur?.state === "done" || cur?.state === "error";
+        let count = this.repo.countEvents(runId);
+        for (const e of evs) {
+          if (this.repo.hasEvent(runId, e.seq)) continue; // duplicate: ignored
+          if (terminal) throw new RunTerminalError(runId);
+          if (count >= this.maxEventsPerRun) throw new RunEventCapError(runId);
+          this.repo.appendEvents(runId, [e as unknown as StoredEvent]);
+          count++;
+          this.trackRun(e);
+          out.push(e);
+          if (isTerminal(e)) terminal = true;
+        }
+      }
+      return out;
+    })();
+    for (const e of fresh) {
+      try {
+        this.fanOut(e.runId, e as unknown as StoredEvent);
+      } catch (err) {
+        console.warn(JSON.stringify({ level: "warn", msg: "event fan-out failed", err: (err as Error).message }));
+      }
     }
-    return stored;
+    return fresh.length;
   }
 
   private trackRun(e: RunEvent) {
     if (e.type !== "run.started" && e.type !== "run.done" && e.type !== "run.error") return;
     const nowIso = this.now().toISOString();
     const cur = this.repo.getRun(e.runId);
-    const base: RunRecord = cur ?? { id: e.runId, ideaId: "unknown", userId: LOCAL_USER, state: "queued", status: {}, createdAt: nowIso, updatedAt: nowIso };
+    const base: RunRecord = cur ?? { id: e.runId, ideaId: "unknown", userId: LOCAL_USER_ID, state: "queued", status: {}, createdAt: nowIso, updatedAt: nowIso };
     if (e.type === "run.started") {
       if (base.state === "done" || base.state === "error") return;
       this.repo.putRun({ ...base, state: "running", updatedAt: nowIso });
@@ -254,6 +304,8 @@ export class EventRelay {
   /** Disconnect every subscriber (graceful shutdown). */
   close() {
     this.closed = true;
+    if (this.purgeTimer) clearInterval(this.purgeTimer);
+    this.purgeTimer = undefined;
     for (const set of [...this.subs.values()]) for (const s of [...set]) s.end();
   }
 }

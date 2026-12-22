@@ -7,7 +7,8 @@ import { createChatApp } from "@mye/chat";
 import { Hono } from "hono";
 import { createApp, type ApiDeps } from "./app.js";
 import { internalTokenFromEnv } from "./auth.js";
-import { agentsUrlFromEnv, engineFromEnv, portFromEnv, repoFromEnv, webDistFromEnv } from "./config.js";
+import { agentsUrlFromEnv, dbPathFromEnv, engineFromEnv, portFromEnv, repoFromEnv, webDistFromEnv } from "./config.js";
+import { localGuard, v1BodyLimit } from "./guard.js";
 import { EventRelay, problem, relayPublisher, relayRoutes } from "./relay/index.js";
 import type { SqliteRepo } from "./repo-sqlite.js";
 import type { EngineClient } from "./engine.js";
@@ -21,16 +22,37 @@ export interface ServerDeps {
   webDist?: string;
   maxQueue?: number;
   heartbeatMs?: number;
+  maxSubscribers?: number;
+  maxStreamMs?: number;
+  maxEventsPerRun?: number;
+  /** The listening port, for the Host/Origin checks. A getter lets port 0 resolve after listen. Default: MYE_PORT / 4500. */
+  port?: number | (() => number);
+  /** Extra allowed browser origin (the Vite dev server). Default: MYE_DEV_ORIGIN. */
+  devOrigin?: string;
   fetch?: typeof fetch;
   /** Extra api deps (tests: answers, now, newId). */
   api?: Partial<ApiDeps>;
 }
 
 export function createServer(deps: ServerDeps) {
-  const relay = new EventRelay(deps.repo, deps.maxQueue !== undefined ? { maxQueue: deps.maxQueue } : {});
+  const relay = new EventRelay(deps.repo, {
+    ...(deps.maxQueue !== undefined ? { maxQueue: deps.maxQueue } : {}),
+    ...(deps.maxEventsPerRun !== undefined ? { maxEventsPerRun: deps.maxEventsPerRun } : {}),
+  });
   relay.purge();
+  relay.startPurgeTimer();
 
+  const port = deps.port ?? portFromEnv();
   const app = new Hono();
+  app.use(
+    "*",
+    localGuard({
+      port: typeof port === "function" ? port : () => port,
+      internalToken: deps.internalToken,
+      devOrigin: deps.devOrigin ?? process.env.MYE_DEV_ORIGIN,
+    }),
+  );
+  app.use("/v1/*", v1BodyLimit(deps.internalToken));
   app.route(
     "/",
     relayRoutes({
@@ -39,6 +61,8 @@ export function createServer(deps: ServerDeps) {
       internalToken: deps.internalToken,
       agentsUrl: deps.agentsUrl ?? "http://127.0.0.1:4600",
       ...(deps.heartbeatMs !== undefined ? { heartbeatMs: deps.heartbeatMs } : {}),
+      ...(deps.maxSubscribers !== undefined ? { maxSubscribers: deps.maxSubscribers } : {}),
+      ...(deps.maxStreamMs !== undefined ? { maxStreamMs: deps.maxStreamMs } : {}),
       ...(deps.fetch ? { fetch: deps.fetch } : {}),
     }),
   );
@@ -81,10 +105,17 @@ async function main() {
     console.error("MYE_INTERNAL_TOKEN is missing or shorter than 32 characters. Start the platform with `pnpm dev`, which generates it.");
     process.exit(1);
   }
+  process.umask(0o077); // data files (sqlite, wal, shm) are owner-only
+  const dbPath = dbPathFromEnv();
+  console.log(`db: ${dbPath}`);
   const repo = repoFromEnv();
-  const { app, relay } = createServer({ repo, engine: engineFromEnv(), internalToken, agentsUrl: agentsUrlFromEnv(), webDist: webDistFromEnv() });
   const port = portFromEnv();
-  const server = serve({ fetch: app.fetch, port, hostname: "127.0.0.1" }, (info) => console.log(`node → http://127.0.0.1:${info.port}`));
+  let listening = port;
+  const { app, relay } = createServer({ repo, engine: engineFromEnv(), internalToken, agentsUrl: agentsUrlFromEnv(), webDist: webDistFromEnv(), port: () => listening });
+  const server = serve({ fetch: app.fetch, port, hostname: "127.0.0.1" }, (info) => {
+    listening = info.port;
+    console.log(`node → http://127.0.0.1:${info.port}`);
+  });
   let stopping = false;
   const stop = () => {
     if (stopping) return;

@@ -53,9 +53,23 @@ describe("ownershipViolations", () => {
     expect(ownershipViolations(report1, as("compliance", ops))).toHaveLength(10);
   });
   it("founders may not adjust scores", () => {
-    expect(founderViolations(as("me", [{ op: "adjustScore", dimension: "regulatory", delta: 1, evidence: "e" }], "founder"))).toHaveLength(1);
-    expect(founderViolations(as("me", [{ op: "setScore", dimension: "regulatory", score: 3 }], "founder"))).toHaveLength(1);
-    expect(founderViolations(as("me", [{ op: "setScore", dimension: "regulatory", score: 3, manual: true }], "founder"))).toEqual([]);
+    const f = (ops: ReportPatch["ops"]) => founderViolations(report1, as("me", ops, "founder"));
+    expect(f([{ op: "adjustScore", dimension: "regulatory", delta: 1, evidence: "e" }])).toHaveLength(1);
+    expect(f([{ op: "setScore", dimension: "regulatory", score: 3 }])).toHaveLength(1);
+    expect(f([{ op: "setScore", dimension: "regulatory", score: 3, manual: true }])).toEqual([]);
+  });
+  it("founders: allow-list, deny by default", () => {
+    const f = (ops: ReportPatch["ops"], r: Report = report1) => founderViolations(r, as("me", ops, "founder"));
+    expect(f([{ op: "setThesis", thesis: "A long enough thesis." }, { op: "setScenario", scenario: { market: "US", funding: "bootstrapped" } }])).toEqual([]);
+    expect(f([{ op: "setAssumption", assumptionId: "A4", status: "pass" }])).toEqual([]);
+    expect(f([{ op: "addSource", source: { id: 9, title: "t", publisher: "p", kind: "statute" } as never }])).toHaveLength(1);
+    expect(f([finding("intel")])).toHaveLength(1);
+    expect(f([finding("founder")])).toEqual([]);
+    expect(f([finding("founder", "regulatory")])).toHaveLength(1);
+    expect(f([{ op: "removeFinding", findingId: "finding:intel:0" }], withFindings)).toHaveLength(1);
+    const mine: Report = { ...report1, findings: [{ id: "finding:founder:0", persona: "founder", text: "mine", grounding: { kind: "estimate", method: "m" } } as never] };
+    expect(f([{ op: "removeFinding", findingId: "finding:founder:0" }], mine)).toEqual([]);
+    expect(f([{ op: "bogus" } as never])).toHaveLength(1);
   });
 });
 
@@ -81,7 +95,7 @@ describe("patch authorisation over HTTP", () => {
     expect(((await ok.json()) as { changed: string[] }).changed).toEqual(["regulatory"]);
   });
   it("system patches need the token too", async () => {
-    expect((await send("/reports/shiftplate/patches", as("pipeline", [{ op: "addSource", source: { id: 9, title: "t", publisher: "p", kind: "statute" } as never }], "system"), json)).status).toBe(403);
+    expect((await send("/reports/shiftplate/patches", as("pipeline", [{ op: "addSource", source: { ...report1.sources[0]!, id: 9 } }], "system"), json)).status).toBe(403);
   });
   it("browsers cannot post whole versions", async () => {
     expect((await send("/reports/shiftplate/versions", { ...report1, version: 1 }, json)).status).toBe(403);
@@ -96,6 +110,23 @@ describe("patch authorisation over HTTP", () => {
   it("founder from a browser may edit assumptions but not scores", async () => {
     expect((await send("/reports/shiftplate/patches", as("me", [{ op: "adjustScore", dimension: "regulatory", delta: 1, evidence: "e" }], "founder"), json)).status).toBe(403);
     expect((await send("/reports/shiftplate/patches", as("me", [{ op: "setAssumption", assumptionId: "A4", status: "pass" }], "founder"), json)).status).toBe(201);
+  });
+  it("founder cannot add findings as a persona (403); unknown author.kind is 400", async () => {
+    expect((await send("/reports/shiftplate/patches", as("me", [finding("intel")], "founder"), json)).status).toBe(403);
+    expect((await send("/reports/shiftplate/patches", { ...as("me", [{ op: "setThesis", thesis: "A long enough thesis." }]), author: { kind: "wizard", id: "me" } }, json)).status).toBe(400);
+  });
+  it("400 with violations on malformed bodies, never 500", async () => {
+    const bad = await send("/reports/shiftplate/patches", { ideaId: "shiftplate" }, json);
+    expect(bad.status).toBe(400);
+    expect(((await bad.json()) as { violations: string[] }).violations.length).toBeGreaterThan(0);
+    const raw = (path: string, body: string, h: Record<string, string>) => app.request(`/v1${path}`, { method: "POST", headers: h, body });
+    expect((await raw("/reports/shiftplate/patches", "{", json)).status).toBe(400);
+    expect((await raw("/reports/shiftplate/patches", "null", json)).status).toBe(400);
+    await send("/ideas", { id: "fresh-one", raw: "Another idea long enough" }, json);
+    expect((await raw("/reports/fresh-one/versions", "{}", internal)).status).toBe(400);
+    expect((await raw("/ideas", "[]", json)).status).toBe(400);
+    expect((await send("/ideas", { raw: "x".repeat(4001) }, json)).status).toBe(400);
+    expect((await send("/ideas", { raw: "valid enough idea text", id: "Bad Id" }, json)).status).toBe(400);
   });
   it("409 on duplicate idea, 422 body from the engine", async () => {
     const dup = await send("/ideas", { id: "shiftplate", raw: "Hospital canteen surplus for night-shift staff" }, json);

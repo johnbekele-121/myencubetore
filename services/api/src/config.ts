@@ -1,4 +1,4 @@
-import { mkdirSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, statSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { SqliteRepo } from "./repo-sqlite.js";
@@ -8,8 +8,21 @@ export const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..
 
 export function dbPathFromEnv(): string {
   const p = process.env.MYE_DB_PATH ?? resolve(REPO_ROOT, ".mye-local/mye.db");
-  if (p !== ":memory:") mkdirSync(dirname(resolve(p)), { recursive: true });
+  if (p !== ":memory:") {
+    const dir = dirname(resolve(p));
+    const created = mkdirSync(dir, { recursive: true, mode: 0o700 });
+    if (created) chmodSync(dir, 0o700); // mkdir mode is masked by umask; make sure
+    hardenDbFiles(p);
+  }
   return p;
+}
+
+/** The db holds the founder's ideas: owner-only, including the WAL side files. */
+export function hardenDbFiles(p: string): void {
+  if (p === ":memory:") return;
+  for (const f of [p, `${p}-wal`, `${p}-shm`]) {
+    if (existsSync(f) && (statSync(f).mode & 0o077) !== 0) chmodSync(f, 0o600);
+  }
 }
 
 export function portFromEnv(): number {
@@ -31,5 +44,8 @@ export function engineFromEnv(): EngineClient {
 }
 
 export function repoFromEnv(): SqliteRepo {
-  return new SqliteRepo(dbPathFromEnv());
+  const path = dbPathFromEnv();
+  const repo = new SqliteRepo(path);
+  hardenDbFiles(path);
+  return repo;
 }
