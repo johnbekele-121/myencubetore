@@ -22,8 +22,8 @@ class JsonToolShim:
 
     def stream(self, req: ChatRequest, model: str) -> AsyncIterator[StreamEvent]:
         """Same contract as Provider.stream. Text of a `final` answer is emitted as TextDelta(s);
-        tool calls as ToolCallReady with synthesised ids (`json_<n>`); Done carries stop_reason tool_use or end_turn and the
-        summed usage of all inner calls including repairs."""
+        tool calls as ToolCallReady with synthesised ids (`json_<n>`); Done carries stop_reason
+        tool_use or end_turn and the summed usage of all inner calls including repairs."""
         raise NotImplementedError
 
     async def list_models(self) -> list[str]:
