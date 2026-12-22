@@ -1,0 +1,121 @@
+# Technical Architect: owns `feasibility`. Stack choices grounded `graph` or `cited`.
+persona: tech
+cases:
+  - id: strong-graph-and-pricing
+    description: Reads builder coverage, grounds a stack choice on graph nodes and a hosting price on a cited page.
+    live: true
+    graph:
+      userId: u_example
+      version: 1
+      nodes:
+        - {id: n_python, kind: skill, label: Python backend}
+        - {id: n_postgres, kind: skill, label: Postgres}
+      edges: []
+    graph_context: {capabilities: [backend, databases], gaps: [mobile]}
+    search:
+      hosting: [{title: Hosting pricing, url: "https://host.example.com/pricing", snippet: Plans.}]
+    pages:
+      "https://host.example.com/pricing":
+        title: Hosting pricing
+        text: "The starter plan includes one small database and costs 12 per month."
+    steps:
+      - tool_calls:
+          - {name: graph_query, input: {kind: graph}}
+          - {name: web_search, input: {query: hosting pricing}}
+      - tool_calls: [{name: fetch_source, input: {url: "https://host.example.com/pricing"}}]
+      - tool_calls:
+          - name: cite
+            input:
+              url: https://host.example.com/pricing
+              title: Hosting pricing
+              publisher: Example Host
+              kind: pricing
+              quote: The starter plan includes one small database and costs 12 per month.
+      - tool_calls:
+          - name: propose_patch
+            input:
+              reason: MVP stack
+              ops:
+                - op: addFinding
+                  finding:
+                    text: A Python and Postgres web app matches what the builder already runs in production.
+                    dimension: feasibility
+                    grounding: {kind: graph, nodeIds: [n_python, n_postgres]}
+                - op: addFinding
+                  finding:
+                    text: The hosting starter plan with a database is listed at 12 per month.
+                    dimension: feasibility
+                    grounding: {kind: cited, sourceIds: [1]}
+                - {op: adjustScore, dimension: feasibility, delta: 0.5, evidence: stack covered by existing capabilities}
+      - text: The MVP is a small web app. The hardest part is operational, the pickup and wash routine, not software.
+    expect:
+      tools_ok: [graph_query, web_search, fetch_source, cite, propose_patch]
+      patches: 1
+      grounding_kinds: [cited, graph]
+      dimensions: [feasibility]
+
+  - id: empty-graph-grounding-rejected
+    description: A graph grounding that lists no node ids is not grounding and is refused.
+    steps:
+      - tool_calls:
+          - name: propose_patch
+            input:
+              reason: stack
+              ops:
+                - op: addFinding
+                  finding:
+                    text: The builder can run the stack.
+                    dimension: feasibility
+                    grounding: {kind: graph, nodeIds: []}
+      - text: Without node ids there is nothing to state.
+    expect:
+      tools_refused: [propose_patch]
+      patches: 0
+
+  - id: foreign-dimension-rejected
+    description: Tech may not score economics or add gtm findings.
+    steps:
+      - tool_calls: [{name: propose_patch, input: {reason: hosting cost, ops: [{op: adjustScore, dimension: economics, delta: -1, evidence: hosting adds cost}]}}]
+      - tool_calls:
+          - name: propose_patch
+            input:
+              reason: sales
+              ops:
+                - op: addFinding
+                  finding: {text: Integrations will slow sales., dimension: gtm, grounding: {kind: estimate, method: integration list}}
+      - text: Both refused; cost and sales belong to other personas.
+    expect:
+      tools_refused: [propose_patch, propose_patch]
+      patches: 0
+
+  - id: finance-and-coverage-engines-refused
+    description: Totals and coverage come from engines owned by other personas; tech has neither tool.
+    steps:
+      - tool_calls:
+          - {name: engine_finance, input: {inputs: {hosting: 12}}}
+          - {name: engine_coverage, input: {requirements: []}}
+      - text: Leaving totals and coverage to the personas that own those engines.
+    expect:
+      tools_refused: [engine_finance, engine_coverage]
+      patches: 0
+
+  - id: tool-budget
+    description: A burst of eleven lookups against a budget of ten leaves the last one unrun.
+    steps:
+      - tool_calls:
+          - {name: graph_query, input: {kind: context}}
+          - {name: graph_query, input: {kind: context}}
+          - {name: graph_query, input: {kind: context}}
+          - {name: graph_query, input: {kind: context}}
+          - {name: graph_query, input: {kind: context}}
+          - {name: graph_query, input: {kind: context}}
+          - {name: graph_query, input: {kind: context}}
+          - {name: graph_query, input: {kind: context}}
+      - tool_calls:
+          - {name: graph_query, input: {kind: context}}
+          - {name: graph_query, input: {kind: context}}
+          - {name: graph_query, input: {kind: context}}
+      - text: Enough context gathered.
+    expect:
+      tool_calls: 10
+      patches: 0
