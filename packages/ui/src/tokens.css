@@ -10,6 +10,9 @@
   --body: "IBM Plex Sans", system-ui, -apple-system, sans-serif;
   --mono: "IBM Plex Mono", ui-monospace, Menlo, monospace;
   --radius: 12px;
+  --on-accent: #ffffff; --on-color: #ffffff; --overlay: rgba(19, 32, 28, 0.45); --focus: #0b7a6b;
+  --space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px; --space-5: 24px; --space-6: 32px;
+  --radius-sm: 8px; --radius-pill: 99px; --tap: 44px;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
@@ -18,6 +21,7 @@
     --good: #5bcb89; --warn: #e9a23b; --crit: #f0776a;
     --good-bg: #17301f; --warn-bg: #352812; --crit-bg: #3a1c19;
     --shadow: 0 1px 2px rgba(0, 0, 0, 0.35); --shadow-lg: 0 2px 4px rgba(0, 0, 0, 0.35), 0 12px 32px rgba(0, 0, 0, 0.35);
+    --on-accent: #08130f; --on-color: #ffffff; --overlay: rgba(0, 0, 0, 0.6); --focus: #3fc2ac;
     color-scheme: dark;
   }
 }
@@ -27,6 +31,7 @@
   --good: #5bcb89; --warn: #e9a23b; --crit: #f0776a;
   --good-bg: #17301f; --warn-bg: #352812; --crit-bg: #3a1c19;
   --shadow: 0 1px 2px rgba(0, 0, 0, 0.35); --shadow-lg: 0 2px 4px rgba(0, 0, 0, 0.35), 0 12px 32px rgba(0, 0, 0, 0.35);
+  --on-accent: #08130f; --on-color: #ffffff; --overlay: rgba(0, 0, 0, 0.6); --focus: #3fc2ac;
   color-scheme: dark;
 }
 

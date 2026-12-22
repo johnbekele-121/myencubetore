@@ -72,6 +72,7 @@ export async function startPlatform(opts = {}) {
   const agentsPort = ports.agents ?? 4600;
   const nodeUrl = `http://127.0.0.1:${nodePort}`;
   const agentsUrl = `http://127.0.0.1:${agentsPort}`;
+  const webUrl = `http://127.0.0.1:${ports.web ?? 5173}`;
 
   fs.mkdirSync(path.join(root, ".mye-local"), { recursive: true });
   ensureWasm();
@@ -89,8 +90,9 @@ export async function startPlatform(opts = {}) {
   };
 
   const specs = [];
-  if (fs.existsSync(path.join(root, "apps/web/package.json"))) {
-    specs.push({ name: "web", cmd: "pnpm", args: ["--filter", "@mye/web", "dev"] });
+  // Vite dev server only in watch mode; `start`/smoke serve the built apps/web/dist from Node.
+  if (watch && fs.existsSync(path.join(root, "apps/web/package.json"))) {
+    specs.push({ name: "web", cmd: "pnpm", args: ["--filter", "@mye/web", "dev"], health: webUrl });
   }
   specs.push({ name: "node", cmd: "pnpm", args: ["--filter", "@mye/api", watch ? "dev" : "start"], health: `${nodeUrl}/v1/chat/health` });
   specs.push({ name: "python", cmd: "uv", args: ["run", "--package", "mye-agents", "python", "-m", "mye_agents.local"], health: `${agentsUrl}/health` });
@@ -130,7 +132,7 @@ export async function startPlatform(opts = {}) {
     await stop();
     throw e;
   }
-  return { nodeUrl, agentsUrl, children, startupMs: Date.now() - t0, stop, isStopping: () => stopping };
+  return { nodeUrl, agentsUrl, webUrl: children.some((c) => c.name === "web") ? webUrl : undefined, children, startupMs: Date.now() - t0, stop, isStopping: () => stopping };
 }
 
 async function main() {
@@ -162,6 +164,7 @@ async function main() {
     process.exit(1);
   }
   const names = detectedProviderVars();
+  if (platform.webUrl) console.log(`\nweb (vite, hot reload): ${platform.webUrl}`);
   console.log(`\nready: ${platform.nodeUrl}  (started in ${platform.startupMs} ms)  providers: ${names.length ? names.join(", ") : "none"}`);
   if (!names.length && !process.env.MYE_FAKE_LLM) console.log("hint: no LLM provider key found. Set ANTHROPIC_API_KEY (or similar), or use MYE_FAKE_LLM=1 for an offline fake.");
 }

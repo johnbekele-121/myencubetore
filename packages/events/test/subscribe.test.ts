@@ -65,6 +65,39 @@ describe("subscribeRun", () => {
 const verEv = (v: number) =>
   ({ runId: "r1", seq: API_SEQ_BASE + v, ts: "2026-12-22T00:00:00Z", type: "report.version.created", agentId: "api", text: "v" }) as unknown as RunEvent;
 
+describe("fatal statuses", () => {
+  const status = (n: number) => new Response("x", { status: n });
+
+  it("404 stops after one request and calls onFatal", async () => {
+    let calls = 0;
+    const fatal: number[] = [];
+    const f = (async () => (calls++, status(404))) as unknown as typeof fetch;
+    await subscribeRun("http://x", "r1", { fetch: f, retryMinMs: 1, onEvent: () => {}, onFatal: (i) => fatal.push(i.status) });
+    expect(calls).toBe(1);
+    expect(fatal).toEqual([404]);
+  });
+
+  it("429 retries a bounded number of times then gives up", async () => {
+    let calls = 0;
+    const fatal: number[] = [];
+    const f = (async () => (calls++, status(429))) as unknown as typeof fetch;
+    await subscribeRun("http://x", "r1", { fetch: f, retryMinMs: 1, retryMaxMs: 1, maxRateLimitAttempts: 3, onEvent: () => {}, onFatal: (i) => fatal.push(i.status) });
+    expect(calls).toBe(4);
+    expect(fatal).toEqual([429]);
+  });
+
+  it("transient 500 and 408 still reconnect", async () => {
+    const codes = [500, 408];
+    let n = 0;
+    const f = (async () => (n < codes.length ? status(codes[n++]!) : streamOf([frame(ev(0)) + frame(ev(1, "run.done"))]))) as unknown as typeof fetch;
+    const got: number[] = [];
+    let fatal = false;
+    await subscribeRun("http://x", "r1", { fetch: f, retryMinMs: 1, onEvent: (e) => got.push(e.seq), onFatal: () => (fatal = true) });
+    expect(got).toEqual([0, 1]);
+    expect(fatal).toBe(false);
+  });
+});
+
 describe("gaps and lanes", () => {
   it("gap at 5 then terminal at 8: delivers all, terminal last, finishes without reconnect", async () => {
     let calls = 0;

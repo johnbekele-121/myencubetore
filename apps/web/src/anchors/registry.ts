@@ -1,0 +1,55 @@
+// Registry of anchor areas this app uses, who owns them, and the static anchors of the shell.
+// Add a row here when a screen introduces a new area or fixed id. Tested against the contracts pattern.
+import { anchor, ANCHOR_AREAS, type Anchor, type AnchorArea } from "@mye/contracts";
+
+export interface AnchorEntry {
+  /** Where it appears (feature or "shell"). */
+  owner: "shell" | "workspace" | "desk" | "report" | "versions" | "settings";
+  /** id (and sub) grammar for humans. */
+  shape: string;
+  note: string;
+}
+
+export const ANCHOR_REGISTRY: Partial<Record<AnchorArea, AnchorEntry[]>> = {
+  stage: [{ owner: "shell", shape: "stage:<id>", note: "left-nav stages: workspace, desk, report, versions, qa, prototype, plan, launch" }],
+  tab: [
+    { owner: "shell", shape: "tab:<id>", note: "top-bar tabs: settings, profile, chat" },
+    { owner: "report", shape: "tab:<id>", note: "report tabs: summary, market-size, ..., sources, qa" },
+  ],
+  btn: [
+    { owner: "workspace", shape: "btn:new-idea", note: "open the new-idea form" },
+    { owner: "workspace", shape: "btn:start-run", note: "create the idea and start a run" },
+    { owner: "desk", shape: "btn:cancel-run", note: "cancel the running run" },
+    { owner: "versions", shape: "btn:show-change", note: "show diff" },
+    { owner: "settings", shape: "btn:test-connection | btn:save-settings", note: "settings actions" },
+  ],
+  scn: [{ owner: "workspace", shape: "scn:market:<CC> | scn:market:other | scn:funding:<f>", note: "scenario chips" }],
+  persona: [{ owner: "desk", shape: "persona:<id>", note: "agent desk card" }],
+  dim: [{ owner: "report", shape: "dim:<key>", note: "dimension card" }],
+  kpi: [{ owner: "report", shape: "kpi:overall", note: "overall score" }],
+  verdict: [{ owner: "report", shape: "verdict:gate", note: "gate verdict" }],
+  finding: [{ owner: "report", shape: "finding:<persona>:<n>", note: "finding row" }],
+  source: [{ owner: "report", shape: "source:<n>", note: "source row" }],
+  assumption: [{ owner: "report", shape: "assumption:<id>", note: "assumption row" }],
+};
+
+export const areasInUse = (): AnchorArea[] => ANCHOR_AREAS.filter((a) => ANCHOR_REGISTRY[a]);
+
+/** Fixed anchors rendered by the shell (nav). Single source for nav + tests. */
+export const SHELL_ANCHORS = {
+  stage: {
+    workspace: anchor("stage", "workspace"),
+    desk: anchor("stage", "desk"),
+    report: anchor("stage", "report"),
+    versions: anchor("stage", "versions"),
+    qa: anchor("stage", "qa"),
+    prototype: anchor("stage", "prototype"),
+    plan: anchor("stage", "plan"),
+    launch: anchor("stage", "launch"),
+  },
+  tab: {
+    settings: anchor("tab", "settings"),
+    profile: anchor("tab", "profile"),
+    chat: anchor("tab", "chat"),
+  },
+} as const satisfies Record<string, Record<string, Anchor>>;

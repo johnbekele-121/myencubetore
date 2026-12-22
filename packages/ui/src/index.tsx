@@ -1,9 +1,20 @@
 import type { HTMLAttributes, ReactNode } from "react";
 
-export type Tone = "good" | "warn" | "crit" | "neutral";
+import type { Tone } from "./tone.js";
 
-/** Score → tone, using the report gate bands (≥6.5 good, ≥5.5 warn). */
-export const toneFor = (score: number): Tone => (score >= 6.5 ? "good" : score >= 5.5 ? "warn" : "crit");
+export { toneFor, type Tone } from "./tone.js";
+export { Button, type ButtonProps } from "./components/Button.js";
+export { Chip, type ChipProps } from "./components/Chip.js";
+export { Card, type CardProps } from "./components/Card.js";
+export { Tabs, type TabsProps, type TabItem } from "./components/Tabs.js";
+export { Avatar, type AvatarProps } from "./components/Avatar.js";
+export { ScoreBar, type ScoreBarProps } from "./components/ScoreBar.js";
+export { Badge, type BadgeProps } from "./components/Badge.js";
+export { Dialog, type DialogProps } from "./components/Dialog.js";
+export { ToastProvider, useToast, type ToastInput } from "./components/Toast.js";
+export { Spinner } from "./components/Spinner.js";
+export { EmptyState } from "./components/EmptyState.js";
+export { ErrorState, type ErrorStateProps } from "./components/ErrorState.js";
 
 export function Pill({ tone = "neutral", children }: { tone?: Tone; children: ReactNode }) {
   return (
