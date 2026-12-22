@@ -1,7 +1,7 @@
-import { InvokeCommand, LambdaClient } from "@aws-sdk/client-lambda";
 import type { Report, ReportPatch } from "@mye/contracts";
+import * as wasm from "@mye/engine";
 
-/** Engine ops used by the API. IO shapes are the contract with engines/score-engine. */
+/** Engine ops used by the API. */
 export interface ApplyPatchResult {
   report: Report;
   overallBefore: number;
@@ -24,49 +24,28 @@ export class EngineError extends Error {
     message: string,
   ) {
     super(message);
+    this.name = "EngineError";
   }
 }
 
-/** Invokes engine-lambda with {op, input} → {output} | {error:{code,message}}. */
-export class LambdaEngineClient implements EngineClient {
-  constructor(
-    private readonly functionName: string,
-    private readonly lambda = new LambdaClient({}),
-  ) {}
-
-  applyPatch(report: Report, patch: ReportPatch) {
-    return this.call<ApplyPatchResult>("score.applyPatch", { report, patch });
+/** In-process engine: the Rust score engine compiled to WASM (@mye/engine). */
+export class WasmEngineClient implements EngineClient {
+  async applyPatch(report: Report, patch: ReportPatch): Promise<ApplyPatchResult> {
+    return this.run(() => wasm.applyPatch(report, patch));
   }
-  overall(report: Report) {
-    return this.call<OverallResult>("score.overall", { report });
+  async overall(report: Report): Promise<OverallResult> {
+    return this.run(() => wasm.overall(report));
   }
-
-  private async call<T>(op: string, input: unknown): Promise<T> {
-    const res = await this.lambda.send(
-      new InvokeCommand({ FunctionName: this.functionName, Payload: new TextEncoder().encode(JSON.stringify({ op, input })) }),
-    );
-    if (res.FunctionError) throw new EngineError("engine_crash", `${op}: ${res.FunctionError}`);
-    const body = JSON.parse(new TextDecoder().decode(res.Payload)) as { output?: T; error?: { code: string; message: string } };
-    if (body.error) throw new EngineError(body.error.code, body.error.message);
-    if (body.output === undefined) throw new EngineError("engine_empty", `${op}: no output`);
-    return body.output;
+  private run<T>(fn: () => T): T {
+    try {
+      return fn();
+    } catch (e) {
+      if (e instanceof wasm.EngineError) throw new EngineError(e.code, e.message);
+      throw e;
+    }
   }
 }
 
-/** Local dev: engine-lambda served over HTTP (e.g. `cargo lambda watch`), same {op,input} envelope. */
-export class HttpEngineClient implements EngineClient {
-  constructor(private readonly url: string) {}
-  applyPatch(report: Report, patch: ReportPatch) {
-    return this.call<ApplyPatchResult>("score.applyPatch", { report, patch });
-  }
-  overall(report: Report) {
-    return this.call<OverallResult>("score.overall", { report });
-  }
-  private async call<T>(op: string, input: unknown): Promise<T> {
-    const r = await fetch(this.url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ op, input }) });
-    const body = (await r.json()) as { output?: T; error?: { code: string; message: string } };
-    if (body.error) throw new EngineError(body.error.code, body.error.message);
-    if (!r.ok || body.output === undefined) throw new EngineError("engine_http", `${op}: HTTP ${r.status}`);
-    return body.output;
-  }
+export function defaultEngine(): EngineClient {
+  return new WasmEngineClient();
 }

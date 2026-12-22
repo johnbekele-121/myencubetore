@@ -5,6 +5,8 @@ import { Sequencer, type Publisher } from "@mye/events";
 import type { AnswerEvaluator } from "./answers.js";
 import { EngineError, type EngineClient } from "./engine.js";
 import { groundingViolations } from "./grounding.js";
+import { isInternal, LOCAL_USER_ID } from "./auth.js";
+import { founderViolations, ownershipViolations } from "./ownership.js";
 import { ConflictError, type Repo } from "./repo.js";
 import { STAGES, type Idea, type Stage } from "./types.js";
 
@@ -15,24 +17,40 @@ export interface ApiDeps {
   answers?: AnswerEvaluator;
   now?: () => Date;
   newId?: () => string;
-  /** Resolves the caller. Lambda: JWT `sub` from the HTTP API authorizer. Local: `x-mye-user` header. */
+  /** Bearer token of the trusted local processes (Python agents). Unset: nobody is internal. */
+  internalToken?: string;
+  /** Resolves the caller; null = 401. Default: single local user; internal callers may name one via `x-mye-user`. */
   userOf?: (req: Request, env: unknown) => string | null;
 }
 
-type Env = { Variables: { userId: string } };
+type Env = { Variables: { userId: string; internal: boolean } };
+
+/** A rejected request with a machine-readable list of reasons. Body: {error, violations?}. */
+class Rejection extends HTTPException {
+  constructor(
+    status: 400 | 403 | 409 | 422 | 502,
+    message: string,
+    readonly violations?: string[],
+  ) {
+    super(status, { message });
+  }
+}
 
 const IDEA_ID = /^[a-z0-9-]{3,64}$/;
 
 export function createApp(deps: ApiDeps) {
   const now = deps.now ?? (() => new Date());
   const newId = deps.newId ?? (() => `idea-${crypto.randomUUID().slice(0, 8)}`);
-  const userOf = deps.userOf ?? defaultUserOf;
+  const userOf =
+    deps.userOf ??
+    ((req: Request) => (isInternal(req, deps.internalToken) ? (req.headers.get("x-mye-user") || LOCAL_USER_ID) : LOCAL_USER_ID));
   const app = new Hono<Env>().basePath("/v1");
 
   app.use("*", async (c, next) => {
     const u = userOf(c.req.raw, c.env);
     if (!u) throw new HTTPException(401, { message: "unauthenticated" });
     c.set("userId", u);
+    c.set("internal", isInternal(c.req.raw, deps.internalToken));
     await next();
   });
 
@@ -50,7 +68,12 @@ export function createApp(deps: ApiDeps) {
     const id = body.id ?? newId();
     if (!IDEA_ID.test(id)) throw new HTTPException(400, { message: "id must match ^[a-z0-9-]{3,64}$" });
     const idea: Idea = { id, userId: c.get("userId"), raw, stage: "dd", currentVersion: 0, createdAt: now().toISOString() };
-    await deps.repo.createIdea(idea);
+    try {
+      await deps.repo.createIdea(idea);
+    } catch (e) {
+      if (e instanceof ConflictError) throw new Rejection(409, "idea exists");
+      throw e;
+    }
     return c.json(idea, 201);
   });
   app.get("/ideas", async (c) => c.json(await deps.repo.listIdeas(c.get("userId"))));
@@ -73,6 +96,7 @@ export function createApp(deps: ApiDeps) {
 
   /** Version 1 is written once by the pipeline (system author). Later versions only via patches. */
   app.post("/reports/:ideaId/versions", async (c) => {
+    if (!c.get("internal")) throw new Rejection(403, "only the pipeline may write whole report versions");
     const idea = await ideaOr404(c.get("userId"), c.req.param("ideaId"));
     if (idea.currentVersion !== 0) throw new HTTPException(409, { message: "report already initialised; send a patch" });
     const report = await c.req.json<Report>();
@@ -87,6 +111,10 @@ export function createApp(deps: ApiDeps) {
     const patch = await c.req.json<ReportPatch>();
     const shape = patchShapeViolations(patch);
     if (shape.length) throw new HTTPException(400, { message: `invalid patch: ${shape.join("; ")}` });
+    const author = patch.author;
+    if ((author?.kind === "persona" || author?.kind === "system") && !c.get("internal")) {
+      throw new Rejection(403, `${author.kind} patches are accepted from internal callers only`);
+    }
     const result = await applyPatch(idea, patch);
     return c.json(result, 201);
   });
@@ -118,7 +146,9 @@ export function createApp(deps: ApiDeps) {
   });
 
   app.onError((err, c) => {
+    if (err instanceof Rejection) return jsonError(err.status, err.message, err.violations);
     if (err instanceof HTTPException) return jsonError(err.status, err.message);
+    if (err instanceof ConflictError) return jsonError(409, err.message);
     console.error(JSON.stringify({ level: "error", msg: err.message, name: err.name }));
     return jsonError(500, "internal");
   });
@@ -126,12 +156,15 @@ export function createApp(deps: ApiDeps) {
   async function applyPatch(idea: Idea, patch: ReportPatch) {
     if (patch.ideaId !== idea.id) throw new HTTPException(400, { message: "patch.ideaId mismatch" });
     if (patch.baseVersion !== idea.currentVersion) {
-      throw new HTTPException(409, { message: `stale baseVersion ${patch.baseVersion}; current is ${idea.currentVersion}` });
+      throw new Rejection(409, `stale baseVersion ${patch.baseVersion}; current is ${idea.currentVersion}`);
     }
     const base = await deps.repo.getVersion(idea.id, idea.currentVersion);
     if (!base) throw new HTTPException(409, { message: "no report yet" });
+    const denied =
+      patch.author.kind === "persona" ? ownershipViolations(base.report, patch) : patch.author.kind === "founder" ? founderViolations(patch) : [];
+    if (denied.length) throw new Rejection(403, `not permitted: ${denied.join("; ")}`, denied);
     const problems = groundingViolations(base.report, patch);
-    if (problems.length) throw new HTTPException(422, { message: `ungrounded patch: ${problems.join("; ")}` });
+    if (problems.length) throw new Rejection(422, `ungrounded patch: ${problems.join("; ")}`, problems);
     const res = await engineOr502(() => deps.engine.applyPatch(base.report, patch));
     const version = idea.currentVersion + 1;
     const report = { ...res.report, version, createdAt: now().toISOString() };
@@ -174,26 +207,21 @@ function patchShapeViolations(patch: ReportPatch): string[] {
   return out;
 }
 
+/** Engine codes that mean the engine itself failed; every other code is a rejected patch (422). */
+const ENGINE_FAULTS = new Set(["engine_crash", "engine_unavailable", "engine_empty", "bad_call"]);
+
 async function engineOr502<T>(fn: () => Promise<T>): Promise<T> {
   try {
     return await fn();
   } catch (e) {
     if (e instanceof EngineError) {
-      const status = e.code === "validation" ? 422 : 502;
-      throw new HTTPException(status, { message: `engine: ${e.message}` });
+      const status: 409 | 422 | 502 = e.code === "stale" ? 409 : ENGINE_FAULTS.has(e.code) ? 502 : 422;
+      throw new Rejection(status, `engine: ${e.message}`, [`${e.code}: ${e.message}`]);
     }
     throw e;
   }
 }
 
-function jsonError(status: number, error: string): Response {
-  return new Response(JSON.stringify({ error }), { status, headers: { "content-type": "application/json" } });
-}
-
-function defaultUserOf(req: Request, env: unknown): string | null {
-  const claims = (env as { event?: { requestContext?: { authorizer?: { jwt?: { claims?: { sub?: string } } } } } } | undefined)?.event
-    ?.requestContext?.authorizer?.jwt?.claims;
-  if (claims?.sub) return claims.sub;
-  if (process.env.MYE_ENV === "local" || process.env.NODE_ENV === "test") return req.headers.get("x-mye-user");
-  return null;
+function jsonError(status: number, error: string, violations?: string[]): Response {
+  return new Response(JSON.stringify({ error, ...(violations ? { violations } : {}) }), { status, headers: { "content-type": "application/json" } });
 }
