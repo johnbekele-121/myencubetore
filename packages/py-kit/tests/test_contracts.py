@@ -144,3 +144,30 @@ def test_run_status_response_batch_and_rejected():
     assert def_errors("InternalEventBatch", {"events": []})
     bad = dict(bus.events[0], rejected=[{"persona": "nobody", "error": "x"}])
     assert schemas.errors("events", bad)
+
+
+def test_run_start_request_schema_and_pydantic_agree():
+    from pydantic import ValidationError
+
+    cases = [
+        _start(),
+        _start(personas=["market", "cfo"]),
+        _start(personas=["market", "market"]),
+        _start(personas=[]),
+        _start(personas=["wizard"]),
+        _start(raw="short"),
+        _start(raw="x" * 4001),
+        _start(ideaId="Bad Id"),
+        _start(ideaId="ab"),
+        _start(extra=1),
+        _start(scenario={"market": "PL"}),
+        {"raw": RAW, "scenario": {"market": "PL", "funding": "angel"}},
+    ]
+    for payload in cases:
+        schema_ok = def_errors("RunStartRequest", payload) == []
+        try:
+            RunStartRequest.model_validate(payload)
+            model_ok = True
+        except ValidationError:
+            model_ok = False
+        assert schema_ok == model_ok, payload

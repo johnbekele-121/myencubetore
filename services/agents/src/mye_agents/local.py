@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import sys
 
 HOST = "127.0.0.1"
@@ -19,11 +18,7 @@ def main() -> int:
     except ValueError as e:
         print(f"mye-agents: {e}", file=sys.stderr)
         return 2
-    try:
-        port = int(os.environ.get("MYE_AGENTS_PORT", str(DEFAULT_PORT)))
-    except ValueError:
-        print("mye-agents: MYE_AGENTS_PORT must be an integer", file=sys.stderr)
-        return 2
+    port = settings.port
     uvicorn.run(create_app(settings=settings), host=HOST, port=port, log_level="warning",
                 reload=False, lifespan="on")
     return 0

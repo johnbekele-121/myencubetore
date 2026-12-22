@@ -65,3 +65,14 @@ async def test_async_wrappers(tmp_path):
     c = PageCache(tmp_path)
     k = await c.aput(URL, "async")
     assert k == c.key(URL) and await c.aget(URL) == "async"
+
+
+def test_root_dir_is_private(tmp_path):
+    root = tmp_path / "sources"
+    PageCache(root).put(URL, "x")
+    assert stat.S_IMODE(os.stat(root).st_mode) == 0o700
+    wide = tmp_path / "wide"
+    wide.mkdir()
+    os.chmod(wide, 0o755)  # noqa: S103
+    PageCache(wide).put(URL, "x")
+    assert stat.S_IMODE(os.stat(wide).st_mode) == 0o700

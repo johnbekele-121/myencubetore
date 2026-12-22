@@ -10,7 +10,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from pydantic.alias_generators import to_camel
 
 PersonaId = Literal[
@@ -292,6 +292,13 @@ class RunStartRequest(Model):
     raw: Annotated[str, Field(min_length=10, max_length=4000)]
     scenario: Scenario
     personas: Annotated[list[PersonaId], Field(min_length=1)] | None = None
+
+    @field_validator("personas")
+    @classmethod
+    def _unique_personas(cls, v: list[str] | None) -> list[str] | None:
+        if v is not None and len(set(v)) != len(v):
+            raise ValueError("personas must be unique")
+        return v
 
 
 class RunStartResponse(Model):

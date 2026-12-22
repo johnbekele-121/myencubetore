@@ -2,6 +2,7 @@
 
 Both local processes authenticate each other with MYE_INTERNAL_TOKEN (`authorization: Bearer ...`).
 Node proxies browser calls and adds it. `GET /health` is the only unauthenticated route.
+Host must be loopback:<port> (421 otherwise).
 Runs execute as asyncio tasks; patches go to Node through HttpApiSink, events through the shared publisher.
 No arithmetic here beyond counters; keys are never logged or returned.
 """
@@ -21,7 +22,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from mye_kit.contracts import RejectedPatch, RunError, RunStartRequest, RunStartResponse, RunStatus
-from mye_kit.redact import redact
+from mye_kit.redact import redact, register_secret
 from pydantic import ValidationError
 from starlette.applications import Starlette
 from starlette.middleware import Middleware
@@ -47,6 +48,7 @@ class ServerSettings:
     max_runs: int = 2
     fake_llm: bool = False
     user_id: str = "local"
+    port: int = 4600
 
     def __post_init__(self) -> None:
         if len(self.internal_token) < MIN_TOKEN_LENGTH:
@@ -54,6 +56,7 @@ class ServerSettings:
                 f"MYE_INTERNAL_TOKEN is required and must be at least {MIN_TOKEN_LENGTH} characters")
         if self.max_runs < 1:
             raise ValueError("MYE_MAX_RUNS must be >= 1")
+        register_secret(self.internal_token)
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> ServerSettings:
@@ -62,12 +65,17 @@ class ServerSettings:
             max_runs = int(env.get("MYE_MAX_RUNS", "2"))
         except ValueError:
             raise ValueError("MYE_MAX_RUNS must be an integer") from None
+        try:
+            port = int(env.get("MYE_AGENTS_PORT", "4600"))
+        except ValueError:
+            raise ValueError("MYE_AGENTS_PORT must be an integer") from None
         return cls(
             internal_token=env.get("MYE_INTERNAL_TOKEN", ""),
             api_url=env.get("MYE_API_URL") or "http://127.0.0.1:4500",
             max_runs=max_runs,
             fake_llm=env.get("MYE_FAKE_LLM") == "1",
             user_id=env.get("MYE_USER_ID") or "local",
+            port=port,
         )
 
 
@@ -107,6 +115,42 @@ def _now() -> str:
 
 def _json(status: int, body: Any) -> JSONResponse:
     return JSONResponse(body, status_code=status)
+
+
+class HostCheck:
+    """Pure ASGI middleware (defence in depth against DNS rebinding): Host must be loopback + our port."""
+
+    def __init__(self, app: ASGIApp, port: int) -> None:
+        self.app = app
+        self._allowed = {f"127.0.0.1:{port}".encode(), f"localhost:{port}".encode()}
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "http":
+            host = b""
+            for k, v in scope["headers"]:
+                if k == b"host":
+                    host = v.strip().lower()
+                    break
+            if host not in self._allowed:
+                await _json(421, {"error": "misdirected request"})(scope, receive, send)
+                return
+        await self.app(scope, receive, send)
+
+
+class _TerminalTracker:
+    """Publisher wrapper recording which runs already emitted run.done / run.error."""
+
+    def __init__(self, inner: Any) -> None:
+        self._inner = inner
+        self.terminal: set[str] = set()
+
+    def publish(self, run_id: str, type: str, **payload: Any) -> Any:
+        if type in ("run.done", "run.error"):
+            self.terminal.add(run_id)
+        return self._inner.publish(run_id, type, **payload)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._inner, name)
 
 
 class InternalAuth:
@@ -166,7 +210,7 @@ class _State:
         self.settings = settings
         self.router_factory = router_factory
         self.sink_factory = sink_factory
-        self.publisher = publisher
+        self.publisher = _TerminalTracker(publisher)
         self.engine_factory = engine_factory
         self.router: Any = None
         self.engine: Any = None
@@ -213,6 +257,14 @@ def _finish(rec: RunRecord, state: str, error: RunError | None = None) -> None:
     rec.ended_at = _now()
 
 
+def _publish_error_once(state: _State, rec: RunRecord, code: str, message: str) -> None:
+    """Publish run.error unless the pipeline already emitted a terminal event for this run."""
+    if rec.run_id in state.publisher.terminal:
+        return
+    with contextlib.suppress(Exception):
+        state.publisher.publish(rec.run_id, "run.error", code=code, message=message)
+
+
 async def _execute(state: _State, rec: RunRecord, req: RunRequest) -> None:
     rec.state = "running"
     try:
@@ -223,14 +275,16 @@ async def _execute(state: _State, rec: RunRecord, req: RunRequest) -> None:
         result = await pipe.run(req)
     except asyncio.CancelledError:
         _finish(rec, "error", RunError(code="internal", message="cancelled"))
+        _publish_error_once(state, rec, "internal", "cancelled")
         raise
     except ValueError as e:
-        _finish(rec, "error", RunError(code="validation", message=redact(str(e))[:500]))
+        msg = redact(str(e))[:500]
+        _finish(rec, "error", RunError(code="validation", message=msg))
+        _publish_error_once(state, rec, "validation", msg)
         return
     except Exception as e:
         _finish(rec, "error", RunError(code="internal", message=redact(f"{type(e).__name__}: {e}")[:500]))
-        with contextlib.suppress(Exception):
-            state.publisher.publish(rec.run_id, "run.error", code="internal", message=type(e).__name__)
+        _publish_error_once(state, rec, "internal", type(e).__name__)
         return
     rec.version = result.version if result.version >= 1 else None
     rec.failed = list(result.failed)
@@ -246,6 +300,13 @@ async def _execute(state: _State, rec: RunRecord, req: RunRequest) -> None:
         code = result.error_code if result.error_code in ("budget", "provider", "timeout", "validation") \
             else "internal"
         _finish(rec, "error", RunError(code=code, message=redact(result.error or "run failed")[:500]))  # type: ignore[arg-type]
+
+
+def _settle_cancelled(state: _State, rec: RunRecord) -> None:
+    """A task cancelled before it started never runs _execute: close the record and tell subscribers."""
+    if rec.active:
+        _finish(rec, "error", RunError(code="internal", message="cancelled"))
+        _publish_error_once(state, rec, "internal", "cancelled")
 
 
 def create_app(
@@ -266,10 +327,7 @@ def create_app(
     )
 
     async def health(request: Request) -> Response:
-        names: list[str] = []
-        with contextlib.suppress(Exception):
-            names = [c.id for c in state.get_router()._configs]
-        return _json(200, {"ok": True, "version": VERSION, "providers": names, "fake": settings.fake_llm})
+        return _json(200, {"ok": True, "version": VERSION})
 
     async def start_run(request: Request) -> Response:
         raw = await _read_body(request)
@@ -280,6 +338,9 @@ def create_app(
         except ValidationError as e:
             msgs = [f"{'.'.join(str(p) for p in err['loc'])}: {err['msg']}" for err in e.errors()]
             return _json(422, {"error": "invalid request", "messages": msgs})
+        if len(body.raw.strip()) < 10:
+            return _json(422, {"error": "invalid request",
+                               "messages": ["raw: need at least 10 non-whitespace-padded characters"]})
         if body.personas is not None:
             from .personas import load_all
 
@@ -310,6 +371,7 @@ def create_app(
         if rec.active and rec.task is not None:
             rec.task.cancel()
             await asyncio.gather(rec.task, return_exceptions=True)
+            _settle_cancelled(state, rec)
         return _json(200, rec.status().dump())
 
     @asynccontextmanager
@@ -325,6 +387,8 @@ def create_app(
                 t.cancel()
             if tasks:
                 await asyncio.gather(*tasks, return_exceptions=True)
+            for r in list(state.runs.values()):
+                _settle_cancelled(state, r)
             for fn in ("flush", "aclose"):
                 f = getattr(state.publisher, fn, None)
                 if f is not None:
@@ -343,6 +407,7 @@ def create_app(
         Mount("/", app=create_profile_app()),
     ]
     app = Starlette(routes=routes, lifespan=lifespan,
-                    middleware=[Middleware(InternalAuth, token=settings.internal_token)])
+                    middleware=[Middleware(HostCheck, port=settings.port),
+                                Middleware(InternalAuth, token=settings.internal_token)])
     app.state.mye = state
     return app

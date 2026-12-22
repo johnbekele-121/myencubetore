@@ -13,6 +13,7 @@ from mye_kit.engine import EngineClient, LocalTransport
 from starlette.testclient import TestClient
 
 TOKEN = "fake-token-0000000000000000000000000000"  # noqa: S105
+BASE = "http://127.0.0.1:4600"
 AUTH = {"authorization": f"Bearer {TOKEN}"}
 BODY = {"ideaId": "night-meals", "raw": "Surplus restaurant meals for night-shift workers",
         "scenario": {"market": "US", "funding": "bootstrapped"}, "personas": ["intake"]}
@@ -77,20 +78,48 @@ def wait_state(client, run_id, states, timeout=10.0):
     raise AssertionError(f"run did not reach {states}: {r}")
 
 
-def test_health_is_open_and_lists_names_only():
+def test_health_is_open_and_minimal():
     app, _ = make()
-    with TestClient(app) as c:
+    with TestClient(app, base_url=BASE) as c:
         r = c.get("/health")
         assert r.status_code == 200
-        body = r.json()
-        assert body["ok"] is True and body["fake"] is True and body["providers"] == ["fake"]
+        assert set(r.json()) <= {"ok", "version"} and r.json()["ok"] is True
+
+
+@pytest.mark.parametrize(
+    "host", ["evil.example", "127.0.0.1", "127.0.0.1:4601", "localhost", "127.0.0.1.evil:4600"])
+def test_host_check_421_before_auth_including_health(host):
+    app, _ = make()
+    with TestClient(app, base_url=BASE) as c:
+        assert c.get("/health", headers={"host": host}).status_code == 421
+        assert c.post("/v1/runs", json=BODY, headers={**AUTH, "host": host}).status_code == 421
+        assert c.post("/v1/runs", json=BODY, headers={"host": host}).status_code == 421  # not 401
+
+
+def test_host_check_allows_localhost_and_injected_port():
+    app, _ = make()
+    with TestClient(app, base_url=BASE) as c:
+        assert c.get("/health", headers={"host": "localhost:4600"}).status_code == 200
+    app2 = create_app(settings=ServerSettings(internal_token=TOKEN, fake_llm=True, port=5123),
+                      provider_factory=fake_router, publisher=RecordingPublisher())
+    with TestClient(app2, base_url="http://127.0.0.1:5123") as c:
+        assert c.get("/health").status_code == 200
+        assert c.get("/health", headers={"host": "127.0.0.1:4600"}).status_code == 421
+
+
+def test_internal_token_registered_for_redaction():
+    from mye_kit.redact import redact
+
+    tok = "zz-unique-internal-token-1234567890abcd"
+    ServerSettings(internal_token=tok)
+    assert tok not in redact(f"echo {tok}")
 
 
 @pytest.mark.parametrize("headers", [{}, {"authorization": "Bearer wrong"}, {"authorization": TOKEN},
                                      {"authorization": "Bearer " + TOKEN + "x"}])
 def test_auth_required(headers):
     app, _ = make()
-    with TestClient(app) as c:
+    with TestClient(app, base_url=BASE) as c:
         assert c.post("/v1/runs", json=BODY, headers=headers).status_code == 401
         assert c.get("/v1/runs/run-x", headers=headers).status_code == 401
         assert c.post("/v1/runs/run-x/cancel", headers=headers).status_code == 401
@@ -99,25 +128,29 @@ def test_auth_required(headers):
 
 def test_profile_health_under_auth():
     app, _ = make()
-    with TestClient(app) as c:
+    with TestClient(app, base_url=BASE) as c:
         r = c.get("/v1/profile/health", headers=AUTH)
         assert r.status_code == 200 and r.json() == {"ok": True}
 
 
 def test_validation_422():
     app, _ = make()
-    with TestClient(app) as c:
+    with TestClient(app, base_url=BASE) as c:
         r = c.post("/v1/runs", json={**BODY, "raw": "short"}, headers=AUTH)
         assert r.status_code == 422 and r.json()["messages"]
         assert c.post("/v1/runs", content=b"{nope", headers=AUTH).status_code == 422
         assert c.post("/v1/runs", json={**BODY, "personas": ["nobody"]}, headers=AUTH).status_code == 422
         assert c.post("/v1/runs", json={**BODY, "extra": 1}, headers=AUTH).status_code == 422
+        r = c.post("/v1/runs", json={**BODY, "raw": "   short   "}, headers=AUTH)
+        assert r.status_code == 422
+        dup = c.post("/v1/runs", json={**BODY, "personas": ["intake", "intake"]}, headers=AUTH)
+        assert dup.status_code == 422
         assert c.post("/v1/runs", content=b"x" * 70_000, headers=AUTH).status_code == 413
 
 
 def test_happy_path_runs_to_done():
     app, pub = make()
-    with TestClient(app) as c:
+    with TestClient(app, base_url=BASE) as c:
         r = c.post("/v1/runs", json=BODY, headers=AUTH)
         assert r.status_code == 202
         started = r.json()
@@ -136,7 +169,7 @@ def test_happy_path_runs_to_done():
 def test_busy_429_and_cancel():
     gate = asyncio.Event()
     app, pub = make(sink_factory=lambda: GatedSink(gate), max_runs=1)
-    with TestClient(app) as c:
+    with TestClient(app, base_url=BASE) as c:
         first = c.post("/v1/runs", json=BODY, headers=AUTH).json()
         busy = c.post("/v1/runs", json=BODY, headers=AUTH)
         assert busy.status_code == 429 and busy.json() == {"error": "busy"}
@@ -156,7 +189,7 @@ def test_busy_429_and_cancel():
 def test_shutdown_cancels_running_and_closes_publisher():
     gate = asyncio.Event()
     app, pub = make(sink_factory=lambda: GatedSink(gate))
-    with TestClient(app) as c:
+    with TestClient(app, base_url=BASE) as c:
         assert c.post("/v1/runs", json=BODY, headers=AUTH).status_code == 202
     assert pub.closed
     assert any(t == "run.error" for _, t, _ in pub.events)
@@ -164,7 +197,7 @@ def test_shutdown_cancels_running_and_closes_publisher():
 
 def test_tracked_runs_bounded():
     app, _ = make(max_runs=1000)
-    with TestClient(app) as c:
+    with TestClient(app, base_url=BASE) as c:
         for _ in range(MAX_TRACKED_RUNS + 5):
             r = c.post("/v1/runs", json=BODY, headers=AUTH)
             assert r.status_code == 202
@@ -208,8 +241,54 @@ def test_local_binds_loopback_only(monkeypatch):
 
 def test_token_never_in_responses():
     app, _ = make()
-    with TestClient(app) as c:
+    with TestClient(app, base_url=BASE) as c:
         r = c.post("/v1/runs", json={**BODY, "raw": "x"}, headers=AUTH)
         assert TOKEN not in r.text
         with contextlib.suppress(Exception):
             assert TOKEN not in c.get("/health").text
+
+
+def test_validation_failure_before_start_publishes_run_error():
+    class Boom:
+        def __init__(self):
+            raise ValueError("bad sink url token=" + TOKEN)
+
+    app, pub = make(sink_factory=Boom)
+    with TestClient(app, base_url=BASE) as c:
+        run_id = c.post("/v1/runs", json=BODY, headers=AUTH).json()["runId"]
+        st = wait_state(c, run_id, {"done", "error"})
+    assert st["error"]["code"] == "validation" and TOKEN not in st["error"]["message"]
+    errs = [(r, p) for r, t, p in pub.events if t == "run.error"]
+    assert len(errs) == 1 and errs[0][0] == run_id
+    assert errs[0][1]["code"] == "validation" and TOKEN not in errs[0][1]["message"]
+
+
+def test_single_run_error_when_pipeline_already_published():
+    class FailingSink(BundleSink):
+        async def init_report(self, report):
+            raise RuntimeError("sink down")
+
+    app, pub = make(sink_factory=FailingSink)
+    with TestClient(app, base_url=BASE) as c:
+        run_id = c.post("/v1/runs", json=BODY, headers=AUTH).json()["runId"]
+        wait_state(c, run_id, {"done", "error"})
+    assert len([1 for r, t, _ in pub.events if t == "run.error" and r == run_id]) == 1
+
+
+async def test_cancel_before_task_starts_finishes_record_and_publishes():
+    import httpx
+    from mye_agents.server import RunRecord
+
+    app, pub = make(max_runs=1)
+    state = app.state.mye
+    rec = RunRecord(run_id="run-pending", idea_id="night-meals", started_at="2026-01-01T00:00:00.000Z")
+    rec.task = asyncio.get_running_loop().create_future()  # a task that never started
+    state.runs[rec.run_id] = rec
+    assert state.active_count() == 1
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url=BASE) as c:
+        r = await c.post("/v1/runs/run-pending/cancel", headers=AUTH)
+    assert r.status_code == 200 and r.json()["state"] == "error"
+    assert r.json()["error"] == {"code": "internal", "message": "cancelled"}
+    assert state.active_count() == 0
+    assert [(i, t) for i, t, _ in pub.events if t == "run.error"] == [("run-pending", "run.error")]

@@ -1,7 +1,7 @@
 [project]
 name = "mye-agents"
 version = "0.1.0"
-description = "Persona agents, orchestrator, tools, model router and BYOK for myencubetore"
+description = "Persona agents, orchestrator, tools, model router and local provider keys for myencubetore"
 requires-python = ">=3.13"
 dependencies = [
   "mye-kit",

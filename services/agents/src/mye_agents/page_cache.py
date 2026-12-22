@@ -40,6 +40,11 @@ class PageCache:
         self.root = root if root is not None else _repo_root() / ".mye-local" / "sources"
         self.max_bytes_per_page = max_bytes_per_page
 
+    def _ensure_root(self) -> None:
+        self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if self.root.stat().st_mode & 0o077:
+            os.chmod(self.root, 0o700)
+
     def key(self, url: str) -> str:
         return hashlib.sha256(normalise_url(url).encode()).hexdigest()
 
@@ -60,7 +65,7 @@ class PageCache:
         key = self.key(url)
         data = text.encode("utf-8")[: self.max_bytes_per_page]
         data = data.decode("utf-8", errors="ignore").encode("utf-8")
-        self.root.mkdir(parents=True, exist_ok=True)
+        self._ensure_root()
         fd, tmp = tempfile.mkstemp(dir=self.root, prefix=".tmp-", suffix=".part")
         try:
             with os.fdopen(fd, "wb") as raw, gzip.GzipFile(fileobj=raw, mode="wb", mtime=0) as gz:

@@ -24,6 +24,23 @@ class Server:
         return [json.loads(r.content)["events"] for r in self.posts]
 
 
+class PickyServer(Server):
+    """Rejects (status) any batch containing an event whose text == 'bad'."""
+
+    def __init__(self, status=422):
+        super().__init__()
+        self.status = status
+        self.attempts = 0
+
+    def __call__(self, req):
+        self.attempts += 1
+        evs = json.loads(req.content)["events"]
+        if any(e.get("text") == "bad" for e in evs):
+            return httpx.Response(self.status)
+        self.posts.append(req)
+        return httpx.Response(200)
+
+
 def make(server: Server, **kw) -> NodeEventPublisher:
     client = httpx.AsyncClient(transport=httpx.MockTransport(server))
     return NodeEventPublisher(URL, TOKEN, client=client, **kw)
@@ -153,3 +170,113 @@ async def test_aclose_flushes_and_keeps_injected_client_open():
 async def test_publish_without_start_never_raises_on_unknown_loop():
     pub = make(Server())
     pub.publish("r1", "agent.started", agentId="a")  # no flusher running: just queues
+
+
+import logging  # noqa: E402
+
+import pytest  # noqa: E402
+
+
+@pytest.mark.parametrize("status", [400, 413, 422])
+async def test_deterministic_4xx_splits_and_drops_only_bad_event(status, caplog):
+    srv = PickyServer(status)
+    pub = make(srv)
+    for i in range(7):
+        pub.publish("r1", "text.delta", agentId="a", text="bad" if i == 4 else str(i))
+    pub.publish("r1", "run.done")
+    with caplog.at_level(logging.WARNING, logger="mye_kit.events"):
+        await pub.flush()
+    sent = [e for b in srv.batches() for e in b]
+    assert [e["seq"] for e in sent] == [0, 1, 2, 3, 5, 6, 7]  # run.done delivered
+    assert pub.rejected == 1 and pub._queue == []
+    msgs = " ".join(r.getMessage() for r in caplog.records)
+    assert "text.delta" in msgs and "seq=4" in msgs and "bad" not in msgs.replace("bad request", "")
+
+
+async def test_5xx_is_retried_not_dropped():
+    class Flaky(Server):
+        def __call__(self, req):
+            if self.fail > 0:
+                self.fail -= 1
+                return httpx.Response(503)
+            return super().__call__(req)
+
+    srv = Flaky(fail=3)
+    pub = make(srv)
+    pub.publish("r1", "run.started")
+    await pub.flush()
+    assert srv.posts == [] and pub.rejected == 0
+    await pub.flush()
+    assert len(srv.batches()) == 1
+
+
+async def test_401_stops_sending_logs_once_and_drops(caplog):
+    class Deny(Server):
+        def __call__(self, req):
+            self.posts.append(req)
+            return httpx.Response(401)
+
+    srv = Deny()
+    pub = make(srv)
+    pub.publish("r1", "run.started")
+    pub.publish("r1", "agent.started", agentId="a")
+    with caplog.at_level(logging.ERROR, logger="mye_kit.events"):
+        await pub.flush()
+        pub.publish("r1", "run.done")
+        await pub.flush()
+        await pub.flush()
+    assert len(srv.posts) == 1  # no further sends
+    assert [r.getMessage() for r in caplog.records].count("internal token rejected; dropping events") == 1
+    assert pub._queue == [] and pub.rejected == 3
+
+
+async def test_queue_hard_bound_drops_oldest_non_lifecycle():
+    srv = Server(fail=10**6)
+    pub = make(srv, max_queue=4)
+    pub.publish("r1", "run.started")
+    for i in range(10):
+        pub.publish("r1", "text.delta", agentId="a", text=str(i))
+    pub.publish("r1", "run.done")
+    assert len(pub._queue) <= 4
+    assert {e["type"] for e in pub._queue} >= {"run.started", "run.done"}
+
+
+async def test_non_lifecycle_non_delta_events_dropped_past_bound():
+    from mye_kit.contracts import EVENT_TYPES
+
+    other = next(t for t in sorted(EVENT_TYPES) if t not in {"text.delta", "agent.started", "agent.done",
+                                                            "run.started", "run.done", "run.error"})
+    srv = Server(fail=10**6)
+    pub = make(srv, max_queue=3)
+    pub.publish("r1", "run.started")
+    for _ in range(8):
+        pub._queue.append(pub.make("r1", other, {}))
+        with pub._qlock:
+            pub._trim()
+    pub.publish("r1", "run.done")
+    assert len(pub._queue) <= 3 and pub.dropped >= 6
+    assert pub._queue[0]["type"] == "run.started" and pub._queue[-1]["type"] == "run.done"
+
+
+async def test_seq_state_pruned_after_terminal_sent():
+    srv = Server()
+    pub = make(srv)
+    pub.publish("r1", "run.started")
+    pub.publish("r2", "run.started")
+    pub.publish("r1", "run.done")
+    assert "r1" in pub._seq
+    await pub.flush()
+    assert "r1" not in pub._seq and "r2" in pub._seq
+
+
+async def test_localbus_files_private(tmp_path):
+    import os
+    import stat
+
+    from mye_kit.events import LocalBus
+
+    bus = LocalBus(tmp_path / "root")
+    bus.publish("r1", "run.started")
+    d = tmp_path / "root" / "events"
+    assert stat.S_IMODE(os.stat(d).st_mode) == 0o700
+    assert stat.S_IMODE(os.stat(d / "r1.jsonl").st_mode) == 0o600
