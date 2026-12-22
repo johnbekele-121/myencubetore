@@ -187,6 +187,12 @@ ANCHOR_SHAPES: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
             "btn:confirm-fact:<id> | btn:remove-fact:<id>",
             rf"btn:(import-profile|merge-facts|merge-submit|(confirm-fact|remove-fact):{_SEG})",
         ),
+        (
+            "btn:generate-prototype | btn:edit-prototype | btn:save-prototype | "
+            "btn:generate-plan | btn:edit-plan | btn:save-plan | btn:move-stage | "
+            "btn:export-zip | btn:export-markdown",
+            r"btn:((generate|edit|save)-(prototype|plan)|move-stage|export-(zip|markdown))",
+        ),
         ("graph-node:<id>", rf"graph-node:{_SEG}"),
         ("coverage:<capability> | coverage:founder-fit", rf"coverage:{_SEG}"),
     )
@@ -194,7 +200,7 @@ ANCHOR_SHAPES: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
 
 # Buttons that only move or preview; every other button, and every answer submit, writes or sends.
 _FREE_BTN = re.compile(
-    r"btn:(new-idea|show-change|merge-facts|open-chat|close-chat|edit-score-[A-Za-z0-9_.-]+)"
+    r"btn:(new-idea|show-change|merge-facts|open-chat|close-chat|edit-(prototype|plan)|edit-score-[A-Za-z0-9_.-]+)"
 )
 
 

@@ -79,8 +79,12 @@ export class SqliteRepo implements Repo {
     return (this.q("SELECT * FROM ideas WHERE user_id = ? ORDER BY rowid").all(userId) as IdeaRow[]).map(toIdea);
   }
 
-  async setStage(userId: string, ideaId: string, stage: Stage) {
-    this.q("UPDATE ideas SET stage = ? WHERE user_id = ? AND id = ?").run(stage, userId, ideaId);
+  async setStage(userId: string, ideaId: string, stage: Stage, expected?: Stage) {
+    const r =
+      expected === undefined
+        ? this.q("UPDATE ideas SET stage = ? WHERE user_id = ? AND id = ?").run(stage, userId, ideaId)
+        : this.q("UPDATE ideas SET stage = ? WHERE user_id = ? AND id = ? AND stage = ?").run(stage, userId, ideaId, expected);
+    return r.changes > 0;
   }
 
   async appendVersion(userId: string, ideaId: string, v: StoredVersion) {
