@@ -88,7 +88,8 @@ class AgentsDb:
         if raw != ":memory:":
             p = Path(raw).resolve()
             p.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-            os.chmod(p.parent, 0o700)
+            # Tightens an existing directory to owner-only (semgrep flags every chmod).
+            os.chmod(p.parent, 0o700)  # nosemgrep
             if not p.exists():
                 p.touch(mode=0o600)
             os.chmod(p, 0o600)
@@ -96,7 +97,6 @@ class AgentsDb:
         self.path = raw
         self._lock = threading.RLock()
         self._conn = sqlite3.connect(raw, check_same_thread=False, isolation_level=None)
-        self._depth = 0
         self._conn.execute("PRAGMA busy_timeout=5000")  # first, so concurrent opens wait instead of failing
         self._conn.execute("PRAGMA journal_mode=WAL")
         # NORMAL: the last commits may be lost on power loss; acceptable for settings and counters.
@@ -139,18 +139,15 @@ class AgentsDb:
         back only its own statements and re-raises, so the outer block decides."""
         with self._lock:
             if self._conn.in_transaction:
-                self._depth += 1
-                sp = f"sp{self._depth}"
-                self._conn.execute(f"SAVEPOINT {sp}")
+                # SQLite savepoints nest by name; ROLLBACK TO / RELEASE act on the innermost one.
+                self._conn.execute("SAVEPOINT agents_db_nested")
                 try:
                     yield lambda sql, params=(): list(self._conn.execute(sql, params))
                 except BaseException:
-                    self._conn.execute(f"ROLLBACK TO {sp}")
-                    self._conn.execute(f"RELEASE {sp}")
+                    self._conn.execute("ROLLBACK TO agents_db_nested")
+                    self._conn.execute("RELEASE agents_db_nested")
                     raise
-                finally:
-                    self._depth -= 1
-                self._conn.execute(f"RELEASE {sp}")
+                self._conn.execute("RELEASE agents_db_nested")
                 return
             self._conn.execute("BEGIN IMMEDIATE")
             try:
