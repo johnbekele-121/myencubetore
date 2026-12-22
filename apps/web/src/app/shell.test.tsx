@@ -19,8 +19,9 @@ describe("shell", () => {
     at("/");
     expect(await screen.findByRole("heading", { name: "Workspace" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Agent desk/ })).toBeDisabled();
-    for (const name of [/Prototype/, /Build plan/, /Launch/, /Profile/]) expect(screen.getByRole("button", { name })).toBeDisabled();
+    for (const name of [/Prototype/, /Build plan/, /Launch/]) expect(screen.getByRole("button", { name })).toBeDisabled();
     expect(screen.getByRole("link", { name: "Settings" })).toBeEnabled();
+    expect(screen.getByRole("link", { name: "Profile" })).toHaveAttribute("href", "/profile");
   });
 
   it("takes the current idea from the URL and links the idea screens", async () => {

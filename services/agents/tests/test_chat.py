@@ -369,7 +369,14 @@ def test_plan_actions_caps_the_number_of_steps():
         ("source:3", True, False),
         ("finding:market:2", True, False),
         ("btn:unknown-new-thing", False, True),
-        ("graph-node:x", False, False),
+        ("graph-node:x", True, False),
+        ("coverage:founder-fit", True, False),
+        ("btn:import-profile", True, True),
+        ("btn:confirm-fact:f_1a2b3c4d", True, True),
+        ("btn:remove-fact:f_1a2b3c4d", True, True),
+        ("btn:merge-facts", True, False),
+        ("btn:merge-submit", True, True),
+        ("panel:x", False, False),
     ],
 )
 def test_anchor_registry_and_write_classification(anchor, known, writes):

@@ -89,11 +89,14 @@ async def cite(ctx: ToolContext, a: dict[str, Any]) -> dict[str, Any]:
     return {"sourceId": src.id}
 
 
-@tool("graph_query", "Read the builder graph. kind=context: tier-filtered capabilities, gaps, capacity and "
-      "derived finance. kind=graph: profile-tier nodes and edges.",
+@tool("graph_query", "Read the builder graph. kind=context: profile-tier nodes, derived finance numbers and, "
+      "when known for this idea, capabilities, gaps and capacity. kind=graph: profile-tier nodes and edges. "
+      "Private and style tiers are never included.",
       {"properties": {"kind": {"enum": ["context", "graph"]}}, "required": ["kind"]})
 async def graph_query(ctx: ToolContext, a: dict[str, Any]) -> dict[str, Any]:
-    return ctx.graph.context(ctx.user_id) if a["kind"] == "context" else ctx.graph.graph(ctx.user_id)
+    if a["kind"] == "context":
+        return await asyncio.to_thread(ctx.graph.context, ctx.user_id, ctx.idea_id)
+    return await asyncio.to_thread(ctx.graph.graph, ctx.user_id)
 
 
 @tool("engine_score", "Score engine. op=overall: weighted overall + gate for the current report. "
@@ -118,14 +121,14 @@ async def engine_finance(ctx: ToolContext, a: dict[str, Any]) -> dict[str, Any]:
 
 
 @tool("engine_coverage",
-      "Coverage engine: match requirements [{capability, need 1-3, critical, phase}] against "
-      "the builder graph. Returns rows with status and evidence node ids, plus founderFit.",
-      {"properties": {"requirements": {"type": "array", "items": {"type": "object"}}},
-       "required": ["requirements"]})
+      "Coverage engine: match this idea's requirements (market and funding from the report scenario) "
+      "against the builder graph. Returns rows with status and evidence node ids, plus founderFit.",
+      {"properties": {}})
 async def engine_coverage(ctx: ToolContext, a: dict[str, Any]) -> dict[str, Any]:
+    scenario = ctx.reports.read(ctx.idea_id).get("scenario") or {"market": "PL", "funding": "bootstrapped"}
     return await asyncio.to_thread(
         ctx.engine.call, "graph.coverage",
-        {"graph": ctx.graph.graph(ctx.user_id), "requirements": a["requirements"]})
+        {"graph": ctx.graph.graph(ctx.user_id), "idea": ctx.idea_id, "scenario": scenario})
 
 
 @tool("report_read", "Read the current report version (thesis, dimensions, findings, assumptions, sources).",

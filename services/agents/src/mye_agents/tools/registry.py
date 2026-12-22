@@ -36,7 +36,7 @@ class ReportReader(Protocol):
 
 
 class GraphReader(Protocol):
-    def context(self, user_id: str) -> dict[str, Any]: ...  # tier-filtered agent context
+    def context(self, user_id: str, idea_id: str | None = None) -> dict[str, Any]: ...  # tier-filtered
     def graph(self, user_id: str) -> dict[str, Any]: ...    # BuilderGraph JSON (profile tier only)
 
 

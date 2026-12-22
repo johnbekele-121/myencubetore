@@ -4,7 +4,7 @@ import { anchor, ANCHOR_AREAS, type Anchor, type AnchorArea } from "@mye/contrac
 
 export interface AnchorEntry {
   /** Where it appears (feature or "shell"). */
-  owner: "shell" | "chat" | "workspace" | "desk" | "report" | "versions" | "qa" | "settings";
+  owner: "shell" | "chat" | "workspace" | "desk" | "report" | "versions" | "qa" | "settings" | "profile";
   /** id (and sub) grammar for humans. */
   shape: string;
   note: string;
@@ -16,6 +16,7 @@ export const ANCHOR_REGISTRY: Partial<Record<AnchorArea, AnchorEntry[]>> = {
     { owner: "shell", shape: "tab:<id>", note: "top-bar tabs: settings, profile" },
     { owner: "report", shape: "tab:<id>", note: "report tabs: summary, market-size, ..., sources, qa" },
     { owner: "chat", shape: "tab:chat-mode-<mode>", note: "chat mode selector: chat, agent, multi, nav (the grammar has no chat area)" },
+    { owner: "profile", shape: "tab:profile-import | tab:profile-graph | tab:profile-coverage | tab:profile-context", note: "profile screen tabs" },
   ],
   btn: [
     { owner: "chat", shape: "btn:open-chat | btn:close-chat", note: "toggle the chat panel (open-chat lives in the top bar). Other chat controls (input, send, cancel, allow, skip, stop) carry anchors but the executor refuses them; see anchors/writes.ts" },
@@ -25,12 +26,16 @@ export const ANCHOR_REGISTRY: Partial<Record<AnchorArea, AnchorEntry[]>> = {
     { owner: "versions", shape: "btn:show-change", note: "show diff" },
     { owner: "report", shape: "btn:approve-prototype", note: "approve the gate and move to Prototype" },
     { owner: "report", shape: "btn:edit-score-<key>", note: "try a new score for a dimension (engine preview)" },
+    { owner: "profile", shape: "btn:import-profile | btn:merge-facts | btn:merge-submit", note: "import pasted text; open and submit the merge box" },
+    { owner: "profile", shape: "btn:confirm-fact:<id> | btn:remove-fact:<id>", note: "fact ids are <prefix>_<hex>; other characters map to -" },
     { owner: "settings", shape: "btn:test-connection:<providerId> | btn:save-settings", note: "settings actions" },
   ],
   qa: [{ owner: "qa", shape: "qa:<questionId>", note: "question card (':' in ids becomes '_')" }],
   "qa-input": [{ owner: "qa", shape: "qa-input:<questionId>", note: "answer textarea" }],
   "qa-submit": [{ owner: "qa", shape: "qa-submit:<questionId>", note: "submit the answer" }],
   scn: [{ owner: "workspace", shape: "scn:market:<CC> | scn:market:other | scn:funding:<f>", note: "scenario chips" }],
+  "graph-node": [{ owner: "profile", shape: "graph-node:<id>", note: "knowledge graph node (focusable)" }],
+  coverage: [{ owner: "profile", shape: "coverage:<capability> | coverage:founder-fit", note: "coverage plan row and founder fit" }],
   persona: [{ owner: "desk", shape: "persona:<id>", note: "agent desk card" }],
   dim: [{ owner: "report", shape: "dim:<key>", note: "dimension card" }],
   kpi: [{ owner: "report", shape: "kpi:overall", note: "overall score" }],

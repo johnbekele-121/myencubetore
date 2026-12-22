@@ -314,6 +314,7 @@ class _State:
         self.engine_factory = engine_factory
         self.router: Any = None
         self.engine: Any = None
+        self.profile: Any = None
         self.runs: OrderedDict[str, RunRecord] = OrderedDict()
         self.search_factory: Any = None
         self.usage_store: Any = None
@@ -396,6 +397,12 @@ class _State:
                 self.usage_store = RunUsageStore(db)
         return self.usage_store
 
+    def graph_reader(self) -> Any:
+        """Builder graph for agent runs: the profile store, or the empty fake when running offline."""
+        if self.profile is None or self.settings.fake_llm:
+            return FakeGraph()
+        return self.profile.reader()
+
     def get_engine(self) -> Any:
         if self.engine is None:
             self.engine = self.engine_factory()
@@ -449,7 +456,8 @@ async def _execute(state: _State, rec: RunRecord, req: RunRequest, concurrency: 
             router=state.get_router(),
             publisher=state.publisher,
             sink=state.sink_factory(),
-            tools=ToolDeps(engine=state.get_engine(), search=search, fetcher=fetcher, graph=FakeGraph()),
+            tools=ToolDeps(engine=state.get_engine(), search=search, fetcher=fetcher,
+                           graph=state.graph_reader()),
             usage_store=state.get_usage_store(),
             **extra,
         )
@@ -771,6 +779,9 @@ def create_app(
                 await aclose_shared()
 
     from mye_profile.app import create_profile_app
+    from mye_profile.service import ProfileService
+
+    state.profile = ProfileService(router=state.get_router, engine=state.get_engine)
 
     from .chat import chat_routes
 
@@ -790,7 +801,7 @@ def create_app(
         Route("/v1/settings/limits", put_limits, methods=["PUT"]),
         Route("/v1/settings/search", put_search, methods=["PUT"]),
         *chat_routes(state),
-        Mount("/", app=create_profile_app()),
+        Mount("/", app=create_profile_app(state.profile)),
     ]
     app = Starlette(
         routes=routes,

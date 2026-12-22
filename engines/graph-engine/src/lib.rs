@@ -50,7 +50,15 @@ pub fn ontology() -> &'static Ontology {
     })
 }
 
-/// Requirements for an idea under a scenario: base + market-specific (or `*`) + funding-specific.
+/// Idea id whose requirements apply to any idea without its own entry.
+pub const DEFAULT_IDEA: &str = "_default";
+
+/// Capability id → label, for tagging evidence and for prompts.
+pub fn capabilities(o: &Ontology) -> &BTreeMap<String, String> {
+    &o.capabilities
+}
+
+/// Requirements for an idea (or the `_default` set when unknown) under a scenario: base + market-specific (or `*`) + funding-specific.
 pub fn requirements(
     o: &Ontology,
     idea: &str,
@@ -59,6 +67,7 @@ pub fn requirements(
     let i = o
         .ideas
         .get(idea)
+        .or_else(|| o.ideas.get(DEFAULT_IDEA))
         .ok_or_else(|| GraphError::UnknownIdea(idea.into()))?;
     let mut r = i.base.clone();
     if let Some(m) = i.by_market.get(&sc.market).or_else(|| i.by_market.get("*")) {
@@ -88,6 +97,14 @@ fn node_level(n: &Node) -> f64 {
     }
 }
 
+/// True when `props.capabilities` (array of ids) contains `cap`.
+fn is_tagged(n: &Node, cap: &str) -> bool {
+    n.props
+        .get("capabilities")
+        .and_then(Value::as_array)
+        .is_some_and(|a| a.iter().any(|v| v.as_str() == Some(cap)))
+}
+
 fn round1(x: f64) -> f64 {
     (x * 10.0).round() / 10.0
 }
@@ -101,6 +118,16 @@ pub fn have(o: &Ontology, g: &BuilderGraph, cap: &str) -> (f64, Vec<String>) {
         .filter_map(|(id, m)| Some((m.get(cap)?, g.node(id)?)))
         .map(|(w, n)| (node_level(n) * w, n.id.as_str()))
         .collect();
+    if o.capabilities.contains_key(cap) {
+        let tagged: Vec<(f64, &str)> = g
+            .nodes
+            .iter()
+            .filter(|n| n.tier == Tier::Profile && is_tagged(n, cap))
+            .filter(|n| !c.iter().any(|x| x.1 == n.id))
+            .map(|n| (node_level(n), n.id.as_str()))
+            .collect();
+        c.extend(tagged);
+    }
     c.sort_by(|a, b| b.0.total_cmp(&a.0));
     let v = match c.as_slice() {
         [] => 0.0,
@@ -319,6 +346,87 @@ mod tests {
         assert_eq!(have(ontology(), &example(), "legal").0, 0.0);
     }
 
+    fn with_tagged(extra: Vec<Value>) -> BuilderGraph {
+        let mut g = example();
+        for v in extra {
+            g.nodes.push(serde_json::from_value(v).unwrap());
+        }
+        g
+    }
+
+    fn tagged(id: &str, level: f64, tier: &str, caps: Value) -> Value {
+        json!({"id": id, "type": "Skill", "label": id, "level": level, "tier": tier, "conf": "high",
+               "status": "imported", "src": "fixture", "props": {"capabilities": caps}})
+    }
+
+    #[test]
+    fn unknown_idea_falls_back_to_default() {
+        let o = ontology();
+        let r = requirements(o, "anything", &sc("DE", Funding::Vc)).unwrap();
+        assert!(r.iter().any(|r| r.capability == "product_eng"));
+        assert!(r
+            .iter()
+            .any(|r| r.capability == "fundraising" && r.need == 3.0));
+        assert!(!r.iter().any(|r| r.capability == "domain_food"));
+        let b = requirements(o, "anything", &sc("DE", Funding::Bootstrapped)).unwrap();
+        assert!(!b.iter().any(|r| r.capability == "fundraising"));
+        let rows = coverage(o, &example(), &r);
+        assert_eq!(rows.len(), r.len());
+    }
+
+    #[test]
+    fn tagged_evidence_counts_and_caps() {
+        let o = ontology();
+        let g = with_tagged(vec![tagged(
+            "x_sales",
+            2.0,
+            "profile",
+            json!(["b2b_sales"]),
+        )]);
+        let (v, via) = have(o, &g, "b2b_sales");
+        assert_eq!(v, 2.0);
+        assert_eq!(via, vec!["x_sales"]);
+        let g = with_tagged(vec![
+            tagged("x_a", 3.0, "profile", json!(["legal"])),
+            tagged("x_b", 3.0, "profile", json!(["legal", "pm"])),
+        ]);
+        let (v, via) = have(o, &g, "legal");
+        assert_eq!(v, 3.0); // 3 + 0.75 capped
+        assert_eq!(via.len(), 2);
+        let g = with_tagged(vec![
+            tagged("x_a", 2.0, "profile", json!(["legal"])),
+            tagged("x_b", 2.0, "profile", json!(["legal"])),
+        ]);
+        assert_eq!(have(o, &g, "legal").0, 2.5);
+    }
+
+    #[test]
+    fn unknown_capability_tags_are_ignored() {
+        let o = ontology();
+        let g = with_tagged(vec![tagged("x_a", 3.0, "profile", json!(["telepathy"]))]);
+        assert_eq!(have(o, &g, "telepathy").0, 0.0);
+        assert!(have(o, &g, "telepathy").1.is_empty());
+        assert_eq!(have(o, &g, "legal").0, 0.0);
+    }
+
+    #[test]
+    fn style_and_private_tiers_never_count() {
+        let o = ontology();
+        let g = with_tagged(vec![
+            tagged("x_style", 3.0, "style", json!(["legal"])),
+            tagged("x_priv", 3.0, "private", json!(["legal"])),
+        ]);
+        assert_eq!(have(o, &g, "legal").0, 0.0);
+    }
+
+    #[test]
+    fn capabilities_lists_ontology() {
+        assert_eq!(
+            capabilities(ontology()).get("legal").map(String::as_str),
+            Some("Legal: contracts, compliance, liability")
+        );
+    }
+
     #[test]
     fn coverage_statuses_and_plans() {
         let o = ontology();
@@ -334,7 +442,14 @@ mod tests {
         assert_eq!(get("language_pl").status, CoverageStatus::Unknown);
         let us = requirements(o, "shiftplate", &sc("US", Funding::Bootstrapped)).unwrap();
         assert!(us.iter().any(|r| r.capability == "us_presence"));
-        assert!(requirements(o, "nope", &sc("US", Funding::Vc)).is_err());
+        // Unknown ideas fall back to `_default`; the error needs a missing `_default`.
+        assert!(requirements(o, "nope", &sc("US", Funding::Vc)).is_ok());
+        let mut no_default = o.clone();
+        no_default.ideas.remove(DEFAULT_IDEA);
+        assert_eq!(
+            requirements(&no_default, "nope", &sc("US", Funding::Vc)),
+            Err(GraphError::UnknownIdea("nope".into()))
+        );
     }
 
     #[test]

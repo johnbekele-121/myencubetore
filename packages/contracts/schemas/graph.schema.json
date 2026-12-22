@@ -23,7 +23,15 @@
         "id": { "type": "string", "pattern": "^[a-z0-9_]{2,48}$" },
         "type": { "$ref": "#/$defs/NodeType" },
         "label": { "type": "string", "maxLength": 160 },
-        "props": { "type": "object", "additionalProperties": { "type": ["string", "number", "boolean"] } },
+        "props": {
+          "type": "object",
+          "additionalProperties": {
+            "oneOf": [
+              { "type": ["string", "number", "boolean"] },
+              { "type": "array", "maxItems": 16, "items": { "type": "string", "maxLength": 64 }, "description": "e.g. capabilities (ontology ids)" }
+            ]
+          }
+        },
         "level": { "type": "number", "minimum": 0, "maximum": 3, "description": "Skill proficiency: 1 working, 2 strong, 3 production-proven" },
         "tier": { "$ref": "#/$defs/Tier" },
         "conf": { "enum": ["none", "low", "medium", "high"] },
