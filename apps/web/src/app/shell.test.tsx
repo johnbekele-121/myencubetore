@@ -1,0 +1,38 @@
+import { render, screen } from "@testing-library/react";
+import { userEvent } from "@testing-library/user-event";
+import { MemoryRouter } from "react-router-dom";
+import { describe, expect, it } from "vitest";
+import { AppRoutes } from "./routes";
+
+const at = (path: string) =>
+  render(
+    <MemoryRouter initialEntries={[path]}>
+      <AppRoutes />
+    </MemoryRouter>,
+  );
+
+describe("shell", () => {
+  it("renders the workspace at / with idea-scoped nav disabled and placeholders disabled", async () => {
+    at("/");
+    expect(await screen.findByRole("heading", { name: "Workspace" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Agent desk/ })).toBeDisabled();
+    for (const name of [/^Q&A/, /Prototype/, /Build plan/, /Launch/, /Profile/, /Chat/]) expect(screen.getByRole("button", { name })).toBeDisabled();
+    expect(screen.getByRole("link", { name: "Settings" })).toBeEnabled();
+  });
+
+  it("takes the current idea from the URL and links the idea screens", async () => {
+    at("/ideas/example-idea/report");
+    expect(await screen.findByRole("heading", { name: "Report" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Versions" })).toHaveAttribute("href", "/ideas/example-idea/versions");
+    expect(screen.getByRole("link", { name: "Report" })).toHaveAttribute("aria-current", "page");
+  });
+
+  it("redirects /ideas/:id to the desk and remembers the idea on /settings", async () => {
+    const user = userEvent.setup();
+    at("/ideas/example-idea");
+    expect(await screen.findByRole("heading", { name: "Agent desk" })).toBeInTheDocument();
+    await user.click(screen.getByRole("link", { name: "Settings" }));
+    expect(await screen.findByRole("heading", { name: "Settings" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Report" })).toHaveAttribute("href", "/ideas/example-idea/report");
+  });
+});
