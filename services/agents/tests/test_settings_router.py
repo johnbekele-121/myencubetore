@@ -132,3 +132,33 @@ async def test_limits_feed_daily_budget():
         await r.complete("fast", REQ, user_id="u", run_id="2")
     r.reconfigure([cfg("aa")], tiers=None, limits=Limits(daily_token_budget=0))
     await r.complete("fast", REQ, user_id="u", run_id="3")
+
+
+async def test_tier_without_usable_model_names_the_tier():
+    import pytest
+    from mye_agents.llm.types import ChatRequest, Message
+    from mye_agents.router import NoProviderAvailable, Router
+    from mye_kit.contracts import ProviderWrite
+    from settings_fakes import make_service, provider_body
+
+    svc = make_service()
+    svc.upsert_provider("u", ProviderWrite.model_validate(provider_body("aa")), create=True)  # no models
+    providers, tiers, limits = svc.router_config("u")
+    router = Router([], routing=svc.routing)
+    router.reconfigure(providers, tiers=tiers, limits=limits)
+    req = ChatRequest(system="", messages=[Message.user("hi")])
+    with pytest.raises(NoProviderAvailable, match="tier 'deep'"):
+        async for _ in router.stream("deep", req, user_id="u", run_id="r"):
+            pass
+
+
+def test_lazy_resolve_does_not_register_secrets():
+    from mye_kit import redact as redact_mod
+    from mye_kit.contracts import ProviderWrite
+    from settings_fakes import KEY, make_service, provider_body
+
+    svc = make_service()
+    svc.upsert_provider("u", ProviderWrite.model_validate(provider_body("aa", apiKey=KEY)), create=True)
+    redact_mod._SECRETS.discard(KEY)
+    svc.provider_configs("u")[0].api_key.reveal()
+    assert KEY not in redact_mod._SECRETS  # the vault owns registration

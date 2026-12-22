@@ -4,6 +4,7 @@ import gzip
 import hashlib
 import os
 import stat
+import time
 
 from mye_agents.page_cache import PageCache
 
@@ -77,3 +78,40 @@ def test_root_dir_is_private(tmp_path):
     os.chmod(wide, 0o755)  # noqa: S103
     PageCache(wide).put(URL, "x")
     assert stat.S_IMODE(os.stat(wide).st_mode) == 0o700
+
+
+def test_ttl_expiry_by_clock_and_page_document(tmp_path):
+    now = [5_000_000.0]
+    c = PageCache(tmp_path / "s", clock=lambda: now[0])
+    assert c.ttl_s == 7 * 24 * 3600
+    # plain entries: mtime is real time, so a clock a week+ ahead sees them expired
+    c.put(URL, "hello")
+    assert c.get(URL) == "hello"
+    c2 = PageCache(tmp_path / "s", clock=lambda: time.time() + 8 * 24 * 3600)
+    assert c2.get(URL) is None
+    c.put_page(URL, final_url="https://example.com/final", content_type="text/html", title="T", text="body")
+    doc = c.get_page(URL)
+    assert doc is not None
+    assert (doc["final_url"], doc["content_type"], doc["title"], doc["text"]) == (
+        "https://example.com/final", "text/html", "T", "body")
+    assert doc["fetched_at"] == 5_000_000.0
+    real = PageCache(tmp_path / "t", ttl_s=100)
+    real.put_page(URL, final_url=URL, content_type="text/html", title="T", text="body")
+    assert real.get_page(URL) is not None
+    stale = PageCache(tmp_path / "t", ttl_s=100, clock=lambda: time.time() + 500)
+    assert stale.get_page(URL) is None
+
+
+def test_get_page_rejects_foreign_or_corrupt_documents(tmp_path):
+    c = PageCache(tmp_path / "s")
+    c.put(URL, "just text, old layout")
+    assert c.get_page(URL) is None
+    c.put(URL, '{"v": 1, "final_url": 3}')
+    assert c.get_page(URL) is None
+
+
+def test_put_page_oversize_text_still_valid_json(tmp_path):
+    c = PageCache(tmp_path / "s", max_bytes_per_page=2000)
+    c.put_page(URL, final_url=URL, content_type="text/plain", title="t", text="é" * 5000)
+    doc = c.get_page(URL)
+    assert doc is not None and doc["truncated"] is True and 0 < len(str(doc["text"])) < 5000

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import re
 import time
 from typing import Any, Literal
 
@@ -18,9 +19,14 @@ from mye_kit.redact import redact
 from ..llm.config import ProviderConfig
 from ..llm.factory import build_provider
 from ..llm.provider import AuthError, ProviderError, ProviderUnavailable, ThrottleError
-from ..llm.types import ChatRequest, Done, Message, ToolSpec
+from ..llm.types import ChatRequest, Done, Message, ToolCallReady, ToolSpec
 
-PROBE_TIMEOUT_S = 10.0
+PROBE_TIMEOUT_S = 10.0  # per request
+PROBE_TOTAL_S = 16.0  # whole probe; the service allows 18 s for the endpoint, the Node proxy 25 s
+MAX_MODEL_ID = 200
+_NO_LISTING = frozenset({404, 405, 501})  # proxies without GET /models
+_NON_CHAT = re.compile(r"embed|whisper|tts|dall-e|moderation|image", re.IGNORECASE)
+_TOOLS_WORDS = ("tool", "function")
 PROBE_MAX_TOKENS = 16  # some models reject 1; still a tiny request
 
 ErrorCode = Literal["auth", "network", "timeout", "protocol", "not_found", "unknown"]
@@ -28,7 +34,7 @@ ErrorCode = Literal["auth", "network", "timeout", "protocol", "not_found", "unkn
 _MESSAGES: dict[str, str] = {
     "auth": "The provider rejected the credentials.",
     "network": "Could not connect to the provider. Check the base URL and your network.",
-    "timeout": "The provider did not answer within 10 seconds.",
+    "timeout": "The provider did not answer in time.",
     "not_found": "The provider answered 404. Check the base URL or the model id.",
     "protocol": "The provider answered, but not in the expected format for this protocol.",
     "unknown": "The provider returned an error.",
@@ -85,11 +91,28 @@ def _fatal(e: ProviderError) -> bool:
     return isinstance(e, AuthError | ThrottleError | ProviderUnavailable) or e.status == 404
 
 
+def clean_ids(ids: list[str]) -> list[str]:
+    """Model ids from an untrusted listing: printable, non-empty, length-capped, unique."""
+    out = [i.strip() for i in ids if isinstance(i, str)]
+    return list(dict.fromkeys(i for i in out if i and len(i) <= MAX_MODEL_ID and i.isprintable()))
+
+
+def pick_model(listed: list[str], preferred: list[str]) -> str | None:
+    """First preferred model the endpoint lists, else the first listed chat-looking model, else the first
+    configured one (listing empty or unavailable)."""
+    return (
+        next((m for m in preferred if m in listed), None)
+        or next((m for m in listed if not _NON_CHAT.search(m)), None)
+        or (preferred[0] if preferred else None)
+    )
+
+
 async def probe(
     cfg: ProviderConfig, *, preferred: list[str], client: httpx.AsyncClient | None = None
 ) -> ProviderTestResult:
-    """`preferred`: model ids to probe, best first (the first one the endpoint lists; when the listing is
-    empty, the first preferred). Never raises: failures come back in `error`."""
+    """`preferred`: configured model ids, best first. Never raises: failures come back in `error`.
+    Bounded by PROBE_TOTAL_S. Tool support is "native" only when the model really returned a tool call,
+    "json" only after a 400 that talks about tools, otherwise "unknown"."""
     t0 = time.monotonic()
     native = dataclasses.replace(cfg, tool_mode="native", timeout_s=PROBE_TIMEOUT_S)
     provider = build_provider(native, client)
@@ -99,17 +122,25 @@ async def probe(
         return int((time.monotonic() - t0) * 1000)
 
     try:
-        async with asyncio.timeout(PROBE_TIMEOUT_S):
-            ids = await provider.list_models()
-        listed = list(dict.fromkeys(ids))
-        chosen = (
-            next((m for m in preferred if m in listed), None)
-            or (listed[0] if listed else None)
-            or (preferred[0] if preferred else None)
-        )
-        streaming = False
-        tools: Literal["native", "json", "unknown"] = "unknown"
-        if chosen is not None:
+        async with asyncio.timeout(PROBE_TOTAL_S):
+            try:
+                async with asyncio.timeout(PROBE_TIMEOUT_S):
+                    listed = clean_ids(await provider.list_models())
+            except ProviderError as e:
+                if e.status not in _NO_LISTING:
+                    raise
+                listed = []  # no /models: fall back to the configured models
+            preferred = clean_ids(preferred)
+            chosen = pick_model(listed, preferred)
+            if chosen is None:
+                return ProviderTestResult(
+                    ok=False, models=[], latency_ms=elapsed(),
+                    error=ProviderTestError(
+                        code="unknown",
+                        message="The provider lists no models. Add a model id and test again."),
+                )
+            streaming = False
+            tools: Literal["native", "json", "unknown"] = "unknown"
             hello = ChatRequest(
                 system="", messages=[Message.user("Reply with the word ok.")], max_tokens=PROBE_MAX_TOKENS
             )
@@ -126,17 +157,20 @@ async def probe(
                     max_tokens=PROBE_MAX_TOKENS,
                 )
                 try:
-                    await _drain(provider, call, chosen)
-                    tools = "native"  # the API accepted `tools` (and possibly called the tool)
+                    events = await _drain(provider, call, chosen)
+                    if any(isinstance(e, ToolCallReady) for e in events):
+                        tools = "native"
                 except ProviderError as e:
                     if _fatal(e):
                         raise
-                    tools = "json"  # `tools` was rejected: the JSON shim will be used
-        models = [
-            ModelInfo(id=m, tools=tools if m == chosen else "unknown", streaming=streaming) for m in listed
-        ]
-        if chosen is not None and chosen not in listed:
-            models.insert(0, ModelInfo(id=chosen, tools=tools, streaming=streaming))
-        return ProviderTestResult(ok=True, models=models[:500], latency_ms=elapsed())
+                    if e.status == 400 and any(w in str(e).lower() for w in _TOOLS_WORDS):
+                        tools = "json"  # `tools` was rejected: the JSON shim will be used
+            models = [
+                ModelInfo(id=m, tools=tools if m == chosen else "unknown", streaming=streaming)
+                for m in listed
+            ]
+            if chosen not in listed:
+                models.insert(0, ModelInfo(id=chosen, tools=tools, streaming=streaming))
+            return ProviderTestResult(ok=True, models=models[:500], latency_ms=elapsed())
     except Exception as e:
         return ProviderTestResult(ok=False, models=models, latency_ms=elapsed(), error=map_error(e))

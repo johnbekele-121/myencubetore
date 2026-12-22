@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import hmac
+import json
 import logging
 import os
 import uuid
@@ -47,8 +48,8 @@ from .llm.http import aclose_shared
 from .orchestrator import Pipeline, RunRequest, ToolDeps
 from .settings import SettingsError, SettingsService
 
-_log = logging.getLogger(__name__)
-
+log = logging.getLogger(__name__)
+_log = log
 VERSION = "0.1.0"
 MIN_TOKEN_LENGTH = 32
 MAX_TRACKED_RUNS = 256
@@ -191,14 +192,19 @@ class InternalAuth:
         await self.app(scope, receive, send)
 
 
-def _default_router_factory(settings: ServerSettings, svc: Callable[[], SettingsService]) -> Any:
-    """Router from saved settings > env > defaults; later changes arrive through `reconfigure`."""
+def _default_router_factory(settings: ServerSettings, state: _State) -> Any:
+    """Router from saved settings > env > defaults; later changes arrive through `reconfigure`.
+    With the settings store unavailable (vault cannot open) runs still work from the environment."""
+    from .llm.config import from_env, load_routing
     from .pipeline import build_router
     from .router import Router
 
     if settings.fake_llm:
         return build_router(True)
-    service = svc()
+    service = state.settings_service
+    if service is None:  # vault unavailable: environment providers, in-memory daily budget
+        routing = load_routing()
+        return Router(from_env(os.environ, routing), routing=routing)
     from .budget import SqliteBudget
 
     router = Router([], routing=service.routing, budget=SqliteBudget(service.db))
@@ -211,13 +217,34 @@ def _reconfigure(router: Any, service: SettingsService, user_id: str) -> None:
     router.reconfigure(providers, tiers=tiers, limits=limits)
 
 
+def _open_vault(db: Any) -> Any:
+    """The one place the vault is constructed. Blocking (keychain / key file): call via asyncio.to_thread."""
+    from .vault import Vault  # lazy: pulls in the crypto dependency only when settings are used
+
+    return Vault(db).open()
+
+
 def _default_settings_service() -> SettingsService:
     from .agents_db import AgentsDb
     from .llm.config import load_routing
-    from .vault import Vault  # lazy: pulls in the crypto dependency only when settings are used
 
     db = AgentsDb()
-    return SettingsService(db, Vault(db), os.environ, load_routing())
+    return SettingsService(db, _open_vault(db), os.environ, load_routing())
+
+
+def _safe_message(exc: BaseException) -> str:
+    """A message that is safe to show: vault errors carry no key material by contract, others only a type."""
+    if _is_vault_error(exc):
+        return redact(str(exc))[:200] or "vault error"
+    return type(exc).__name__
+
+
+def _is_vault_error(exc: BaseException) -> bool:
+    try:
+        from .vault import VaultError
+    except Exception:  # crypto dependency missing: its absence is the vault failure
+        return isinstance(exc, ImportError)
+    return isinstance(exc, VaultError)
 
 
 def _default_sink_factory(settings: ServerSettings) -> Any:
@@ -250,6 +277,8 @@ class _State:
         self.settings_service = settings_service
         self.reload_router = reload_router
         self._subscribed = False
+        self.settings_error: str | None = None
+        self._init_lock: asyncio.Lock | None = None
         self.router_factory = router_factory
         self.sink_factory = sink_factory
         self.publisher = _TerminalTracker(publisher)
@@ -259,11 +288,23 @@ class _State:
         self.runs: OrderedDict[str, RunRecord] = OrderedDict()
         self.search_factory: Any = None
         self.usage_store: Any = None
+        self._offline_fetcher: Any = None
 
-    def get_settings(self) -> SettingsService:
-        """The settings service (built lazily from MYE_AGENTS_DB_PATH + the vault unless injected)."""
+    async def ensure_settings(self) -> SettingsService | None:
+        """Build the settings service once (blocking keychain/db work runs in a thread). Returns None and
+        records `settings_error` when the vault cannot open; the next call retries."""
         if self.settings_service is None:
-            self.settings_service = _default_settings_service()
+            if self._init_lock is None:
+                self._init_lock = asyncio.Lock()
+            async with self._init_lock:
+                if self.settings_service is None:
+                    try:
+                        self.settings_service = await asyncio.to_thread(_default_settings_service)
+                        self.settings_error = None
+                    except Exception as e:
+                        self.settings_error = _safe_message(e)
+                        log.warning("settings unavailable: %s", self.settings_error)
+                        return None
         if not self._subscribed:
             self._subscribed = True
             self.settings_service.subscribe(self._on_settings_changed)
@@ -274,40 +315,53 @@ class _State:
             _reconfigure(self.router, self.settings_service, user_id)  # type: ignore[arg-type]
 
     def run_limits(self) -> tuple[int, int | None]:
-        """(max concurrent runs, pipeline concurrency or None for the default). Saved limits win; with no
-        settings service in play (fake/offline tests) the ServerSettings value applies."""
-        if self.settings_service is None and self.settings.fake_llm:
+        """(max concurrent runs, pipeline concurrency or None for the default). Precedence for both:
+        saved > env > default. With no settings service (fake/offline, or the vault failed to open) the
+        ServerSettings value applies."""
+        svc = self.settings_service
+        if svc is None:
             return self.settings.max_runs, None
-        svc = self.get_settings()
-        s = svc.load(self.settings.user_id)
+        try:
+            s = svc.load(self.settings.user_id)
+            conc = svc.configured_max_concurrency(self.settings.user_id)
+        except Exception as e:
+            log.warning("could not read saved limits: %s", _safe_message(e))
+            return self.settings.max_runs, None
         max_runs = s.limits.max_runs if s.source.limits == "saved" else self.settings.max_runs
-        return max_runs, s.limits.max_concurrency
+        return max_runs, conc
 
     def get_router(self) -> Any:
         if self.router is None:
             self.router = self.router_factory()
-            if self.reload_router:
-                self.get_settings()  # subscribes the hot-reload hook
         return self.router
 
     def run_tools(self) -> tuple[Any, Any, str]:
         """(search, fetcher, backend) for the next run: real backends from settings, fakes offline."""
-        if self.settings.fake_llm and self.settings_service is None:
+        svc = self.settings_service
+        if self.settings.fake_llm and svc is None:
             return FakeSearch(), FakeFetcher(), "fake"
-        if self.search_factory is None:
-            from .page_cache import PageCache
-            from .search.factory import DefaultSearchFactory
+        from .page_cache import PageCache
 
-            svc = self.get_settings()
-            self.search_factory = DefaultSearchFactory(svc, svc.vault, PageCache())
+        if svc is None:  # the vault could not open: env-only providers, so no saved search keys either
+            from .search.backends import OffSearch
+            from .search.fetch import HttpFetcher
+
+            if self._offline_fetcher is None:
+                self._offline_fetcher = HttpFetcher(PageCache())
+            return OffSearch(), self._offline_fetcher, "off"
+        if self.search_factory is None:
+            from .search.factory import DefaultSearchFactory, RouterBudget
+
+            self.search_factory = DefaultSearchFactory(
+                svc, svc.vault, PageCache(), budget=RouterBudget(self.get_router))
         return self.search_factory.build(self.settings.user_id)
 
     def get_usage_store(self) -> Any:
         """Per-run usage persistence over the settings service's AgentsDb; None offline (fake, no service)."""
-        if self.usage_store is None and (self.settings_service is not None or not self.settings.fake_llm):
+        if self.usage_store is None and self.settings_service is not None:
             from .budget import RunUsageStore
 
-            db = getattr(self.get_settings(), "db", None)
+            db = getattr(self.settings_service, "db", None)
             if db is not None:
                 self.usage_store = RunUsageStore(db)
         return self.usage_store
@@ -416,7 +470,7 @@ def create_app(
     state: _State
     state = _State(
         settings,
-        provider_factory or (lambda: _default_router_factory(settings, state.get_settings)),
+        provider_factory or (lambda: _default_router_factory(settings, state)),
         sink_factory or (lambda: _default_sink_factory(settings)),
         publisher if publisher is not None else _default_publisher_factory(settings),
         engine_factory or (lambda: _default_engine_factory(settings)),
@@ -447,6 +501,8 @@ def create_app(
             if unknown:
                 return _json(422, {"error": "invalid request",
                                    "messages": [f"personas: unknown persona(s) {', '.join(unknown)}"]})
+        if state.settings_service is not None or not settings.fake_llm:
+            await state.ensure_settings()
         max_runs, concurrency = state.run_limits()
         if state.active_count() >= max_runs:
             return _json(429, {"error": "busy"})
@@ -489,6 +545,20 @@ def create_app(
                 for err in e.errors(include_input=False)]
         return _json(422, {"error": "invalid request", "messages": msgs})
 
+    def _settings_failure(e: Exception) -> Response:
+        """Every failure of a settings route is a JSON response, never plain text."""
+        if isinstance(e, SettingsError):
+            return _json(e.status, {"error": "invalid request" if e.status == 422 else str(e.messages[0]),
+                                    "messages": e.messages})
+        if _is_vault_error(e):
+            return _json(503, {"error": "vault unavailable", "messages": [_safe_message(e)]})
+        if isinstance(e, TimeoutError):
+            return _json(504, {"error": "timeout", "messages": ["the settings operation timed out"]})
+        if isinstance(e, ValidationError | json.JSONDecodeError):
+            return _json(500, {"error": "settings unavailable", "messages": ["stored settings are invalid"]})
+        log.warning("settings route failed: %s", type(e).__name__)
+        return _json(500, {"error": "internal error", "messages": [type(e).__name__]})
+
     async def _settings_call(
         request: Request, model: Any, fn: Callable[[SettingsService, Any], Any], status: int = 200,
         body_required: bool = True,
@@ -501,15 +571,20 @@ def create_app(
             try:
                 parsed = model.model_validate_json(raw)
             except ValidationError as e:
+                if any(err["type"] == "json_invalid" for err in e.errors(include_input=False)):
+                    return _json(400, {"error": "invalid json"})
                 return _validation_error(e)
         try:
-            result = fn(state.get_settings(), parsed)
+            svc = await state.ensure_settings()
+            if svc is None:
+                return _json(503, {"error": "vault unavailable",
+                                   "messages": [state.settings_error or "vault unavailable"]})
+            result = fn(svc, parsed)
             if asyncio.iscoroutine(result):
                 result = await result
-        except SettingsError as e:
-            return _json(e.status, {"error": "invalid request" if e.status == 422 else str(e.messages[0]),
-                                    "messages": e.messages})
-        return _json(status, result.dump())
+            return _json(status, result.dump())
+        except Exception as e:
+            return _settings_failure(e)
 
     async def get_settings(request: Request) -> Response:
         return await _settings_call(
@@ -555,6 +630,8 @@ def create_app(
         start: Callable[[], Awaitable[None]] | None = getattr(state.publisher, "start", None)
         if start is not None:
             await start()
+        if state.settings_service is not None or not settings.fake_llm:
+            await state.ensure_settings()  # keychain access happens off the event loop, once
         if not settings.fake_llm:
             try:
                 _search, _fetcher, backend = state.run_tools()

@@ -218,6 +218,18 @@ class Router:
     def _limit(self) -> int:
         return self._snap.limit
 
+    # ---------- budget for spend outside the router (native web search) ----------
+    def check_budget(self, user_id: str) -> None:
+        """Raise BudgetExceeded when the user's daily token budget is already spent."""
+        limit = self._limit()
+        if limit > 0 and self._budget.used(user_id) >= limit:
+            raise BudgetExceeded(f"daily token budget of {limit} reached")
+
+    def charge(self, user_id: str, tokens: int) -> None:
+        """Count tokens spent outside the router against the same daily budget."""
+        if tokens > 0:
+            self._budget.add(user_id, tokens)
+
     # ---------- calls ----------
     async def stream(
         self, tier: Tier, req: ChatRequest, *, user_id: str, run_id: str, agent_id: str = ""
@@ -226,7 +238,11 @@ class Router:
         limit = snap.limit
         cands = self._candidates(snap, tier)
         if not cands:
-            raise NoProviderAvailable(NO_PROVIDER_HINT)
+            if not snap.configs:
+                raise NoProviderAvailable(NO_PROVIDER_HINT)
+            raise NoProviderAvailable(
+                f"no usable provider or model for tier {tier!r}: open Settings and assign a provider "
+                "and model to this tier")
         cap = self._tier_max(tier)
         if cap is not None and req.max_tokens > cap:
             req = dataclasses.replace(req, max_tokens=cap)

@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 
 import pytest
+from mye_agents.llm.provider import AuthError
 from mye_agents.settings import SettingsError, SettingsService, VaultSecret
 from mye_kit.contracts import Limits, ProviderWrite, SearchWrite, TierMap
 from settings_fakes import HDR, KEY, FakeVault, make_service, provider_body
@@ -40,14 +41,134 @@ def test_env_only_autodetect_works_with_nothing_saved():
     assert "envkey" not in s.model_dump_json()
 
 
-def test_saved_overrides_env():
+def test_saved_merges_with_env_and_wins_on_id_clash():
     svc = make_service(env=ENV_A)
     svc.upsert_provider(U, pw(), create=True)
     s = svc.load(U)
-    assert s.source.providers == "saved" and [p.id for p in s.providers] == ["local"]
-    assert [c.id for c in svc.provider_configs(U)] == ["local"]
+    assert s.source.providers == "saved"
+    assert {(p.id, p.origin) for p in s.providers} == {("local", "saved"), ("anthropic", "env")}
+    assert {c.id for c in svc.provider_configs(U)} == {"local", "anthropic"}
+    assert s.tiers.standard.provider_id == "local" or s.tiers.standard.provider_id == "anthropic"
+    svc.upsert_provider(U, pw("anthropic", baseUrl="http://localhost:9/v1"))  # saved override of an env id
+    s = svc.load(U)
+    ant = [p for p in s.providers if p.id == "anthropic"]
+    assert len(ant) == 1 and ant[0].origin == "saved" and ant[0].base_url == "http://localhost:9/v1"
+    assert not ant[0].has_key  # the override does not inherit the env key
+    cfg = next(c for c in svc.provider_configs(U) if c.id == "anthropic")
+    assert cfg.base_url == "http://localhost:9/v1" and cfg.api_key is None
+    svc.delete_provider(U, "anthropic")  # removes the override; the env provider shows again
+    back = next(p for p in svc.load(U).providers if p.id == "anthropic")
+    assert back.origin == "env" and back.has_key
     svc.delete_provider(U, "local")
-    assert svc.load(U).source.providers == "env"  # empty saved list falls back to env
+    assert svc.load(U).source.providers == "env"
+
+
+def test_env_provider_is_read_only():
+    svc = make_service(env=ENV_A)
+    with pytest.raises(SettingsError) as e:
+        svc.delete_provider(U, "anthropic")
+    assert e.value.status == 409 and e.value.messages[0] == "provider comes from the environment"
+    svc.upsert_provider(U, pw("anthropic"), create=False)  # PUT over an env id creates a saved override
+
+
+def test_tiers_validated_against_merged_set_and_delete_conflict():
+    svc = make_service(env=ENV_A)
+    svc.upsert_provider(U, pw("aa"), create=True)
+    svc.set_tiers(U, tier_map(("anthropic", "m", [("aa", "m")]), ("aa", "m", []), ("aa", "m", [])))
+    with pytest.raises(SettingsError) as e:
+        svc.delete_provider(U, "aa")
+    assert e.value.status == 409 and "standard" in e.value.messages[0] and "deep" in e.value.messages[0]
+    assert "fast" in e.value.messages[0]  # reached through a fallback
+    assert [p.id for p in svc.load(U).providers if p.origin == "saved"] == ["aa"]
+    with pytest.raises(SettingsError) as e:
+        svc.set_tiers(U, tier_map(("none", "none", []), ("aa", "m", []), ("aa", "m", [])))
+    assert e.value.status == 422
+
+
+def test_reserved_id_none():
+    with pytest.raises(SettingsError) as e:
+        make_service().upsert_provider(U, pw("none"), create=True)
+    assert e.value.status == 422
+
+
+def test_retarget_requires_new_key_and_headers():
+    vault = FakeVault()
+    svc = make_service(vault=vault)
+    svc.upsert_provider(U, pw(apiKey=KEY, headers={"X-Org": HDR}), create=True)
+    for kw in ({"baseUrl": "https://attacker.test/v1"}, {"protocol": "anthropic"}):
+        with pytest.raises(SettingsError) as e:
+            svc.upsert_provider(U, pw(**kw), create=False)
+        assert e.value.status == 422 and e.value.messages == [
+            "re-enter the API key when changing the URL or protocol"]
+    assert svc.load(U).providers[0].base_url == "http://localhost:11434/v1"
+    with pytest.raises(SettingsError) as e:  # key re-entered, but the old secret header would follow along
+        svc.upsert_provider(U, pw(baseUrl="https://new.test/v1", apiKey=KEY), create=False)
+    assert e.value.status == 422 and "header" in e.value.messages[0]
+    svc.upsert_provider(U, pw(baseUrl="https://new.test/v1", apiKey=KEY, headers={}), create=False)
+    assert vault.names(U) == ["provider:local"]
+    # same URL: the stored key is kept without re-entering it
+    svc.upsert_provider(U, pw(baseUrl="https://new.test/v1", name="x"), create=False)
+    assert vault.d[(U, "provider:local")] == KEY
+
+
+def test_retarget_without_stored_secrets_is_allowed():
+    svc = make_service()
+    svc.upsert_provider(U, pw(), create=True)
+    svc.upsert_provider(U, pw(baseUrl="http://localhost:1234/v1"), create=False)
+
+
+@pytest.mark.parametrize("url", [
+    "https://169.254.169.254/latest", "https://169.254.1.1/v1", "https://[fe80::1]/v1",
+    "https://100.100.100.200/v1", "https://[fd00:ec2::254]/v1", "https://[::ffff:169.254.169.254]/v1",
+    "https://2852039166/v1", "https://metadata.google.internal/v1",
+])
+def test_metadata_and_link_local_blocked(url):
+    with pytest.raises(SettingsError) as e:
+        make_service().upsert_provider(U, pw(baseUrl=url))
+    assert e.value.status == 422
+
+
+@pytest.mark.parametrize("url", ["http://localhost:11434/v1", "https://192.168.1.5/v1", "https://10.0.0.2/v1"])
+def test_localhost_and_private_lan_allowed(url):
+    make_service().upsert_provider(U, pw(baseUrl=url))
+
+
+def test_put_over_stale_secrets_does_not_inherit():
+    vault = FakeVault()
+    vault.put(U, "provider:local", KEY)  # orphan from an earlier provider with this id
+    vault.put(U, "provider:local:header:x-org", HDR)
+    svc = make_service(vault=vault)
+    out = svc.upsert_provider(U, pw(), create=True)
+    assert not out.providers[0].has_key and vault.names(U) == []
+
+
+def test_corrupt_saved_sections_fall_back(caplog):
+    svc = make_service()
+    svc._save(U, "limits", {"maxRuns": 99})
+    svc._save(U, "tiers", {"fast": 1})
+    svc._save(U, "providers", [{"id": "x"}])
+    svc._db.execute("INSERT INTO settings VALUES (?,?,?,?)", (U, "search", "{not json", "t"))
+    s = svc.load(U)
+    assert s.providers == [] and s.source.limits == "default" and s.source.tiers == "default"
+    assert s.source.search == "default"
+
+
+def test_max_concurrency_precedence():
+    svc = make_service()
+    assert svc.configured_max_concurrency(U) is None
+    svc = make_service(env={"MYE_MAX_CONCURRENCY": "4"})
+    assert svc.configured_max_concurrency(U) == 4 and svc.load(U).limits.max_concurrency == 4
+    svc.set_limits(U, Limits(max_concurrency=7))
+    assert svc.configured_max_concurrency(U) == 7 and svc.load(U).limits.max_concurrency == 7
+    only_runs = make_service(env={"MYE_MAX_RUNS": "3"})
+    assert only_runs.configured_max_concurrency(U) is None
+
+
+def test_set_limits_replaces_whole_object():
+    svc = make_service()
+    svc.set_limits(U, Limits(max_concurrency=9, max_runs=4))
+    out = svc.set_limits(U, Limits.model_validate({"maxRuns": 3}))
+    assert (out.limits.max_concurrency, out.limits.max_runs) == (5, 3)  # unset fields back to defaults
 
 
 def test_limits_precedence():
@@ -86,25 +207,32 @@ def test_update_without_key_keeps_it_and_header_replacement_deletes_stale():
     assert svc.load(U).providers[0].name == "Renamed"
 
 
-def test_delete_removes_all_secrets_and_prunes_tiers():
+def test_delete_removes_all_secrets_after_commit():
     vault = FakeVault()
     svc = make_service(vault=vault)
     svc.upsert_provider(U, pw("aa", apiKey=KEY, headers={"X-A": "1"}), create=True)
     svc.upsert_provider(U, pw("bb", apiKey=KEY), create=True)
-    svc.set_tiers(U, tier_map(
-        ("aa", "m1", [("bb", "m2")]), ("aa", "m1", [("bb", "m3")]), ("bb", "m2", [("aa", "m1")])))
     svc.delete_provider(U, "aa")
     assert vault.names(U) == ["provider:bb"]
-    t = svc.load(U).tiers
-    assert t.fast.provider_id == "bb" and t.fast.model == "m2" and t.fast.fallbacks == []
-    assert svc.load(U).source.tiers == "saved" and svc.load(U).tiers.standard.model == "m3"
-    svc.set_tiers(U, tier_map(("bb", "m", []), ("bb", "m", []), ("bb", "m", [])))
-    svc.upsert_provider(U, pw("cc"), create=True)
-    svc.delete_provider(U, "bb")  # no route left for any tier: saved map discarded
-    assert svc.load(U).source.tiers == "default"
     with pytest.raises(SettingsError) as e:
         svc.delete_provider(U, "aa")
     assert e.value.status == 404
+
+
+def test_delete_commits_db_before_vault():
+    class Boom(FakeVault):
+        armed = False
+
+        def delete_prefix(self, user_id, prefix):
+            if self.armed:
+                raise RuntimeError("vault down")
+            return super().delete_prefix(user_id, prefix)
+
+    vault = Boom()
+    svc = make_service(vault=vault)
+    svc.upsert_provider(U, pw("aa", apiKey=KEY), create=True)
+    vault.armed = True
+    assert svc.delete_provider(U, "aa").providers == []  # row gone even though the vault failed
 
 
 @pytest.mark.parametrize("url", [
@@ -208,7 +336,8 @@ def test_vault_secret_is_lazy_and_short_hint_absent():
     vault.put(U, "provider:local", "rotated-key-000000000")  # picked up without rebuilding anything
     assert cfg.api_key.reveal() == "rotated-key-000000000"
     vault.delete(U, "provider:local")
-    assert cfg.api_key.reveal() == ""
+    with pytest.raises(AuthError, match="no API key saved for provider local"):
+        cfg.api_key.reveal()
 
 
 def test_lazy_headers_resolve_per_read():
