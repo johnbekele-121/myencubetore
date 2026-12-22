@@ -1,22 +1,26 @@
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
-import type { Report, ReportDiff, ReportPatch } from "@mye/contracts";
+import type { AnswerRecord, AnswerVerdict, Question, QuestionList, Report, ReportDiff, ReportPatch } from "@mye/contracts";
 import { API_SEQ_BASE, Sequencer, type Publisher } from "@mye/events";
-import type { AnswerEvaluator } from "./answers.js";
+import { EvaluatorError, type AnswerEvaluator } from "./answers.js";
 import { diffReports } from "./diff.js";
 import { EngineError, type EngineClient } from "./engine.js";
 import { groundingViolations } from "./grounding.js";
 import { isInternal, LOCAL_USER_ID } from "./auth.js";
 import { founderViolations, ownershipViolations } from "./ownership.js";
+import { MAX_ANSWER_ATTEMPTS, type QaRepo } from "./qa-repo.js";
+import { sanitizeEvaluatorPatch } from "./qa-rules.js";
 import { ConflictError, type Repo } from "./repo.js";
 import { STAGES, type Idea, type Stage } from "./types.js";
-import { checkPatch, checkReport } from "./validate.js";
+import { checkAnswerRequest, checkPatch, checkReport } from "./validate.js";
 
 export interface ApiDeps {
   repo: Repo;
   engine: EngineClient;
   events?: Publisher;
   answers?: AnswerEvaluator;
+  /** Founder Q&A store. Unset: the question and answer routes answer 501. */
+  qa?: QaRepo;
   now?: () => Date;
   newId?: () => string;
   /** Bearer token of the trusted local processes (Python agents). Unset: nobody is internal. */
@@ -171,18 +175,75 @@ export function createApp(deps: ApiDeps) {
     return c.json(result, 201);
   });
 
-  /* ---------- Q&A answers ---------- */
+  /* ---------- Q&A ---------- */
+  const qaOr501 = (): QaRepo => {
+    if (!deps.qa) throw new HTTPException(501, { message: "founder Q&A is not configured" });
+    return deps.qa;
+  };
+
+  app.get("/ideas/:id/questions", async (c) => {
+    const idea = await ideaOr404(c.get("userId"), c.req.param("id"));
+    const list: QuestionList = { ideaId: idea.id, questions: qaOr501().listQuestions(idea.id) };
+    return c.json(list);
+  });
+
+  const answering = new Set<string>(); // question ids with an evaluation in flight
   app.post("/ideas/:id/answers", async (c) => {
     const idea = await ideaOr404(c.get("userId"), c.req.param("id"));
+    const qa = qaOr501();
     if (!deps.answers) throw new HTTPException(501, { message: "answer evaluation is not wired yet (services/agents)" });
-    const raw = await objectBody(c);
-    if (typeof raw.questionId !== "string" || typeof raw.text !== "string") {
-      throw new Rejection(400, "questionId and text must be strings", ["questionId and text must be strings"]);
+    const checked = checkAnswerRequest(await readJson(c));
+    if (!checked.ok) throw new Rejection(400, "invalid answer", checked.violations);
+    const { questionId, answer } = checked.value;
+    const question = qa.getQuestion(idea.id, questionId);
+    if (!question) throw new HTTPException(404, { message: `question ${questionId} not found` });
+    if (question.status === "accepted") throw new HTTPException(409, { message: "question already accepted" });
+    if (qa.attempts(idea.id, question.id) >= MAX_ANSWER_ATTEMPTS) throw new HTTPException(409, { message: "too many attempts" });
+    if (!idea.currentVersion) throw new HTTPException(409, { message: "no report yet" });
+    if (answering.has(question.id)) throw new HTTPException(409, { message: "an answer to this question is being evaluated" });
+    answering.add(question.id);
+    try {
+      const latest = await deps.repo.getVersion(idea.id, idea.currentVersion);
+      if (!latest) throw new HTTPException(409, { message: "no report yet" });
+      let evaluated;
+      try {
+        evaluated = await deps.answers.evaluate({ ideaId: idea.id, question, answer, report: latest.report });
+      } catch (e) {
+        if (e instanceof EvaluatorError) throw new Rejection(502, e.message);
+        throw e;
+      }
+      const verdict: AnswerVerdict = { ...evaluated.verdict, questionId: question.id };
+      let version: number | undefined;
+      let patchError: string | undefined;
+      if (evaluated.patch && verdict.verdict !== "rejected") {
+        // The report may have moved while the model was thinking: rebase onto the current version (like the orchestrator).
+        const current = (await deps.repo.getIdea(idea.userId, idea.id)) ?? idea;
+        try {
+          const base = await deps.repo.getVersion(idea.id, current.currentVersion);
+          if (!base) throw new HTTPException(409, { message: "no report yet" });
+          const clean = sanitizeEvaluatorPatch(base.report, question, verdict.verdict, qa.attempts(idea.id, question.id) + 1, evaluated.patch.ops);
+          if (clean.duplicates.length) throw new Rejection(409, "duplicate finding id (patch already applied?)", clean.duplicates);
+          if (clean.ops.length) {
+            const proposed = { ...evaluated.patch, ops: clean.ops, ideaId: idea.id, baseVersion: current.currentVersion, author: { kind: "persona" as const, id: question.by } };
+            const patchOk = checkPatch(proposed);
+            if (!patchOk.ok) throw new Rejection(400, "invalid patch", patchOk.violations);
+            version = (await applyPatch(current, patchOk.value)).version;
+            verdict.patchVersion = version;
+          }
+        } catch (e) {
+          if (!(e instanceof HTTPException)) throw e;
+          patchError = e instanceof Rejection && e.violations?.length ? `${e.message} (${e.violations.join("; ")})`.slice(0, 600) : e.message.slice(0, 600);
+        }
+      }
+      const record: AnswerRecord = { answer, answeredAt: now().toISOString(), verdict };
+      // A patch that failed to apply must not close the question: keep it answerable.
+      const status: Question["status"] = patchError ? "answered" : verdict.verdict === "accepted" ? "accepted" : verdict.verdict === "rejected" ? "rejected" : "answered";
+      const updated = qa.recordAnswer(idea.id, question.id, record, status);
+      if (!updated) throw new HTTPException(409, { message: "question already accepted" });
+      return c.json({ verdict, question: updated, ...(version !== undefined ? { version } : {}), ...(patchError ? { patchError } : {}) });
+    } finally {
+      answering.delete(question.id);
     }
-    const body = { questionId: raw.questionId, text: raw.text };
-    const verdict = await deps.answers.evaluate({ ideaId: idea.id, questionId: body.questionId, text: body.text, baseVersion: idea.currentVersion });
-    const applied = verdict.patch ? await applyPatch(idea, verdict.patch) : null;
-    return c.json({ ...verdict, applied });
   });
 
   /* ---------- stage gates ---------- */

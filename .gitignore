@@ -26,3 +26,5 @@ prototype/local/
 .coverage
 coverage.xml
 coverage/
+playwright-report/
+test-results/

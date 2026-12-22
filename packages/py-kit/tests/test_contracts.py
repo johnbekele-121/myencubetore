@@ -366,3 +366,14 @@ def test_settings_review_hardening_agrees_and_never_leaks_keys():
             # str() hides inputs; errors() and json() need include_input=False
             for text in (str(e), repr(e.errors(include_input=False)), e.json(include_input=False)):
                 assert fake not in text and "qzqzq" not in text
+
+
+def test_run_done_questions_validate_against_schema():
+    bus = LocalBus()
+    q = {"by": "customer", "dimension": "customer", "question": "Who pays first?", "why": "No buyer named",
+         "rubric": ["a", "b", "c", "d"]}
+    ev = bus.publish("r1", "run.done", tokensIn=1, tokensOut=1, costUsd=0.0, questions=[q])
+    assert schemas.errors("events", ev) == []
+    short = [{**q, "rubric": ["a"]}]
+    bad = bus.publish("r1", "run.done", tokensIn=1, tokensOut=1, costUsd=0.0, questions=short)
+    assert schemas.errors("events", bad)

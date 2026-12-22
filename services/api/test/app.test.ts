@@ -94,6 +94,6 @@ describe("api", () => {
   });
 
   it("answers 501 until the evaluator is wired", async () => {
-    expect((await post("/ideas/shiftplate/answers", { questionId: "q4", text: "..." })).status).toBe(501);
+    expect((await post("/ideas/shiftplate/answers", { questionId: "q4", answer: "..." })).status).toBe(501);
   });
 });

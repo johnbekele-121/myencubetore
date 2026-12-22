@@ -4,7 +4,7 @@ import { anchor, ANCHOR_AREAS, type Anchor, type AnchorArea } from "@mye/contrac
 
 export interface AnchorEntry {
   /** Where it appears (feature or "shell"). */
-  owner: "shell" | "workspace" | "desk" | "report" | "versions" | "settings" | "profile";
+  owner: "shell" | "workspace" | "desk" | "report" | "versions" | "qa" | "settings" | "profile";
   /** id (and sub) grammar for humans. */
   shape: string;
   note: string;
@@ -28,6 +28,9 @@ export const ANCHOR_REGISTRY: Partial<Record<AnchorArea, AnchorEntry[]>> = {
     { owner: "profile", shape: "btn:confirm-fact:<id> | btn:remove-fact:<id>", note: "fact ids are <prefix>_<hex>; other characters map to -" },
     { owner: "settings", shape: "btn:test-connection:<providerId> | btn:save-settings", note: "settings actions" },
   ],
+  qa: [{ owner: "qa", shape: "qa:<questionId>", note: "question card (':' in ids becomes '_')" }],
+  "qa-input": [{ owner: "qa", shape: "qa-input:<questionId>", note: "answer textarea" }],
+  "qa-submit": [{ owner: "qa", shape: "qa-submit:<questionId>", note: "submit the answer" }],
   scn: [{ owner: "workspace", shape: "scn:market:<CC> | scn:market:other | scn:funding:<f>", note: "scenario chips" }],
   "graph-node": [{ owner: "profile", shape: "graph-node:<id>", note: "knowledge graph node (focusable)" }],
   coverage: [{ owner: "profile", shape: "coverage:<capability> | coverage:founder-fit", note: "coverage plan row and founder fit" }],

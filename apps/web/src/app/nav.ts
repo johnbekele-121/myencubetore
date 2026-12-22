@@ -18,7 +18,7 @@ export const STAGE_NAV: NavItem[] = [
   { id: "desk", label: "Agent desk", area: "stage", to: (i) => `/ideas/${i}/desk`, needsIdea: true },
   { id: "report", label: "Report", area: "stage", to: (i) => `/ideas/${i}/report`, needsIdea: true },
   { id: "versions", label: "Versions", area: "stage", to: (i) => `/ideas/${i}/versions`, needsIdea: true },
-  { id: "qa", label: "Q&A", area: "stage", disabled: true },
+  { id: "qa", label: "Q&A", area: "stage", to: (i) => `/ideas/${i}/qa`, needsIdea: true },
   { id: "prototype", label: "Prototype", area: "stage", disabled: true },
   { id: "plan", label: "Build plan", area: "stage", disabled: true },
   { id: "launch", label: "Launch", area: "stage", disabled: true },

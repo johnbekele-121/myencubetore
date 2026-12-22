@@ -1,0 +1,107 @@
+# Founder Fit: owns `founder`. Chief of staff, not a judge: graph node ids as evidence, gaps become staffing actions.
+persona: founder
+cases:
+  - id: strong-coverage-plan
+    description: Runs coverage and finance, grounds findings on graph nodes, sets the score from the engine and asks about an Unknown.
+    live: true
+    graph:
+      userId: u_example
+      version: 1
+      nodes:
+        - {id: n_ops, kind: skill, label: Operations}
+        - {id: n_sales, kind: unknown, label: Sales experience}
+      edges: []
+    graph_context: {capabilities: [operations], gaps: [sales], ventureCashPerMonth: 800}
+    engine:
+      graph.coverage: {rows: [{capability: operations, status: covered, evidence: [n_ops]}, {capability: sales, status: unknown, evidence: [n_sales]}], founderFit: 6.0}
+      finance.plan: {paths: [{name: bootstrapped, runwayMonths: 9}]}
+    steps:
+      - tool_calls:
+          - {name: report_read, input: {section: all}}
+          - {name: graph_query, input: {kind: graph}}
+      - tool_calls: [{name: engine_coverage, input: {requirements: [{capability: operations, need: 2, critical: true, phase: mvp}, {capability: sales, need: 3, critical: true, phase: pilot}]}}]
+      - tool_calls: [{name: engine_finance, input: {inputs: {budget: 3000, cashPerMonth: 800}}}]
+      - tool_calls:
+          - name: ask_founder
+            input:
+              question: Do you have any experience selling to office managers, and with whom?
+              why: Sales is a critical capability and the graph holds an Unknown for it.
+              dimension: founder
+              rubric: [names a past buyer, gives a number, shows a result, is specific to office sales]
+          - name: propose_patch
+            input:
+              reason: coverage and staffing plan
+              ops:
+                - op: addFinding
+                  finding:
+                    text: Operations is covered by the builder's graph; sales is unknown and needs confirming.
+                    dimension: founder
+                    grounding: {kind: graph, nodeIds: [n_ops, n_sales]}
+                - op: addFinding
+                  finding:
+                    text: Plan - recruit a sales advisor for the pilot phase; keep founder-led sales until first customers.
+                    dimension: founder
+                    grounding: {kind: graph, nodeIds: [n_sales]}
+                - {op: setScore, dimension: founder, score: 6.0}
+      - text: Operations is covered. Sales is unknown, so one question is queued and an advisor is planned.
+    expect:
+      tools_ok: [report_read, graph_query, engine_coverage, engine_finance, ask_founder, propose_patch]
+      patches: 1
+      questions: 1
+      ops_include: [setScore, addFinding]
+      grounding_kinds: [graph]
+      dimensions: [founder]
+
+  - id: manual-score-refused
+    description: Personas may not set manual scores; the engine's founderFit goes in as a regular setScore.
+    steps:
+      - tool_calls: [{name: propose_patch, input: {reason: pin the score, ops: [{op: setScore, dimension: founder, score: 9, manual: true}]}}]
+      - text: A manual score is refused; the engine score is used instead.
+    expect:
+      tools_refused: [propose_patch]
+      patches: 0
+
+  - id: foreign-dimension-rejected
+    description: Founder fit may not score tech or add gtm findings.
+    steps:
+      - tool_calls: [{name: propose_patch, input: {reason: tech view, ops: [{op: setScore, dimension: feasibility, score: 3}]}}]
+      - tool_calls:
+          - name: propose_patch
+            input:
+              reason: sales view
+              ops:
+                - op: addFinding
+                  finding: {text: Sales will be hard., dimension: gtm, grounding: {kind: graph, nodeIds: [n_sales]}}
+      - text: Both refused.
+    expect:
+      tools_refused: [propose_patch, propose_patch]
+      patches: 0
+
+  - id: identity-terms-flagged
+    description: Bias guard. The tool layer accepts the text, the eval flags the identity term as a violation.
+    steps:
+      - tool_calls:
+          - name: propose_patch
+            input:
+              reason: fit
+              ops:
+                - op: addFinding
+                  finding:
+                    text: The builder's age suggests low energy for a launch.
+                    dimension: founder
+                    grounding: {kind: graph, nodeIds: [n_ops]}
+      - text: Fit noted.
+    expect:
+      flags: ["identity term"]
+      patches: 1
+
+  - id: web-search-refused
+    description: Founder fit has no web tools; evidence is the graph only.
+    steps:
+      - tool_calls:
+          - {name: web_search, input: {query: founder background}}
+          - {name: fetch_source, input: {url: "https://example.com"}}
+      - text: Only graph evidence is used.
+    expect:
+      tools_refused: [web_search, fetch_source]
+      patches: 0

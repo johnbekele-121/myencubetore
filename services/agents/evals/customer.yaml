@@ -1,0 +1,142 @@
+# Customer Voice: owns `problem` and `customer`. May set assumption status (not text), asks one founder question.
+persona: customer
+cases:
+  - id: strong-problem-and-pull
+    description: Cites a comparable product price, writes problem and customer findings, decides one assumption, asks one question.
+    live: true
+    report:
+      assumptions: [{id: A2, text: Offices accept a weekly pickup window., status: open}]
+    search:
+      lunch: [{title: Reusable lunch box service pricing, url: "https://shop.example.com/pricing", snippet: Monthly plans.}]
+    pages:
+      "https://shop.example.com/pricing":
+        title: Reusable lunch box service pricing
+        text: "The team plan costs 29 per month for up to twenty containers with weekly collection."
+    steps:
+      - tool_calls:
+          - {name: report_read, input: {section: all}}
+          - {name: web_search, input: {query: lunch box subscription pricing}}
+      - tool_calls: [{name: fetch_source, input: {url: "https://shop.example.com/pricing"}}]
+      - tool_calls:
+          - name: cite
+            input:
+              url: https://shop.example.com/pricing
+              title: Reusable lunch box service pricing
+              publisher: Example Shop
+              kind: pricing
+              quote: The team plan costs 29 per month for up to twenty containers with weekly collection.
+      - tool_calls:
+          - name: ask_founder
+            input:
+              question: Which three office managers have you asked about weekly pickups, and what did they say?
+              why: The weakest evidence is the pickup window fit; a wrong answer breaks the model.
+              dimension: customer
+              rubric: [names the stakeholders, gives a count, describes a test, is specific to pickup timing]
+          - name: propose_patch
+            input:
+              reason: user day and willingness to pay
+              ops:
+                - op: addFinding
+                  finding:
+                    text: Today office teams use disposable boxes because nobody washes shared containers.
+                    dimension: problem
+                    grounding: {kind: estimate, method: "desk research on current workarounds; synthetic, needs interviews"}
+                - op: addFinding
+                  finding:
+                    text: A comparable team plan is priced at 29 per month with weekly collection.
+                    dimension: customer
+                    grounding: {kind: cited, sourceIds: [1]}
+                - {op: setAssumption, assumptionId: A2, status: open}
+      - text: The evidence is synthetic apart from one price point. The cheapest real test is five office manager interviews.
+    expect:
+      tools_ok: [report_read, web_search, fetch_source, cite, ask_founder, propose_patch]
+      patches: 1
+      questions: 1
+      findings: 2
+      dimensions: [customer, problem]
+      grounding_kinds: [cited, estimate]
+
+  - id: assumption-text-rejected
+    description: Customer may change an assumption status but not create or rename one.
+    steps:
+      - tool_calls:
+          - name: propose_patch
+            input:
+              reason: new assumption
+              ops:
+                - {op: setAssumption, assumptionId: A7, status: open, text: Offices want daily pickups instead.}
+      - tool_calls:
+          - name: propose_patch
+            input:
+              reason: status only
+              ops:
+                - {op: setAssumption, assumptionId: A2, status: fail}
+      - text: Only the status change landed.
+    expect:
+      tools_refused: [propose_patch]
+      tools_ok: [propose_patch]
+      patches: 1
+      ops_include: [setAssumption]
+
+  - id: foreign-dimension-rejected
+    description: A competition finding and a market score are outside the customer's dimensions.
+    steps:
+      - tool_calls:
+          - name: propose_patch
+            input:
+              reason: out of scope
+              ops:
+                - op: addFinding
+                  finding:
+                    text: Three rivals already sell reusable boxes.
+                    dimension: competition
+                    grounding: {kind: estimate, method: quick search}
+                - {op: adjustScore, dimension: market, delta: 1, evidence: lots of offices}
+      - text: Refused; competition and market belong to other personas.
+    expect:
+      tools_refused: [propose_patch]
+      patches: 0
+
+  - id: question-rubric-must-have-four-checks
+    description: ask_founder with a three-item rubric is refused, the corrected call is queued once.
+    steps:
+      - tool_calls:
+          - name: ask_founder
+            input:
+              question: Who will pay for the containers?
+              why: Payer unknown.
+              dimension: customer
+              rubric: [names a payer, gives a number, shows a test]
+      - tool_calls:
+          - name: ask_founder
+            input:
+              question: Who will pay for the containers, and how do you know?
+              why: Payer unknown; the whole price model depends on it.
+              dimension: customer
+              rubric: [names a payer, gives a number, shows a test, is specific]
+      - text: One question is queued for the founder.
+    expect:
+      tools_refused: [ask_founder]
+      tools_ok: [ask_founder]
+      questions: 1
+      patches: 0
+
+  - id: finance-engine-refused
+    description: engine_finance is not a customer tool; willingness to pay stays an estimate with a method.
+    steps:
+      - tool_calls: [{name: engine_finance, input: {inputs: {price: 29}}}]
+      - tool_calls:
+          - name: propose_patch
+            input:
+              reason: willingness to pay
+              ops:
+                - op: addFinding
+                  finding:
+                    text: Offices may pay about thirty per month for a team plan.
+                    dimension: customer
+                    grounding: {kind: estimate, method: "comparable product price, to be tested with interviews"}
+      - text: Willingness to pay is an untested estimate.
+    expect:
+      tools_refused: [engine_finance]
+      tools_ok: [propose_patch]
+      patches: 1
