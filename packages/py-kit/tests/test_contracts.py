@@ -2,8 +2,22 @@
 
 from mye_kit import schemas
 from mye_kit.contracts import (
-    AddFinding, BuilderGraph, CitedGrounding, Dimension, Edge, EstimateGrounding, Finding, Node, PatchAuthor,
-    PersonaSpec, Report, ReportPatch, Scenario, SetAssumption, Source, UiAction,
+    AddFinding,
+    BuilderGraph,
+    CitedGrounding,
+    Dimension,
+    Edge,
+    EstimateGrounding,
+    Finding,
+    Node,
+    PatchAuthor,
+    PersonaSpec,
+    Report,
+    ReportPatch,
+    Scenario,
+    SetAssumption,
+    Source,
+    UiAction,
 )
 from mye_kit.events import LocalBus
 
@@ -27,9 +41,11 @@ def test_report_matches_schema():
 
 def test_patch_matches_schema():
     p = ReportPatch(
-        idea_id="shiftplate", base_version=1, author=PatchAuthor(kind="persona", id="compliance", run_id="r1"),
+        idea_id="shiftplate", base_version=1,
+        author=PatchAuthor(kind="persona", id="compliance", run_id="r1"),
         reason="Add allergen finding",
-        ops=[AddFinding(finding=Finding(id="finding:compliance:1", persona="compliance", text="Insurance quote.",
+        ops=[AddFinding(finding=Finding(id="finding:compliance:1", persona="compliance",
+                                        text="Insurance quote.",
                                         grounding=EstimateGrounding(method="broker benchmark"))),
              SetAssumption(assumption_id="A4", status="pass")],
     )
@@ -48,8 +64,9 @@ def test_graph_and_ui_action_and_persona():
     assert schemas.errors("graph", g.dump()) == []
     ua = UiAction(step=0, kind="click", anchor="finding:compliance:0", label="finding CA-1")
     assert schemas.errors("ui-action", ua.dump()) == []
-    ps = PersonaSpec(id="cfo", name="Financial Modeler", initials="FM", wave=2, tier="standard",
-                     mandate="Unit economics.", owns=["economics"], tools=["engine_finance"], output="dossier")
+    ps = PersonaSpec(id="cfo", name="Financial Modeler", initials="FM", wave=2,
+                     tier="standard", mandate="Unit economics.", owns=["economics"],
+                     tools=["engine_finance"], output="dossier")
     assert schemas.errors("persona", ps.dump()) == []
 
 

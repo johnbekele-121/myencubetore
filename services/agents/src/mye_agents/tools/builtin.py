@@ -29,8 +29,8 @@ def fetch_source(ctx: ToolContext, a: dict[str, Any]) -> dict[str, Any]:
 
 @tool("cite", "Register a source you fetched, with the exact supporting quote. Returns {sourceId}.",
       {"properties": {"url": _STR, "title": _STR, "publisher": _STR, "quote": _STR,
-                      "kind": {"enum": ["statute", "regulation", "case-law", "government-data", "industry-data",
-                                        "research", "company", "pricing", "docs"]}},
+                      "kind": {"enum": ["statute", "regulation", "case-law", "government-data",
+                                        "industry-data", "research", "company", "pricing", "docs"]}},
        "required": ["url", "title", "publisher", "kind", "quote"]})
 def cite(ctx: ToolContext, a: dict[str, Any]) -> dict[str, Any]:
     page = ctx.fetched.get(a["url"])
@@ -38,7 +38,8 @@ def cite(ctx: ToolContext, a: dict[str, Any]) -> dict[str, Any]:
         raise ToolError("fetch_source this URL before citing it")
     if a["quote"].strip().lower()[:60] not in page.get("text", "").lower():
         raise ToolError("quote not found in the fetched text; quote it verbatim")
-    existing = [s.id for s in ctx.sources] + [s["id"] for s in ctx.reports.read(ctx.idea_id).get("sources", [])]
+    existing = [s.id for s in ctx.sources] + [
+        s["id"] for s in ctx.reports.read(ctx.idea_id).get("sources", [])]
     src = Source(id=max(existing, default=0) + 1, title=a["title"], publisher=a["publisher"], kind=a["kind"],
                  url=a["url"], quote=a["quote"], cache_key=page.get("cacheKey"))
     ctx.sources.append(src)
@@ -54,7 +55,8 @@ def graph_query(ctx: ToolContext, a: dict[str, Any]) -> dict[str, Any]:
 
 @tool("engine_score", "Score engine. op=overall: weighted overall + gate for the current report. "
       "op=applyPatch: preview a patch's effect.",
-      {"properties": {"op": {"enum": ["overall", "applyPatch"]}, "patch": {"type": "object"}}, "required": ["op"]})
+      {"properties": {"op": {"enum": ["overall", "applyPatch"]},
+                      "patch": {"type": "object"}}, "required": ["op"]})
 def engine_score(ctx: ToolContext, a: dict[str, Any]) -> dict[str, Any]:
     report = ctx.reports.read(ctx.idea_id)
     if a["op"] == "overall":
@@ -62,7 +64,8 @@ def engine_score(ctx: ToolContext, a: dict[str, Any]) -> dict[str, Any]:
     return ctx.engine.call("score.applyPatch", {"report": report, "patch": a.get("patch", {})})
 
 
-@tool("engine_finance", "Finance engine: unit economics, payback, break-even and funding paths. Never compute "
+@tool("engine_finance",
+      "Finance engine: unit economics, payback, break-even and funding paths. Never compute "
       "these yourself.",
       {"properties": {"inputs": {"type": "object", "description": "prices, volumes, fees, costs, budget"}},
        "required": ["inputs"]})
@@ -70,9 +73,11 @@ def engine_finance(ctx: ToolContext, a: dict[str, Any]) -> dict[str, Any]:
     return ctx.engine.call("finance.plan", a["inputs"])
 
 
-@tool("engine_coverage", "Coverage engine: match requirements [{capability, need 1-3, critical, phase}] against "
+@tool("engine_coverage",
+      "Coverage engine: match requirements [{capability, need 1-3, critical, phase}] against "
       "the builder graph. Returns rows with status and evidence node ids, plus founderFit.",
-      {"properties": {"requirements": {"type": "array", "items": {"type": "object"}}}, "required": ["requirements"]})
+      {"properties": {"requirements": {"type": "array", "items": {"type": "object"}}},
+       "required": ["requirements"]})
 def engine_coverage(ctx: ToolContext, a: dict[str, Any]) -> dict[str, Any]:
     return ctx.engine.call("graph.coverage", {"graph": ctx.graph.graph(ctx.user_id),
                                               "requirements": a["requirements"]})

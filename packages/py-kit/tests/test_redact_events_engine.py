@@ -2,7 +2,6 @@ import json
 import logging
 
 import pytest
-
 from mye_kit.engine import EngineClient, EngineError, LambdaTransport, LocalTransport
 from mye_kit.events import AppSyncPublisher, LocalBus
 from mye_kit.redact import MASK, RedactingFilter, redact

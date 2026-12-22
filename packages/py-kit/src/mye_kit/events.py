@@ -93,6 +93,7 @@ class AppSyncPublisher(_Sequenced):
         body = json.dumps({"channel": f"{self.namespace}/{run_id}", "events": [json.dumps(ev)]})
         req = AWSRequest(method="POST", url=self.url, data=body, headers={"content-type": "application/json"})
         SigV4Auth(self._creds(), "appsync", self.region).add_auth(req)
-        http = urllib.request.Request(self.url, data=body.encode(), headers=dict(req.headers.items()), method="POST")  # noqa: S310
+        http = urllib.request.Request(  # noqa: S310
+            self.url, data=body.encode(), headers=dict(req.headers.items()), method="POST")
         self._opener(http)
         return ev

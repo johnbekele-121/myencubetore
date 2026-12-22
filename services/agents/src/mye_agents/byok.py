@@ -99,8 +99,9 @@ class ByokVault:
         try:
             dk = self.kms.decrypt(CiphertextBlob=base64.b64decode(rec.encrypted_key),
                                   EncryptionContext=_ctx(user_id, provider))
-            pt = AESGCM(dk["Plaintext"]).decrypt(base64.b64decode(rec.nonce), base64.b64decode(rec.ciphertext),
-                                                f"{user_id}:{provider}".encode())
+            pt = AESGCM(dk["Plaintext"]).decrypt(
+                base64.b64decode(rec.nonce), base64.b64decode(rec.ciphertext),
+                f"{user_id}:{provider}".encode())
         except Exception as e:  # never chain the original: it may carry key material
             raise ByokError(f"BYOK decrypt failed for provider {provider} ({type(e).__name__})") from None
         return pt.decode()

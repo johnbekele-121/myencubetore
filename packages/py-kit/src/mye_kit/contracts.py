@@ -81,7 +81,8 @@ class Assumption(Model):
 
 
 SourceKind = Literal[
-    "statute", "regulation", "case-law", "government-data", "industry-data", "research", "company", "pricing", "docs"
+    "statute", "regulation", "case-law", "government-data", "industry-data", "research", "company",
+    "pricing", "docs",
 ]
 
 
@@ -189,7 +190,8 @@ class UiAction(Model):
 
 # ---------- builder graph ----------
 NodeType = Literal[
-    "Person", "Skill", "Domain", "Role", "Org", "Education", "Place", "Asset", "Finance", "Constraint", "Goal",
+    "Person", "Skill", "Domain", "Role", "Org", "Education", "Place", "Asset", "Finance",
+    "Constraint", "Goal",
     "Idea", "Preference", "Unknown",
 ]
 Tier = Literal["profile", "private", "style"]

@@ -158,6 +158,7 @@ class Router:
             u = getattr(resp, "usage", None)
             tin, tout = int(getattr(u, "input_tokens", 0) or 0), int(getattr(u, "output_tokens", 0) or 0)
             self.budget.add(user_id, tin + tout)
-            self.usage[run_id].calls.append(CallRecord(prov, model, byok, tin, tout, self._price(model, tin, tout)))
+            self.usage[run_id].calls.append(
+                CallRecord(prov, model, byok, tin, tout, self._price(model, tin, tout)))
             return resp
         raise NoProviderAvailable(f"all providers throttled for tier {tier!r}") from last

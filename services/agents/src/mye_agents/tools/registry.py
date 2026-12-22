@@ -76,7 +76,8 @@ REGISTRY: dict[str, Tool] = {}
 
 def tool(name: str, description: str, schema: dict[str, Any]) -> Callable[[Handler], Handler]:
     def wrap(fn: Handler) -> Handler:
-        REGISTRY[name] = Tool(name, description, {"type": "object", "additionalProperties": False, **schema}, fn)
+        REGISTRY[name] = Tool(name, description,
+                              {"type": "object", "additionalProperties": False, **schema}, fn)
         return fn
 
     return wrap
@@ -104,4 +105,5 @@ def validate_patch(ctx: ToolContext, patch: ReportPatch) -> None:
         if op.op == "addFinding" and op.finding.grounding.kind == "cited":
             missing = set(op.finding.grounding.source_ids) - known
             if missing:
-                raise ToolError(f"finding {op.finding.id} cites unknown source ids {sorted(missing)}; call cite first")
+                raise ToolError(
+                    f"finding {op.finding.id} cites unknown source ids {sorted(missing)}; call cite first")
