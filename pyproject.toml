@@ -7,7 +7,7 @@ requires-python = ">=3.13"
 dev = ["pytest>=8.3", "pytest-asyncio>=0.25", "ruff>=0.8", "mypy>=1.13"]
 
 [tool.uv.workspace]
-members = ["services/agents", "services/profile", "packages/py-kit"]
+members = ["services/agents", "services/profile", "packages/py-kit", "engines/engine-py"]
 
 [tool.ruff]
 line-length = 110

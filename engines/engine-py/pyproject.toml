@@ -1,0 +1,13 @@
+[build-system]
+requires = ["maturin>=1.7,<2"]
+build-backend = "maturin"
+
+[project]
+name = "mye-engine"
+version = "0.1.0"
+description = "In-process Rust engines for myencubetore (PyO3)"
+requires-python = ">=3.13"
+
+[tool.maturin]
+module-name = "mye_engine"
+features = ["python", "pyo3/extension-module"]
