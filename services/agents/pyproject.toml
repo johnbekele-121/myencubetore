@@ -5,12 +5,12 @@ description = "Persona agents, orchestrator, tools, model router and BYOK for my
 requires-python = ">=3.13"
 dependencies = [
   "mye-kit",
-  "anthropic>=0.40",
+  "httpx>=0.28",
+  "jsonschema>=4.23",
   "boto3>=1.35",
   "pydantic>=2.9",
   "pyyaml>=6.0",
   "cryptography>=43",
-  "aws-lambda-powertools>=3.3",
 ]
 
 [project.scripts]
