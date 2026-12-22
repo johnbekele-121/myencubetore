@@ -51,6 +51,23 @@
     "fundraising": "advisor"
   },
   "ideas": {
+    "_default": {
+      "base": [
+        { "capability": "product_eng", "need": 3, "critical": true, "phase": "MVP" },
+        { "capability": "design", "need": 2, "critical": false, "phase": "MVP" },
+        { "capability": "pm", "need": 2, "critical": true, "phase": "Discovery" },
+        { "capability": "b2b_sales", "need": 2, "critical": true, "phase": "Pilot" },
+        { "capability": "ops", "need": 2, "critical": false, "phase": "Pilot" },
+        { "capability": "finance_ops", "need": 1, "critical": false, "phase": "Company" },
+        { "capability": "legal", "need": 1, "critical": false, "phase": "Company" },
+        { "capability": "cloud", "need": 1, "critical": false, "phase": "MVP" },
+        { "capability": "security", "need": 1, "critical": false, "phase": "MVP" }
+      ],
+      "byFunding": {
+        "angel": [{ "capability": "fundraising", "need": 2, "critical": false, "phase": "Raise" }],
+        "vc": [{ "capability": "fundraising", "need": 3, "critical": false, "phase": "Raise" }]
+      }
+    },
     "shiftplate": {
       "base": [
         { "capability": "product_eng", "need": 3, "critical": true, "phase": "MVP" },

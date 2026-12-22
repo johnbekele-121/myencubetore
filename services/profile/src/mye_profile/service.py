@@ -121,23 +121,18 @@ class ProfileService:
                 cov = self.coverage(idea_id, market, funding, finance_derived=out["financeDerived"])
                 out["coverage"] = cov["agentContext"]
             except (KeyError, EngineMissing, RuntimeError):
-                pass  # unknown idea or no engine: nodes and derived finance still stand
+                pass  # no engine: nodes and derived finance still stand
         return out
 
     def coverage(self, idea_id: str, market: str = "PL", funding: str = "bootstrapped",
                  finance_derived: dict[str, Any] | None = None) -> dict[str, Any]:
-        """Founder fit and coverage plan from the graph engine's `graph.coverage` op (needs a known idea)."""
+        """Founder fit and coverage plan from the graph engine's `graph.coverage` op (unknown ideas get the default requirements)."""
         graph = self.store.graph(("profile", "private"))  # engine applies tier rules to what it returns
         fd = finance_derived if finance_derived is not None else self._finance_derived(
             [n for n in graph["nodes"] if n["tier"] == "private"])
-        try:
-            return self.engine_call("graph.coverage", {
-                "graph": graph, "idea": idea_id, "scenario": {"market": market, "funding": funding},
-                "financeDerived": fd, "useStyle": False})
-        except RuntimeError as e:
-            if "unknown_idea" in str(e):
-                raise KeyError(idea_id) from None
-            raise
+        return self.engine_call("graph.coverage", {
+            "graph": graph, "idea": idea_id, "scenario": {"market": market, "funding": funding},
+            "financeDerived": fd, "useStyle": False})
 
     def reader(self) -> ProfileGraphReader:
         return ProfileGraphReader(self)

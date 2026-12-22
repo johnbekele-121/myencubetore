@@ -61,9 +61,26 @@ def test_coverage_uses_engine_and_needs_known_idea(make):
     body = r.json()
     assert len(body["rows"]) >= 14 and isinstance(body["founderFit"], (int, float))
     assert "planningStyle" in body["agentContext"] and body["agentContext"]["planningStyle"] == []
-    assert client.get("/v1/profile/coverage?ideaId=nope").status_code == 404
+    unknown = client.get("/v1/profile/coverage?ideaId=nope")  # unknown ideas get the default requirements
+    assert unknown.status_code == 200 and {r["capability"] for r in unknown.json()["rows"]} >= {"product_eng", "pm"}
+    assert "domain_food" not in {r["capability"] for r in unknown.json()["rows"]}
     assert client.get("/v1/profile/coverage").status_code == 422
     assert client.get("/v1/profile/coverage?ideaId=shiftplate&market=ZZZ").status_code == 422
     ctx = client.get("/v1/profile/agent-context?ideaId=shiftplate").json()
     assert ctx["coverage"]["graphVersion"] >= 2 and ctx["coverage"]["planningStyle"] == []
     assert "morning blocks" not in str(ctx)
+
+
+def test_tagged_facts_count_toward_coverage(make):
+    reply = extraction(
+        fact("a", "Closed enterprise contracts", "Role", capabilities=["b2b_sales", "legal", "bogus"]),
+        fact("b", "Negotiation private note", "Preference", "style", capabilities=["b2b_sales"]))
+    svc, router, client = make(reply)
+    for f in client.post("/v1/profile/import", json={"text": GOOD}).json()["facts"]:
+        client.post(f"/v1/profile/facts/{f['id']}/confirm")
+    assert "b2b_sales: " in router.prompts() and "legal: " in router.prompts()  # ids come from graph.capabilities
+    tagged = [n for n in svc.store.graph()["nodes"] if n["props"].get("capabilities")]
+    assert {tuple(n["props"]["capabilities"]) for n in tagged} == {("b2b_sales", "legal"), ("b2b_sales",)}  # bogus dropped
+    rows = {r["capability"]: r for r in client.get("/v1/profile/coverage?ideaId=whatever").json()["rows"]}
+    assert rows["b2b_sales"]["have"] == 3.0 and rows["b2b_sales"]["via"] == ["r_closed_enterprise_contracts"]
+    assert rows["legal"]["have"] == 3.0

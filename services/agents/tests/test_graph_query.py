@@ -61,10 +61,10 @@ async def test_context_kind_has_derived_numbers_not_private_values(ctx):
     assert out["coverage"]["planningStyle"] == []  # known idea: engine coverage context is attached
 
 
-async def test_context_for_unknown_idea_degrades_to_nodes_and_derived(ctx):
+async def test_context_for_unknown_idea_gets_default_requirements(ctx):
     ctx.idea_id = "some-other-idea"
     out = await run_tool("graph_query", ctx, {"kind": "context"}, ["graph_query"])
-    assert "coverage" not in out and out["nodes"]
+    assert out["nodes"] and out["coverage"]["graphVersion"] >= 1
 
 
 async def test_engine_coverage_sees_only_the_agent_graph(ctx):
@@ -75,8 +75,19 @@ async def test_engine_coverage_sees_only_the_agent_graph(ctx):
             seen.update(inp)
             return {}
     ctx.engine = Spy()
-    await run_tool("engine_coverage", ctx, {"requirements": []}, ["engine_coverage"])
+    ctx.reports = FakeReports({"scenario": {"market": "US", "funding": "angel"}})
+    await run_tool("engine_coverage", ctx, {}, ["engine_coverage"])
     assert {n["tier"] for n in seen["graph"]["nodes"]} == {"profile"}
+    assert seen["idea"] == "shiftplate" and seen["scenario"] == {"market": "US", "funding": "angel"}
+
+
+async def test_engine_coverage_runs_against_the_real_engine_for_any_idea(ctx):
+    ctx.idea_id = "brand-new-idea"
+    ctx.reports = FakeReports({"scenario": {"market": "DE", "funding": "vc"}})
+    out = await run_tool("engine_coverage", ctx, {}, ["engine_coverage"])
+    caps = {r["capability"] for r in out["rows"]}
+    assert {"product_eng", "fundraising"} <= caps and "domain_food" not in caps
+    assert 0 <= out["founderFit"] <= 10
 
 
 async def test_empty_store_is_fine(tmp_path):

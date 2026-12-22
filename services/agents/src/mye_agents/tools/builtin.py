@@ -121,14 +121,14 @@ async def engine_finance(ctx: ToolContext, a: dict[str, Any]) -> dict[str, Any]:
 
 
 @tool("engine_coverage",
-      "Coverage engine: match requirements [{capability, need 1-3, critical, phase}] against "
-      "the builder graph. Returns rows with status and evidence node ids, plus founderFit.",
-      {"properties": {"requirements": {"type": "array", "items": {"type": "object"}}},
-       "required": ["requirements"]})
+      "Coverage engine: match this idea's requirements (market and funding from the report scenario) "
+      "against the builder graph. Returns rows with status and evidence node ids, plus founderFit.",
+      {"properties": {}})
 async def engine_coverage(ctx: ToolContext, a: dict[str, Any]) -> dict[str, Any]:
+    scenario = ctx.reports.read(ctx.idea_id).get("scenario") or {"market": "PL", "funding": "bootstrapped"}
     return await asyncio.to_thread(
         ctx.engine.call, "graph.coverage",
-        {"graph": ctx.graph.graph(ctx.user_id), "requirements": a["requirements"]})
+        {"graph": ctx.graph.graph(ctx.user_id), "idea": ctx.idea_id, "scenario": scenario})
 
 
 @tool("report_read", "Read the current report version (thesis, dimensions, findings, assumptions, sources).",

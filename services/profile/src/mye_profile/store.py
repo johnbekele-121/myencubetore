@@ -78,6 +78,8 @@ def _props(f: ExtractedFact) -> dict[str, Any]:
         p["metric"] = f.metric
     if f.blocking is not None:
         p["blocking"] = f.blocking
+    if f.capabilities:
+        p["capabilities"] = list(f.capabilities)
     return p
 
 

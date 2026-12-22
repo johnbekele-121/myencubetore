@@ -40,6 +40,7 @@ class ExtractedFact(_Strict):
     value: float | None = None
     metric: Metric | None = None
     blocking: bool | None = None
+    capabilities: Annotated[list[str], Field(max_length=3)] = []  # ontology ids, validated in extract
 
 
 class ExtractedEdge(_Strict):
