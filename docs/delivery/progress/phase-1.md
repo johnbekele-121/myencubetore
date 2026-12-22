@@ -12,9 +12,14 @@ Branch `phase-1-fan-out-core`. Orchestrator: Opus. Workers: sonnet; mechanics: h
 - [x] R2A WP3a+4a http/config/router (30 tests) · WP3b anthropic (28) · WP3c openai-compat (19) · WP3d json shim (12) · WP4b async tools + fakes (15)
 - [x] R2B WP7a score-engine ops (cargo green) · WP7b api ops (api 10 tests; create-without-text → 422 from engine validation)
 - [x] R3 WP5a agent loop (14) · WP5b report view + sinks + skeleton (17) — full Python suite 151 passed
-- [ ] R4 WP6a orchestrator · WP6b CLI
-- [ ] WP8 review (reviewer + security-reviewer)
-- [ ] Exit gate
+- [x] R4 WP6a orchestrator (11) · WP6b CLI (8)
+- [x] WP8 review (reviewer + security-reviewer) → fix round (3 workers) → see triage below
+- [x] Exit gate (run fresh by the orchestrator)
+  - gen drift: none · ruff: clean · pytest: 253 passed · TS: contracts 3, api 10, events 3 passed
+  - cargo fmt clean · clippy 0 errors · cargo test 27 passed, 0 failed
+  - `mye-pipeline … --fake --out .mye-local/run.json`: 11/11 personas ok, 11 patches, v12, 0.37 s wall, 49 MB max RSS
+  - no vendor SDK imports in services/agents/src
+  - real-key smoke: skipped (MYE_SMOKE_KEY not set)
 
 ## Review triage (WP8)
 
