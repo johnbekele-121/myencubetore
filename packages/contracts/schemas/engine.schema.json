@@ -6,7 +6,7 @@
   "type": "object",
   "required": ["op", "input"],
   "properties": {
-    "op": { "enum": ["score.overall", "score.applyPatch", "graph.coverage", "graph.founderFit", "finance.plan", "search.query", "sensitivity.filter"] },
+    "op": { "enum": ["score.overall", "score.applyPatch", "graph.coverage", "graph.founderFit", "graph.capabilities", "finance.plan", "search.query", "sensitivity.filter"] },
     "input": { "type": "object" }
   },
   "$defs": {

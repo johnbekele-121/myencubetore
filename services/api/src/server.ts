@@ -3,18 +3,21 @@ import { relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { serve } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
-import { createChatApp } from "@mye/chat";
+import { createChat } from "@mye/chat";
 import { Hono } from "hono";
 import { httpAnswerEvaluator } from "./answers.js";
 import { createApp, type ApiDeps } from "./app.js";
-import { internalTokenFromEnv } from "./auth.js";
+import { internalTokenFromEnv, LOCAL_USER_ID } from "./auth.js";
+import { SqliteChatStore } from "./chat-store.js";
 import { agentsUrlFromEnv, dbPathFromEnv, engineFromEnv, portFromEnv, repoFromEnv, webDistFromEnv } from "./config.js";
 import { SqliteStageRepo } from "./stage-repo.js";
 import { httpStageGenerator } from "./stages.js";
 import { personasProxy } from "./personas-proxy.js";
 import { settingsProxy } from "./settings-proxy.js";
+import { profileProxy } from "./profile-proxy.js";
 import { localGuard, v1BodyLimit } from "./guard.js";
 import { EventRelay, problem, relayPublisher, relayRoutes } from "./relay/index.js";
+import { API_SEQ_BASE } from "@mye/events";
 import type { SqliteRepo } from "./repo-sqlite.js";
 import type { EngineClient } from "./engine.js";
 
@@ -92,13 +95,54 @@ export function createServer(deps: ServerDeps) {
   );
   app.route(
     "/",
+    profileProxy({
+      agentsUrl: deps.agentsUrl ?? "http://127.0.0.1:4600",
+      internalToken: deps.internalToken,
+      ...(deps.fetch ? { fetch: deps.fetch } : {}),
+    }),
+  );
+  app.route(
+    "/",
     personasProxy({
       agentsUrl: deps.agentsUrl ?? "http://127.0.0.1:4600",
       internalToken: deps.internalToken,
       ...(deps.fetch ? { fetch: deps.fetch } : {}),
     }),
   );
-  app.route("/", createChatApp());
+  const agentsUrl = deps.agentsUrl ?? "http://127.0.0.1:4600";
+  const chat = createChat({
+    store: new SqliteChatStore(deps.repo.db),
+    internalToken: deps.internalToken,
+    agentsUrl,
+    userId: LOCAL_USER_ID,
+    loadIdea: async (userId, ideaId) => {
+      const idea = await deps.repo.getIdea(userId, ideaId);
+      if (!idea) return null;
+      const v = idea.currentVersion >= 1 ? await deps.repo.getVersion(ideaId, idea.currentVersion) : null;
+      return { raw: idea.raw, stage: idea.stage, version: idea.currentVersion, overall: v?.summary.overall ?? null, report: v?.report ?? null };
+    },
+    // A chat turn streams like a run (its id is the run id) but is tagged kind "chat" so run lists skip it.
+    registerRun: ({ turnId, sessionId, ideaId, userId }) => {
+      const t = (deps.api?.now?.() ?? new Date()).toISOString();
+      deps.repo.putRun({ id: turnId, ideaId: ideaId ?? "none", userId, state: "queued", status: { kind: "chat", sessionId }, createdAt: t, updatedAt: t });
+    },
+    unregisterRun: (turnId) => deps.repo.deleteRun(turnId),
+    runState: (turnId) => deps.repo.getRun(turnId)?.state ?? null,
+    // Synthetic terminal event in the API lane, so the turn's SSE ends and the relay marks the run.
+    failRun: (turnId, code, message) => {
+      try {
+        relay.ingest([{ runId: turnId, seq: API_SEQ_BASE, ts: (deps.api?.now?.() ?? new Date()).toISOString(), type: "run.error", code, message }]);
+      } catch (err) {
+        console.warn(JSON.stringify({ level: "warn", msg: "chat failRun failed", err: (err as Error).message }));
+      }
+    },
+    eventsSince: (runId, after, limit) => deps.repo.eventsSince(runId, after, limit),
+    ...(deps.fetch ? { fetch: deps.fetch } : {}),
+    ...(deps.api?.now ? { now: deps.api.now } : {}),
+  });
+  relay.addListener(chat.onEvents);
+  chat.reconcile(); // finish turns whose run ended while the server was down
+  app.route("/", chat.app);
   app.route(
     "/",
     createApp({

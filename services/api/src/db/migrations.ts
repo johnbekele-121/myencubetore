@@ -64,7 +64,37 @@ export const MIGRATIONS: readonly string[] = [
    CREATE INDEX questions_by_idea ON questions (idea_id);`,
   // 3: answer attempts per question (capped by the api)
   `ALTER TABLE questions ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0;`,
-  // 4: stage artefacts (prototype spec, build plan), append-only versions per idea and kind
+  // 4: chat sessions, turns and messages (services/chat). A turn id doubles as its run id in \`runs\` / \`events\`.
+  `CREATE TABLE IF NOT EXISTS chat_sessions (
+     id TEXT PRIMARY KEY,
+     user_id TEXT NOT NULL,
+     idea_id TEXT,
+     created_at TEXT NOT NULL
+   );
+   CREATE INDEX IF NOT EXISTS chat_sessions_by_user_idea ON chat_sessions (user_id, idea_id);
+   CREATE TABLE IF NOT EXISTS chat_turns (
+     id TEXT PRIMARY KEY,
+     session_id TEXT NOT NULL,
+     user_id TEXT NOT NULL,
+     mode TEXT NOT NULL,
+     state TEXT NOT NULL,
+     created_at TEXT NOT NULL
+   );
+   CREATE INDEX IF NOT EXISTS chat_turns_by_session ON chat_turns (session_id, state);
+   CREATE TABLE IF NOT EXISTS chat_messages (
+     id TEXT PRIMARY KEY,
+     session_id TEXT NOT NULL,
+     turn_id TEXT NOT NULL,
+     role TEXT NOT NULL,
+     persona_id TEXT,
+     mode TEXT NOT NULL,
+     content TEXT NOT NULL,
+     actions_json TEXT,
+     created_at TEXT NOT NULL
+   );
+   CREATE INDEX IF NOT EXISTS chat_messages_by_session ON chat_messages (session_id);
+   CREATE INDEX IF NOT EXISTS chat_messages_by_turn ON chat_messages (turn_id);`,
+  // 5: stage artefacts (prototype spec, build plan), append-only versions per idea and kind
   `CREATE TABLE IF NOT EXISTS stage_artifacts (
      idea_id TEXT NOT NULL,
      kind TEXT NOT NULL,

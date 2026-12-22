@@ -1,0 +1,52 @@
+import { Link } from "react-router-dom";
+import { Badge, ErrorState } from "@mye/ui";
+import type { ProfileTier } from "../../api/client";
+import { profileProblem } from "./errors";
+
+export const TIER_INFO: Record<ProfileTier, { tone: "accent" | "warn" | "neutral"; line: string }> = {
+  profile: { tone: "accent", line: "Agents read these facts as written." },
+  private: { tone: "warn", line: "Only you see the text. Agents get derived numbers only." },
+  style: { tone: "neutral", line: "Shapes how plans are formatted; never used for scoring." },
+};
+
+export function TierBadge({ tier }: { tier: ProfileTier }) {
+  const info = TIER_INFO[tier] ?? TIER_INFO.profile;
+  return (
+    <Badge tone={info.tone} title={info.line}>
+      {tier}
+    </Badge>
+  );
+}
+
+/** Anchor segments allow letters, digits, `_`, `.` and `-` only. */
+export const seg = (s: string): string => s.replace(/[^A-Za-z0-9_.-]/g, "-").slice(0, 64) || "x";
+
+export const humanize = (s: string): string => s.replace(/[_-]+/g, " ");
+
+export function ProblemView({ error, onRetry }: { error: unknown; onRetry?: () => void }) {
+  const p = profileProblem(error);
+  return (
+    <ErrorState
+      title={p.title}
+      message={
+        <>
+          {p.detail}
+          {p.settings ? (
+            <>
+              {" "}
+              <Link to="/settings">Open Settings</Link>
+            </>
+          ) : null}
+        </>
+      }
+      {...(onRetry ? { onRetry } : {})}
+    />
+  );
+}
+
+export const KEYS = {
+  facts: "profile:facts",
+  graph: "profile:graph",
+  coverage: (idea: string, market: string, funding: string) => `profile:coverage:${idea}:${market}:${funding}`,
+  context: (idea: string | undefined, market: string, funding: string) => `profile:context:${idea ?? "-"}:${market}:${funding}`,
+};

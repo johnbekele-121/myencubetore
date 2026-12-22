@@ -54,3 +54,11 @@ def errors(name: str, payload: Any) -> list[str]:
         f"{'/'.join(str(p) for p in e.absolute_path) or '<root>'}: {e.message}"
         for e in validator(name).iter_errors(payload)
     ]
+
+
+def def_errors(name: str, def_name: str, payload: Any) -> list[str]:
+    """Like `errors`, for one `$defs` entry of a schema file (e.g. chat / ChatTurnForward)."""
+    ref = {"$ref": f"{BASE_URI}{name}.schema.json#/$defs/{def_name}"}
+    v = Draft202012Validator(ref, registry=_registry())
+    paths = [(e.absolute_path, e.message) for e in v.iter_errors(payload)]
+    return [f"{'/'.join(str(p) for p in path) or '<root>'}: {msg}" for path, msg in paths]

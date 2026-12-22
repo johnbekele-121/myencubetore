@@ -255,8 +255,8 @@ class PersonaSpec(Model):
 
 # ---------- engine ----------
 EngineOp = Literal[
-    "score.overall", "score.applyPatch", "graph.coverage", "graph.founderFit", "finance.plan", "search.query",
-    "sensitivity.filter",
+    "score.overall", "score.applyPatch", "graph.coverage", "graph.founderFit", "graph.capabilities",
+    "finance.plan", "search.query", "sensitivity.filter",
 ]
 ENGINE_OPS: tuple[str, ...] = EngineOp.__args__  # type: ignore[attr-defined]
 

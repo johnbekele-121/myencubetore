@@ -45,7 +45,7 @@ export interface Node {
   type: NodeType;
   label: string;
   props?: {
-    [k: string]: (string | number | boolean) | undefined;
+    [k: string]: ((string | number | boolean) | string[]) | undefined;
   };
   /**
    * Skill proficiency: 1 working, 2 strong, 3 production-proven

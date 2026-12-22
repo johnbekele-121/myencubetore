@@ -9,6 +9,7 @@ export interface EngineCall {
     | "score.applyPatch"
     | "graph.coverage"
     | "graph.founderFit"
+    | "graph.capabilities"
     | "finance.plan"
     | "search.query"
     | "sensitivity.filter";

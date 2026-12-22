@@ -351,6 +351,8 @@ pub enum EngineOp {
     GraphCoverage,
     #[serde(rename = "graph.founderFit")]
     GraphFounderFit,
+    #[serde(rename = "graph.capabilities")]
+    GraphCapabilities,
     #[serde(rename = "finance.plan")]
     FinancePlan,
     #[serde(rename = "search.query")]

@@ -91,6 +91,7 @@ pub fn dispatch(call: EngineCall) -> Result<Value, EngineError> {
             let ctx = graph_engine::agent_context(&i.graph, &rows, i.finance_derived, i.use_style);
             Ok(json!({"rows": rows, "founderFit": fit, "agentContext": ctx}))
         }
+        EngineOp::GraphCapabilities => Ok(json!({"capabilities": graph_engine::capabilities(ont)})),
         EngineOp::FinancePlan => {
             let i: finance_engine::FinanceInput = parse(call.input)?;
             Ok(to(&finance_engine::plan(&i)))
@@ -172,6 +173,20 @@ mod tests {
         );
         assert_eq!(r["ok"], true, "{r}");
         assert!(r["output"]["rows"].as_array().unwrap().len() >= 14);
+    }
+
+    #[test]
+    fn capabilities_op_and_default_idea() {
+        let r = dispatch_value(json!({"op":"graph.capabilities","input":{}}));
+        assert_eq!(r["ok"], true, "{r}");
+        assert!(r["output"]["capabilities"]["product_eng"].is_string());
+        let graph = json!({"userId":"u","version":1,"nodes":[],"edges":[]});
+        let r = dispatch_value(
+            json!({"op":"graph.coverage","input":{"graph":graph,"idea":"brand-new-idea",
+            "scenario":{"market":"DE","funding":"vc"}}}),
+        );
+        assert_eq!(r["ok"], true, "{r}");
+        assert!(r["output"]["rows"].as_array().unwrap().len() >= 9);
     }
 
     #[test]
