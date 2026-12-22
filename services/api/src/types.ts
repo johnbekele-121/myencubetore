@@ -3,6 +3,9 @@ import type { Report, ReportPatch } from "@mye/contracts";
 export const STAGES = ["dd", "prototype", "plan", "launch"] as const;
 export type Stage = (typeof STAGES)[number];
 
+/** Gate used when a report carries none (report.schema default). */
+export const DEFAULT_GATE = 6.5;
+
 export interface Idea {
   id: string;
   userId: string;

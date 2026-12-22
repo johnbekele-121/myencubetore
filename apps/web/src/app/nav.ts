@@ -19,9 +19,9 @@ export const STAGE_NAV: NavItem[] = [
   { id: "report", label: "Report", area: "stage", to: (i) => `/ideas/${i}/report`, needsIdea: true },
   { id: "versions", label: "Versions", area: "stage", to: (i) => `/ideas/${i}/versions`, needsIdea: true },
   { id: "qa", label: "Q&A", area: "stage", to: (i) => `/ideas/${i}/qa`, needsIdea: true },
-  { id: "prototype", label: "Prototype", area: "stage", disabled: true },
-  { id: "plan", label: "Build plan", area: "stage", disabled: true },
-  { id: "launch", label: "Launch", area: "stage", disabled: true },
+  { id: "prototype", label: "Prototype", area: "stage", to: (i) => `/ideas/${i}/prototype`, needsIdea: true },
+  { id: "plan", label: "Build plan", area: "stage", to: (i) => `/ideas/${i}/plan`, needsIdea: true },
+  { id: "launch", label: "Launch", area: "stage", to: (i) => `/ideas/${i}/launch`, needsIdea: true },
 ];
 
 /** Top-bar tabs. */

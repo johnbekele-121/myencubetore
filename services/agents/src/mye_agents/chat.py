@@ -187,6 +187,12 @@ ANCHOR_SHAPES: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
             "btn:confirm-fact:<id> | btn:remove-fact:<id>",
             rf"btn:(import-profile|merge-facts|merge-submit|(confirm-fact|remove-fact):{_SEG})",
         ),
+        (
+            "btn:generate-prototype | btn:edit-prototype | btn:save-prototype | "
+            "btn:generate-plan | btn:edit-plan | btn:save-plan | btn:move-stage | "
+            "btn:export-zip | btn:export-markdown",
+            r"btn:((generate|edit|save)-(prototype|plan)|move-stage|export-(zip|markdown))",
+        ),
         ("graph-node:<id>", rf"graph-node:{_SEG}"),
         ("coverage:<capability> | coverage:founder-fit", rf"coverage:{_SEG}"),
     )
@@ -199,7 +205,9 @@ VIEW_AREAS = frozenset({
     "coverage", "qa", "qa-input", "verdict", "alt", "feat",
 })
 # Buttons that only open, close or preview (matched against the id segment; a sub segment makes it a write).
-_FREE_BTN = re.compile(r"new-idea|show-change|merge-facts|open-chat|close-chat|edit-score-[A-Za-z0-9_.-]+")
+_FREE_BTN = re.compile(
+    r"new-idea|show-change|merge-facts|open-chat|close-chat|edit-(prototype|plan)|edit-score-[A-Za-z0-9_.-]+"
+)
 _ANY_ANCHOR = re.compile(r"([a-z-]+):([A-Za-z0-9_.-]+)(?::([A-Za-z0-9_.-]+))?")
 _NAV_KINDS_WRITING = frozenset({"type", "select"})
 

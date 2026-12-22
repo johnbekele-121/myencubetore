@@ -9,6 +9,9 @@ const Desk = lazy(() => import("../features/desk"));
 const Report = lazy(() => import("../features/report"));
 const Versions = lazy(() => import("../features/versions"));
 const Qa = lazy(() => import("../features/qa"));
+const Prototype = lazy(() => import("../features/stages/Prototype"));
+const Plan = lazy(() => import("../features/stages/Plan"));
+const Launch = lazy(() => import("../features/stages/Launch"));
 const Settings = lazy(() => import("../features/settings"));
 const Profile = lazy(() => import("../features/profile"));
 
@@ -18,7 +21,7 @@ const Loading = () => (
   </div>
 );
 
-/** Routes: / · /ideas/:ideaId/{desk,report,versions,qa} · /profile · /settings */
+/** Routes: / · /ideas/:ideaId/{desk,report,versions,qa,prototype,plan,launch} · /profile · /settings */
 export function AppRoutes() {
   return (
     <Suspense fallback={<Loading />}>
@@ -31,6 +34,9 @@ export function AppRoutes() {
             <Route path="report" element={<Report />} />
             <Route path="versions" element={<Versions />} />
             <Route path="qa" element={<Qa />} />
+            <Route path="prototype" element={<Prototype />} />
+            <Route path="plan" element={<Plan />} />
+            <Route path="launch" element={<Launch />} />
           </Route>
           <Route path="profile" element={<Profile />} />
           <Route path="settings" element={<Settings />} />

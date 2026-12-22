@@ -645,6 +645,16 @@ def create_app(
             return _json(502, {"error": "evaluation failed"})
         return _json(200, out)
 
+    async def stage_prototype_route(request: Request) -> Response:
+        from .stages import handle_stage_request
+
+        return await handle_stage_request("prototype", request, state, settings.user_id, settings.fake_llm)
+
+    async def stage_plan_route(request: Request) -> Response:
+        from .stages import handle_stage_request
+
+        return await handle_stage_request("plan", request, state, settings.user_id, settings.fake_llm)
+
     # ---------- settings ----------
     def _validation_error(e: ValidationError) -> Response:
         msgs = [
@@ -801,6 +811,8 @@ def create_app(
         Route("/v1/runs/{run_id}/cancel", cancel_run, methods=["POST"]),
         Route("/v1/personas", list_personas, methods=["GET"]),
         Route("/internal/answers/evaluate", evaluate_answer_route, methods=["POST"]),
+        Route("/internal/stages/prototype", stage_prototype_route, methods=["POST"]),
+        Route("/internal/stages/plan", stage_plan_route, methods=["POST"]),
         Route("/v1/settings", get_settings, methods=["GET"]),
         Route("/v1/settings/providers", create_provider, methods=["POST"]),
         Route("/v1/settings/providers/{provider_id}", update_provider, methods=["PUT"]),

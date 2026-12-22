@@ -11,7 +11,9 @@ import { founderViolations, ownershipViolations } from "./ownership.js";
 import { MAX_ANSWER_ATTEMPTS, type QaRepo } from "./qa-repo.js";
 import { sanitizeEvaluatorPatch } from "./qa-rules.js";
 import { ConflictError, type Repo } from "./repo.js";
-import { STAGES, type Idea, type Stage } from "./types.js";
+import { registerStageRoutes, type StageGenerator } from "./stages.js";
+import type { StageRepo } from "./stage-repo.js";
+import type { Idea } from "./types.js";
 import { checkAnswerRequest, checkPatch, checkReport } from "./validate.js";
 
 export interface ApiDeps {
@@ -21,6 +23,10 @@ export interface ApiDeps {
   answers?: AnswerEvaluator;
   /** Founder Q&A store. Unset: the question and answer routes answer 501. */
   qa?: QaRepo;
+  /** Stage artefact store. Unset: prototype and plan routes answer 501. */
+  stages?: StageRepo;
+  /** Generates prototype specs and build plans (services/agents). Unset: generation answers 501. */
+  generator?: StageGenerator;
   now?: () => Date;
   newId?: () => string;
   /** Bearer token of the trusted local processes (Python agents). Unset: nobody is internal. */
@@ -247,21 +253,20 @@ export function createApp(deps: ApiDeps) {
     }
   });
 
-  /* ---------- stage gates ---------- */
-  app.post("/ideas/:id/stage", async (c) => {
-    const idea = await ideaOr404(c.get("userId"), c.req.param("id"));
-    const { to } = (await objectBody(c)) as { to?: Stage };
-    if (!to || !STAGES.includes(to)) throw new Rejection(400, "to must be a stage", [`to must be one of ${STAGES.join(", ")}`]);
-    const from = STAGES.indexOf(idea.stage);
-    if (STAGES.indexOf(to) !== from + 1) throw new HTTPException(409, { message: `can only move ${idea.stage} → ${STAGES[from + 1] ?? "(done)"}` });
-    if (to === "prototype") {
-      const latest = idea.currentVersion ? await deps.repo.getVersion(idea.id, idea.currentVersion) : null;
-      if (!latest) throw new HTTPException(409, { message: "no report yet" });
-      const { overall, passesGate } = await engineOr502(() => deps.engine.overall(latest.report), true);
-      if (!passesGate) return c.json({ ok: false, overall, gate: latest.report.gate ?? 6.5, reason: "below gate" }, 409);
-    }
-    await deps.repo.setStage(idea.userId, idea.id, to);
-    return c.json({ ok: true, stage: to });
+  /* ---------- stage gates, stage artefacts and launch export (stages.ts) ---------- */
+  registerStageRoutes(app, {
+    repo: deps.repo,
+    engine: deps.engine,
+    stages: deps.stages,
+    generator: deps.generator,
+    qa: deps.qa,
+    now,
+    ideaOr404,
+    readBody: objectBody,
+    fail: (status, message, violations) => {
+      throw new Rejection(status, message, violations);
+    },
+    engineOr502,
   });
 
   app.onError((err, c) => {
