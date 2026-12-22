@@ -2,6 +2,7 @@
 import { useEffect, useReducer } from "react";
 import type { EventOf, RunEvent } from "@mye/contracts";
 import { subscribeRun } from "@mye/events";
+import { api } from "../api/client";
 
 /** Streamed text kept per persona (chars, ~8 KB). */
 export const MAX_TEXT_CHARS = 8 * 1024;
@@ -192,7 +193,15 @@ export function runReducer(state: RunState, action: RunAction): RunState {
     }
     case "run.error": {
       const ev = e as EventOf<"run.error">;
-      return { ...s, phase: "error", error: { code: ev.code, message: ev.message } };
+      const personas = { ...s.personas };
+      const failed = [...s.failed];
+      for (const [id, p] of Object.entries(personas)) {
+        if (p.status === "queued" || p.status === "running") {
+          personas[id] = { ...p, status: "failed", error: ev.message };
+          if (!failed.includes(id)) failed.push(id);
+        }
+      }
+      return { ...s, phase: "error", personas, failed, error: { code: ev.code, message: ev.message } };
     }
     default:
       return s; // ui.action and unknown types: not run-store business
@@ -201,6 +210,10 @@ export function runReducer(state: RunState, action: RunAction): RunState {
 
 /** Ordered persona list for rendering. */
 export const personaList = (s: RunState): PersonaRun[] => s.order.flatMap((id) => (s.personas[id] ? [s.personas[id]] : []));
+
+const FALLBACK_SEQ = 999_999;
+const syntheticError = (runId: string, code: string, message: string): RunEvent =>
+  ({ runId, seq: FALLBACK_SEQ, ts: new Date().toISOString(), type: "run.error", code, message }) as RunEvent;
 
 /**
  * Follow one run over SSE (reordered by seq, reconnects with Last-Event-ID via @mye/events).
@@ -216,6 +229,35 @@ export function useRun(runId: string | undefined): RunState {
       signal: ctl.signal,
       onEvent: (event) => dispatch({ type: "event", event }),
       onReconnect: ({ attempt }) => dispatch({ type: "reconnecting", attempt }),
+      onFatal: () => {
+        // The stream is gone for good (unknown run, rate limited out). Ask the status endpoint what happened.
+        const unavailable = (): void => {
+          if (ctl.signal.aborted) return;
+          dispatch({ type: "event", event: syntheticError(runId, "internal", "This run is no longer available") });
+        };
+        api.runs.status(runId, { signal: ctl.signal }).then((st) => {
+          if (ctl.signal.aborted) return;
+          if (st.state === "done") {
+            dispatch({
+              type: "event",
+              event: {
+                runId,
+                seq: FALLBACK_SEQ,
+                ts: new Date().toISOString(),
+                type: "run.done",
+                tokensIn: st.tokensIn ?? 0,
+                tokensOut: st.tokensOut ?? 0,
+                costUsd: st.costUsd ?? 0,
+                ...(st.costKnown !== undefined ? { costKnown: st.costKnown } : {}),
+                ...(st.failed ? { failed: st.failed } : {}),
+                ...(st.rejected ? { rejected: st.rejected } : {}),
+              } as RunEvent,
+            });
+          } else if (st.state === "error") {
+            dispatch({ type: "event", event: syntheticError(runId, st.error?.code ?? "internal", st.error?.message ?? "The run failed") });
+          } else unavailable();
+        }, unavailable);
+      },
     }).catch(() => {
       /* subscribeRun retries internally; anything thrown here is an abort race */
     });

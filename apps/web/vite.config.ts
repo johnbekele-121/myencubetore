@@ -3,6 +3,7 @@ import { defaultClientConditions } from "vite";
 import { defineConfig } from "vitest/config";
 
 const API = "http://127.0.0.1:4500";
+const DEV_ORIGINS = new Set(["http://127.0.0.1:5173", "http://localhost:5173"]);
 
 export default defineConfig({
   plugins: [react()],
@@ -12,13 +13,21 @@ export default defineConfig({
     host: "127.0.0.1",
     port: 5173,
     strictPort: true,
+    // Explicit, so a later `--host` cannot silently open the dev server to DNS rebinding or other sites.
+    allowedHosts: ["127.0.0.1", "localhost"],
+    cors: false,
     proxy: {
       "/v1": {
         target: API,
-        // The API only accepts Host 127.0.0.1:4500 (DNS-rebinding guard) and a same-site Origin.
+        // The API only accepts Host 127.0.0.1:4500 (DNS-rebinding guard) and its own Origin. Rewrite the
+        // Origin only when it is this dev server; any other Origin is forwarded untouched so the API
+        // refuses it (403). Sec-Fetch-Site is forwarded as sent, so cross-site requests stay refused.
         changeOrigin: true,
         configure: (proxy) => {
-          proxy.on("proxyReq", (req) => req.removeHeader("origin"));
+          proxy.on("proxyReq", (req) => {
+            const origin = req.getHeader("origin");
+            if (typeof origin === "string" && DEV_ORIGINS.has(origin)) req.setHeader("origin", API);
+          });
         },
       },
     },

@@ -48,7 +48,7 @@ Both processes bind `127.0.0.1` and authenticate each other with `MYE_INTERNAL_T
 | `packages/engine` | TS | Node | `@mye/engine`: WASM build of `engine-wasm`, typed `applyPatch` / `overall` | nothing |
 | `engines/engine-py` | Rust + PyO3 | Python | `mye_engine` extension module, wrapped by `mye_kit.engine` | nothing |
 
-`tools/dev.mjs` (`pnpm dev`) starts both processes (and Vite once `apps/web` exists), creates `.mye-local/`, waits for health and prints prefixed logs. `pnpm dev` also prints which provider env vars it detected (names only).
+`tools/dev.mjs` (`pnpm dev`) starts both processes (and Vite once `apps/web` exists), creates `.mye-local/`, waits for health and prints prefixed logs. `pnpm dev` also prints which provider env vars it detected (names only). In development (`pnpm dev`) a third process, the Vite dev server on `127.0.0.1:5173`, serves the web app with hot reload and proxies `/v1` to Node; `pnpm start` and production-like runs serve the built app from Node, so the runtime stays two processes.
 
 ## Data model (SQLite)
 

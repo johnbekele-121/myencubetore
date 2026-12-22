@@ -60,4 +60,19 @@ describe("runReducer", () => {
     expect(s.versions[0]).toMatchObject({ version: 2, overallAfter: 6.2 });
     expect(s.lastSeq).toBe(0);
   });
+
+  it("run.error settles queued and running personas as failed", () => {
+    const s = feed([
+      ev(0, { type: "run.started", mode: "agent", agents: ["market", "compliance", "finance"] }),
+      ev(1, { type: "agent.started", agentId: "market" }),
+      ev(2, { type: "agent.started", agentId: "finance" }),
+      ev(3, { type: "agent.done", agentId: "finance", ok: true, durationMs: 5 }),
+      ev(4, { type: "run.error", code: "internal", message: "orchestrator crashed" }),
+    ]);
+    expect(s.phase).toBe("error");
+    expect(s.personas.market).toMatchObject({ status: "failed", error: "orchestrator crashed" });
+    expect(s.personas.compliance).toMatchObject({ status: "failed", error: "orchestrator crashed" });
+    expect(s.personas.finance?.status).toBe("done");
+    expect(s.failed.sort()).toEqual(["compliance", "market"]);
+  });
 });
