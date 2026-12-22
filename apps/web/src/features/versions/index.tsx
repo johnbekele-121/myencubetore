@@ -153,7 +153,9 @@ function VersionsBody() {
   if (q.loading) return <Spinner label="Loading versions" />;
   if (q.error && !q.data) return <ErrorState title="Could not load versions" message={q.error.message} onRetry={q.refetch} />;
   if (!q.data || q.data.length === 0) return <EmptyState title="No versions yet" description="Run the agent desk to produce the first version." />;
-  return <VersionsView ideaId={ideaId} versions={q.data} />;
+  const latest = Math.max(...q.data.map((v) => v.version));
+  // Remount on a new latest version so the compare defaults and the asked diff follow the list.
+  return <VersionsView key={`${ideaId}:${latest}`} ideaId={ideaId} versions={q.data} />;
 }
 
 export default function VersionsPage() {

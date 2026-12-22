@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
@@ -9,6 +9,7 @@ vi.mock("../../api/client", async (orig) => {
   return { ...m, api: m.createApi({ fetch: (...a: Parameters<typeof fetch>) => fetchRef.current(...a) }) };
 });
 
+import { invalidate } from "../../state/useQuery";
 import { json, mockFetch } from "../../test/mockFetch";
 import { FIXTURE_IDEA_ID, makeReportDiff, makeSource, makeVersions } from "../../test/fixtures";
 import VersionsPage from "./index";
@@ -64,5 +65,21 @@ describe("Versions", () => {
     setup({ [`GET ${base}/versions`]: makeVersions(), [`GET ${base}/diff`]: () => json({ error: "bad diff" }, 400) });
     await user.click(await screen.findByRole("button", { name: "Show change" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("bad diff");
+  });
+
+  it("selects the new latest vs previous when the list refetches, and clears the asked diff", async () => {
+    const user = userEvent.setup();
+    const v = makeVersions();
+    const list = [...v];
+    const last = v[v.length - 1] as (typeof v)[number];
+    setup({ [`GET ${base}/versions`]: () => json(list), [`GET ${base}/diff`]: makeReportDiff() });
+    await user.click(await screen.findByRole("button", { name: "Show change" }));
+    expect(await screen.findByLabelText(/Changes from version/)).toBeInTheDocument();
+    list.push({ ...last, version: last.version + 1 });
+    await act(async () => invalidate(`report:${FIXTURE_IDEA_ID}:versions`));
+    await screen.findByRole("option", { name: `Version ${last.version + 1}`, selected: true });
+    expect(screen.getByLabelText("Compare to version")).toHaveValue(String(last.version + 1));
+    expect(screen.getByLabelText("Compare from version")).toHaveValue(String(last.version));
+    expect(screen.queryByLabelText(/Changes from version/)).toBeNull();
   });
 });
