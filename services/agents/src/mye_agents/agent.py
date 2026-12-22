@@ -9,14 +9,38 @@ the persona's maxToolCalls is reached (then one final turn with tools=[] asking 
 
 from __future__ import annotations
 
+import asyncio
+import json
+import re
+import time
 from dataclasses import dataclass, field
 from typing import Any
 
 from mye_kit.contracts import ReportPatch
 
-from .llm.types import Usage
+from .llm.types import (
+    ChatRequest,
+    ChatResponse,
+    Done,
+    Message,
+    TextBlock,
+    TextDelta,
+    ToolCall,
+    ToolCallReady,
+    ToolResult,
+    Usage,
+)
 from .personas import Persona
-from .tools.registry import ToolContext
+from .tools.registry import ToolContext, ToolError, run_tool, tool_specs
+
+_SECRET_KEY = re.compile(r"key|token|secret|password", re.I)
+_MAX_TOOL_OUTPUT = 20_000
+_MAX_SUMMARY = 200
+_MAX_ERROR = 300
+_FINAL_PROMPT = (
+    "You have used your tool budget. Do not call any more tools. "
+    "Reply with your final summary in 2-4 sentences."
+)
 
 
 @dataclass(frozen=True)
@@ -43,13 +67,165 @@ class AgentResult:
     error: str | None = None
 
 
+def _mask(value: Any) -> Any:
+    if isinstance(value, dict):
+        return {k: ("***" if _SECRET_KEY.search(str(k)) else _mask(v)) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_mask(v) for v in value]
+    return value
+
+
+def _summary(name: str, args: dict[str, Any]) -> str:
+    try:
+        compact = json.dumps(_mask(args), ensure_ascii=False, separators=(",", ":"), default=str)
+    except (TypeError, ValueError):
+        compact = "{}"
+    return f"{name} {compact}"[:_MAX_SUMMARY]
+
+
+def _add(a: Usage, b: Usage) -> Usage:
+    return Usage(
+        a.input_tokens + b.input_tokens,
+        a.output_tokens + b.output_tokens,
+        a.cache_read_tokens + b.cache_read_tokens,
+        a.cache_write_tokens + b.cache_write_tokens,
+    )
+
+
+def _first_message(persona: Persona, inputs: AgentInputs) -> str:
+    parts = [
+        f"## Idea\n{inputs.raw_idea}",
+        "## Scenario\n" + json.dumps(inputs.scenario, ensure_ascii=False, sort_keys=True),
+        f"## Report version\n{inputs.base_version}",
+    ]
+    for pid in persona.spec.reads:
+        text = inputs.dossiers.get(pid)
+        if text:
+            parts.append(f"## {pid} dossier\n{text}")
+    return "\n\n".join(parts)
+
+
 class AgentLoop:
     def __init__(
         self, router: Any, publisher: Any, *, text_flush_ms: int = 50, text_flush_chars: int = 400
     ) -> None:
         """router: mye_agents.router.Router; publisher: mye_kit.events.EventPublisher."""
-        raise NotImplementedError
+        self.router = router
+        self.publisher = publisher
+        self.text_flush_ms = text_flush_ms
+        self.text_flush_chars = text_flush_chars
 
     async def run(self, persona: Persona, inputs: AgentInputs, ctx: ToolContext) -> AgentResult:
         """Never raises for persona-level failures (returns ok=False with error). Re-raises BudgetExceeded."""
-        raise NotImplementedError
+        from .router import BudgetExceeded
+
+        started = time.monotonic()
+        agent_id = persona.id
+        result = AgentResult(persona_id=persona.id, ok=False)
+        self.publisher.publish(inputs.run_id, "agent.started", agentId=agent_id)
+        reraise: BaseException | None = None
+        try:
+            await self._loop(persona, inputs, ctx, result)
+            result.ok = True
+        except BudgetExceeded as e:
+            result.error = f"BudgetExceeded: {str(e)[:_MAX_ERROR]}"
+            reraise = e
+        except asyncio.CancelledError as e:
+            result.error = "CancelledError"
+            reraise = e
+        except Exception as e:
+            result.error = f"{type(e).__name__}: {str(e)[:_MAX_ERROR]}"
+        result.patches = ctx.patches
+        result.questions = ctx.questions
+        result.duration_ms = int((time.monotonic() - started) * 1000)
+        payload: dict[str, Any] = {"agentId": agent_id, "durationMs": result.duration_ms, "ok": result.ok}
+        if result.error:
+            payload["error"] = result.error
+        self.publisher.publish(inputs.run_id, "agent.done", **payload)
+        if reraise is not None:
+            raise reraise
+        return result
+
+    # ---- internals ----
+    def _emit_text(self, inputs: AgentInputs, agent_id: str, buf: list[str]) -> None:
+        if buf:
+            text = "".join(buf)
+            buf.clear()
+            self.publisher.publish(inputs.run_id, "text.delta", agentId=agent_id, text=text)
+
+    async def _loop(
+        self, persona: Persona, inputs: AgentInputs, ctx: ToolContext, result: AgentResult
+    ) -> None:
+        spec = persona.spec
+        agent_id = persona.id
+        tools = tool_specs(spec)
+        tags = {"persona": persona.id, "run": inputs.run_id}
+        messages: list[Message] = [Message.user(_first_message(persona, inputs))]
+        calls_made = 0
+        final = False
+        for _turn in range(spec.max_tool_calls + 3):
+            req = ChatRequest(system=persona.prompt, messages=list(messages),
+                              tools=[] if final else tools, tags=tags)
+            response = await self._turn(spec.tier, req, inputs, agent_id)
+            result.usage = _add(result.usage, response.usage)
+            result.dossier = response.text
+            messages.append(Message("assistant", list(response.content)))
+            calls = [] if final else response.tool_calls
+            if final or not calls or response.stop_reason == "max_tokens":
+                break
+            results = await asyncio.gather(*(self._call(c, persona, inputs, ctx) for c in calls))
+            calls_made += len(calls)
+            result.tool_calls = calls_made
+            content: list[Any] = list(results)
+            if calls_made >= spec.max_tool_calls:
+                final = True
+                content.append(TextBlock(_FINAL_PROMPT))
+            messages.append(Message("user", content))
+        result.tool_calls = calls_made
+
+    async def _turn(self, tier: str, req: ChatRequest, inputs: AgentInputs, agent_id: str) -> ChatResponse:
+        buf: list[str] = []
+        size = 0
+        last_flush = time.monotonic()
+        response: ChatResponse | None = None
+        ready: list[ToolCall] = []
+        try:
+            async for ev in self.router.stream(tier, req, user_id=inputs.user_id, run_id=inputs.run_id,
+                                               agent_id=agent_id):
+                if isinstance(ev, TextDelta):
+                    buf.append(ev.text)
+                    size += len(ev.text)
+                    now = time.monotonic()
+                    if size >= self.text_flush_chars or (now - last_flush) * 1000 >= self.text_flush_ms:
+                        self._emit_text(inputs, agent_id, buf)
+                        size, last_flush = 0, now
+                elif isinstance(ev, ToolCallReady):
+                    ready.append(ev.call)
+                elif isinstance(ev, Done):
+                    response = ev.response
+        finally:
+            self._emit_text(inputs, agent_id, buf)
+        if response is None:
+            raise RuntimeError("stream ended without Done")
+        if not response.tool_calls and ready:
+            response.content.extend(ready)
+        return response
+
+    async def _call(
+        self, call: ToolCall, persona: Persona, inputs: AgentInputs, ctx: ToolContext
+    ) -> ToolResult:
+        agent_id = persona.id
+        self.publisher.publish(inputs.run_id, "tool.call", agentId=agent_id, callId=call.id, tool=call.name,
+                               summary=_summary(call.name, call.input))
+        t0 = time.monotonic()
+        try:
+            out = await run_tool(call.name, ctx, call.input, allowed=persona.spec.tools)
+            content = json.dumps(out, ensure_ascii=False, default=str)[:_MAX_TOOL_OUTPUT]
+            res = ToolResult(call.id, content)
+        except ToolError as e:
+            res = ToolResult(call.id, str(e), is_error=True)
+        except Exception as e:
+            res = ToolResult(call.id, f"internal tool error: {type(e).__name__}", is_error=True)
+        self.publisher.publish(inputs.run_id, "tool.result", agentId=agent_id, callId=call.id,
+                               ok=not res.is_error, ms=int((time.monotonic() - t0) * 1000))
+        return res
