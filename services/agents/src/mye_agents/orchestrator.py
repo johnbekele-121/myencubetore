@@ -9,12 +9,18 @@ BudgetExceeded, stops the run with run.error. run.done lists failed persona ids.
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from .agent import AgentResult
+from .agent import AgentInputs, AgentLoop, AgentResult
 from .llm.types import Usage
+from .personas import Persona, load_all
+from .report_view import ReportView, SnapshotReader
+from .router import BudgetExceeded, NoProviderAvailable
+from .skeleton import build_skeleton
+from .tools.registry import ToolContext
 
 STOP_ON_FAILURE = frozenset({"intake", "ic"})
 
@@ -51,12 +57,147 @@ class RunResult:
     cost_known: bool = True
     error: str | None = None
     error_code: str | None = None  # budget | provider | timeout | validation | internal
+    rejected: list[dict[str, Any]] = field(default_factory=list)  # [{persona, error}]
+
+
+class _Stop(Exception):
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+        self.message = message
 
 
 class Pipeline:
     def __init__(self, *, router: Any, publisher: Any, sink: Any, tools: ToolDeps, max_concurrency: int = 5,
-                 loop_factory: Callable[..., Any] | None = None) -> None:
-        raise NotImplementedError
+                 loop_factory: Callable[..., Any] | None = None,
+                 personas: dict[str, Persona] | None = None) -> None:
+        self.router = router
+        self.publisher = publisher
+        self.sink = sink
+        self.tools = tools
+        self.max_concurrency = max(1, max_concurrency)
+        self.loop_factory = loop_factory
+        self.personas = personas if personas is not None else load_all()
+
+    def _plan(self, req: RunRequest) -> list[list[str]]:
+        ids = list(self.personas) if req.personas is None else list(dict.fromkeys(req.personas))
+        unknown = sorted(set(ids) - set(self.personas))
+        if unknown:
+            raise ValueError(f"unknown persona ids: {unknown}")
+        by_wave: dict[int, list[str]] = {}
+        for pid in ids:
+            by_wave.setdefault(self.personas[pid].spec.wave, []).append(pid)
+        return [sorted(by_wave[w]) for w in sorted(by_wave)]
 
     async def run(self, req: RunRequest) -> RunResult:
-        raise NotImplementedError
+        plan = self._plan(req)  # ValueError before anything is published
+        pub = self.publisher
+        pub.publish(req.run_id, "run.started", mode="pipeline", agents=[p for w in plan for p in w])
+        result = RunResult(run_id=req.run_id, ok=True, version=0)
+        try:
+            try:
+                await self._execute(req, plan, result)
+            except _Stop as stop:
+                result.ok = False
+                result.error, result.error_code = stop.message, stop.code
+                pub.publish(req.run_id, "run.error", code=stop.code, message=stop.message)
+                self._fill_usage(req.run_id, result)
+                return result
+            self._fill_usage(req.run_id, result)
+            pub.publish(req.run_id, "run.done", tokensIn=result.usage.input_tokens,
+                        tokensOut=result.usage.output_tokens, costUsd=result.cost_usd,
+                        failed=list(result.failed), costKnown=result.cost_known)
+            return result
+        except BaseException as e:
+            if not isinstance(e, asyncio.CancelledError):
+                pub.publish(req.run_id, "run.error", code="internal", message=type(e).__name__)
+            raise
+        finally:
+            forget = getattr(self.router, "forget", None)
+            if forget is not None:
+                forget(req.run_id)
+
+    def _fill_usage(self, run_id: str, result: RunResult) -> None:
+        fn = getattr(self.router, "run_usage", None)
+        if fn is not None:
+            u = fn(run_id)
+            result.usage = Usage(input_tokens=u.tokens_in, output_tokens=u.tokens_out)
+            result.cost_usd, result.cost_known = u.cost_usd, u.cost_known
+        else:
+            result.usage = Usage(
+                input_tokens=sum(r.usage.input_tokens for r in result.results.values()),
+                output_tokens=sum(r.usage.output_tokens for r in result.results.values()),
+            )
+
+    async def _execute(self, req: RunRequest, plan: list[list[str]], result: RunResult) -> None:
+        sink = self.sink
+        await sink.init_report(build_skeleton(req.idea_id, req.raw_idea, req.scenario))
+        view = ReportView(await sink.read(req.idea_id))
+        result.version = view.version
+        sem = asyncio.Semaphore(self.max_concurrency)
+        dossiers: dict[str, str] = {}
+        make_loop = self.loop_factory or (lambda router, publisher: AgentLoop(router, publisher))
+
+        for wave_ids in plan:
+            snap = view.snapshot()
+            base = view.version
+
+            async def run_one(pid: str, snap: dict[str, Any] = snap, base: int = base) -> AgentResult:
+                ctx = ToolContext(
+                    run_id=req.run_id, idea_id=req.idea_id, user_id=req.user_id, persona_id=pid,
+                    base_version=base, publisher=self.publisher, engine=self.tools.engine,
+                    search=self.tools.search, fetcher=self.tools.fetcher,
+                    reports=SnapshotReader(snap), graph=self.tools.graph)
+                inputs = AgentInputs(
+                    run_id=req.run_id, idea_id=req.idea_id, user_id=req.user_id, raw_idea=req.raw_idea,
+                    scenario=req.scenario, base_version=base, dossiers=dict(dossiers))
+                async with sem:
+                    loop = make_loop(self.router, self.publisher)
+                    return await loop.run(self.personas[pid], inputs, ctx)
+
+            tasks = {pid: asyncio.ensure_future(run_one(pid)) for pid in wave_ids}
+            try:
+                await asyncio.wait(tasks.values(), return_when=asyncio.FIRST_EXCEPTION)
+            finally:
+                pending = [t for t in tasks.values() if not t.done()]
+                for t in pending:
+                    t.cancel()
+                if pending:
+                    await asyncio.gather(*pending, return_exceptions=True)
+            errors = [t.exception() for t in tasks.values() if not t.cancelled() and t.exception()]
+            for exc in errors:
+                if isinstance(exc, BudgetExceeded):
+                    raise _Stop("budget", str(exc)[:200])
+            for exc in errors:
+                if isinstance(exc, NoProviderAvailable):
+                    raise _Stop("provider", "no provider available")
+            if errors:
+                raise errors[0]  # type: ignore[misc]
+
+            wave_results = {pid: tasks[pid].result() for pid in wave_ids}
+            for pid in wave_ids:
+                r = wave_results[pid]
+                result.results[pid] = r
+                if r.ok:
+                    dossiers[pid] = r.dossier
+                else:
+                    result.failed.append(pid)
+
+            for pid in wave_ids:
+                r = wave_results[pid]
+                if not r.ok:
+                    continue
+                for patch in r.patches:
+                    rebased = view.rebase(patch)
+                    applied = await sink.apply(rebased)
+                    if applied.ok:
+                        view.apply_data_ops(rebased, applied.version)
+                    else:
+                        result.rejected.append({"persona": pid, "error": applied.error})
+            view = ReportView(await sink.read(req.idea_id))
+            result.version = view.version
+
+            for pid in wave_ids:
+                if pid in STOP_ON_FAILURE and not wave_results[pid].ok:
+                    err = (wave_results[pid].error or "")[:200]
+                    raise _Stop("internal", f"{pid} failed: {err}")
