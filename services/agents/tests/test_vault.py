@@ -406,3 +406,11 @@ def test_delete_checkpoints_wal(tmp_path, key_path):
         assert not wal.exists() or wal.stat().st_size == 0
     finally:
         d.close()
+
+
+def test_delete_inside_an_open_transaction(vault, db):
+    vault.put("u1", "provider:p", "fake-secret-0000000000000000")
+    with db.transaction():
+        vault.delete("u1", "provider:p")
+        vault.put("u1", "provider:q", "fake-secret-1111111111111111")
+    assert vault.names("u1") == ["provider:q"]

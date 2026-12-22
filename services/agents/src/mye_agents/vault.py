@@ -14,9 +14,11 @@ used: a missing key or backend is an error, never a reason to mint a second key.
 from __future__ import annotations
 
 import base64
+import contextlib
 import os
 import re
 import secrets
+import sqlite3
 import stat
 import struct
 import threading
@@ -321,7 +323,11 @@ class Vault:
             return None
 
     def _checkpoint(self) -> None:
-        self._db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        """Best effort: flush deleted ciphertext out of the WAL. SQLite refuses a checkpoint inside an
+        open transaction (e.g. a settings write that wraps the vault), so skip it then; the next
+        delete or SQLite's automatic checkpoint catches up."""
+        with contextlib.suppress(sqlite3.OperationalError):
+            self._db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
 
     # -- SecretVault -------------------------------------------------------------------------------
 
