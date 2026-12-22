@@ -67,6 +67,8 @@ class ProviderConfig:
     # OpenAI protocol only: "max_completion_tokens" for api.openai.com, "max_tokens" for most proxies.
     max_tokens_param: str = "max_tokens"
     timeout_s: float = 120.0
+    # per-model prices (ModelInfo.priceIn/priceOut of a saved provider); routing.yaml is the fallback
+    prices: Mapping[str, ModelPrice] = field(default_factory=dict)
 
     def model_for(self, tier: Tier) -> str | None:
         m = self.models.get(tier, "")
