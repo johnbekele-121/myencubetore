@@ -4,7 +4,7 @@ import { anchor, ANCHOR_AREAS, type Anchor, type AnchorArea } from "@mye/contrac
 
 export interface AnchorEntry {
   /** Where it appears (feature or "shell"). */
-  owner: "shell" | "workspace" | "desk" | "report" | "versions" | "qa" | "settings";
+  owner: "shell" | "chat" | "workspace" | "desk" | "report" | "versions" | "qa" | "settings";
   /** id (and sub) grammar for humans. */
   shape: string;
   note: string;
@@ -13,10 +13,15 @@ export interface AnchorEntry {
 export const ANCHOR_REGISTRY: Partial<Record<AnchorArea, AnchorEntry[]>> = {
   stage: [{ owner: "shell", shape: "stage:<id>", note: "left-nav stages: workspace, desk, report, versions, qa, prototype, plan, launch" }],
   tab: [
-    { owner: "shell", shape: "tab:<id>", note: "top-bar tabs: settings, profile, chat" },
+    { owner: "shell", shape: "tab:<id>", note: "top-bar tabs: settings, profile" },
     { owner: "report", shape: "tab:<id>", note: "report tabs: summary, market-size, ..., sources, qa" },
+    { owner: "chat", shape: "tab:chat-mode-<mode>", note: "chat mode selector: chat, agent, multi, nav (the grammar has no chat area)" },
   ],
   btn: [
+    { owner: "chat", shape: "btn:open-chat | btn:close-chat", note: "toggle the chat panel (open-chat lives in the top bar)" },
+    { owner: "chat", shape: "btn:chat-input", note: "chat message textarea" },
+    { owner: "chat", shape: "btn:send-chat | btn:cancel-chat", note: "send the message / cancel the running turn" },
+    { owner: "chat", shape: "btn:chat-allow | btn:chat-skip | btn:chat-stop-steps", note: "navigator confirm card and stop button" },
     { owner: "workspace", shape: "btn:new-idea", note: "open the new-idea form" },
     { owner: "workspace", shape: "btn:start-run", note: "create the idea and start a run" },
     { owner: "desk", shape: "btn:cancel-run", note: "cancel the running run" },
@@ -55,6 +60,5 @@ export const SHELL_ANCHORS = {
   tab: {
     settings: anchor("tab", "settings"),
     profile: anchor("tab", "profile"),
-    chat: anchor("tab", "chat"),
   },
 } as const satisfies Record<string, Record<string, Anchor>>;

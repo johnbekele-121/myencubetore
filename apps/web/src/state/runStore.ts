@@ -1,6 +1,6 @@
 // Run store: a pure reducer fed by run events (already reordered/deduped by @mye/events), plus the `useRun` hook.
 import { useEffect, useReducer } from "react";
-import type { EventOf, RunEvent } from "@mye/contracts";
+import type { EventOf, RunEvent, UiAction } from "@mye/contracts";
 import { subscribeRun } from "@mye/events";
 import { api } from "../api/client";
 
@@ -11,6 +11,8 @@ export const MAX_TOOL_CALLS = 50;
 /** Proposed patches kept per run. */
 export const MAX_PATCHES = 50;
 export const MAX_VERSIONS = 50;
+/** Navigator steps kept per run (chat nav mode). */
+export const MAX_ACTIONS = 20;
 
 export type PersonaStatus = "queued" | "running" | "done" | "failed";
 
@@ -60,6 +62,8 @@ export interface RunState {
   order: string[];
   personas: Record<string, PersonaRun>;
   patches: ProposedPatch[];
+  /** `ui.action` steps (navigator), de-duplicated by step, ascending. */
+  actions: UiAction[];
   versions: { version: number; overallBefore?: number; overallAfter: number; changed: string[] }[];
   totals?: RunTotals;
   failed: string[];
@@ -76,6 +80,7 @@ export const initialRunState = (runId: string | null = null): RunState => ({
   order: [],
   personas: {},
   patches: [],
+  actions: [],
   versions: [],
   failed: [],
   rejected: [],
@@ -162,6 +167,11 @@ export function runReducer(state: RunState, action: RunAction): RunState {
         return { ...p, text, textTruncated: p.textTruncated || truncated };
       });
     }
+    case "ui.action": {
+      const ev = e as EventOf<"ui.action">;
+      if (s.actions.some((a) => a.step === ev.action.step)) return s;
+      return { ...s, actions: [...s.actions, ev.action].sort((a, b) => a.step - b.step).slice(0, MAX_ACTIONS) };
+    }
     case "report.patch.proposed": {
       const ev = e as EventOf<"report.patch.proposed">;
       const p = ev.patch;
@@ -204,7 +214,7 @@ export function runReducer(state: RunState, action: RunAction): RunState {
       return { ...s, phase: "error", personas, failed, error: { code: ev.code, message: ev.message } };
     }
     default:
-      return s; // ui.action and unknown types: not run-store business
+      return s; // unknown types are ignored
   }
 }
 

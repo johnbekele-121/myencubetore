@@ -1,0 +1,176 @@
+import type { UiAction } from "@mye/contracts";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { MAX_STEPS, planSteps, runSteps, type ExecutorHooks, type StepStatus } from "./executor";
+
+const instant = async () => {};
+const act = (step: number, kind: UiAction["kind"], anchor: string, extra: Partial<UiAction> = {}): UiAction => ({ step, kind, anchor, label: `step ${step}`, ...extra });
+
+function el<K extends keyof HTMLElementTagNameMap>(tag: K, anchor: string, init?: (e: HTMLElementTagNameMap[K]) => void) {
+  const e = document.createElement(tag);
+  e.setAttribute("data-anchor", anchor);
+  init?.(e);
+  document.body.appendChild(e);
+  return e;
+}
+
+function harness(over: Partial<ExecutorHooks> = {}) {
+  const statuses: [number, StepStatus][] = [];
+  const cursor: ({ left: number } | null)[] = [];
+  const hooks: ExecutorHooks = {
+    moveCursor: (r) => cursor.push(r),
+    confirm: async () => true,
+    onStep: (s, st) => statuses.push([s, st]),
+    sleep: instant,
+    timings: { waitMs: 100 },
+    reducedMotion: false,
+    ...over,
+  };
+  return { hooks, statuses, cursor, final: () => Object.fromEntries(statuses.map(([s, st]) => [s, st])) as Record<number, StepStatus> };
+}
+
+afterEach(() => {
+  document.body.innerHTML = "";
+  vi.restoreAllMocks();
+});
+
+describe("executor", () => {
+  it("navigates (click on a nav anchor), waits for the next screen's anchor, then clicks it", async () => {
+    const clicked = vi.fn();
+    el("a", "stage:report", (a) =>
+      a.addEventListener("click", () => {
+        el("button", "btn:show-change", (b) => b.addEventListener("click", clicked));
+      }),
+    );
+    const h = harness();
+    const res = await runSteps([act(0, "navigate", "stage:report"), act(1, "click", "btn:show-change")], h.hooks, new AbortController().signal);
+    expect(res.map((r) => r.status)).toEqual(["done", "done"]);
+    expect(clicked).toHaveBeenCalledOnce();
+    expect(h.cursor.at(-1)).toBeNull(); // cursor hidden at the end
+    expect(h.cursor.some((r) => r !== null)).toBe(true);
+  });
+
+  it("skips a missing or invalid anchor with a note and carries on", async () => {
+    const clicked = vi.fn();
+    el("button", "btn:ok", (b) => b.addEventListener("click", clicked));
+    const h = harness();
+    const res = await runSteps([act(0, "click", "btn:nope"), act(1, "click", "not an anchor"), act(2, "click", "btn:ok")], h.hooks, new AbortController().signal);
+    expect(res.map((r) => r.status)).toEqual(["missing", "skipped", "done"]);
+    expect(res[0]!.note).toMatch(/not on this page/);
+    expect(clicked).toHaveBeenCalledOnce();
+  });
+
+  it("types into an input and a wrapped field, focuses, and selects", async () => {
+    const input = el("input", "qa-input:q1");
+    const wrap = el("div", "btn:wrap");
+    const inner = document.createElement("textarea");
+    wrap.appendChild(inner);
+    const btn = el("button", "btn:f");
+    const select = el("select", "btn:sel", (s) => {
+      for (const v of ["a", "b"]) {
+        const o = document.createElement("option");
+        o.value = v;
+        o.textContent = v;
+        s.appendChild(o);
+      }
+    });
+    const changed = vi.fn();
+    select.addEventListener("change", changed);
+    const h = harness();
+    const res = await runSteps(
+      [act(0, "type", "qa-input:q1", { text: "hello" }), act(1, "type", "btn:wrap", { text: "wrapped" }), act(2, "focus", "btn:f"), act(3, "select", "btn:sel", { value: "b" }), act(4, "select", "btn:sel", { value: "zzz" })],
+      h.hooks,
+      new AbortController().signal,
+    );
+    expect(res.map((r) => r.status)).toEqual(["done", "done", "done", "done", "failed"]);
+    expect(input.value).toBe("hello");
+    expect(inner.value).toBe("wrapped");
+    expect(document.activeElement).toBe(btn);
+    expect(select.value).toBe("b");
+    expect(changed).toHaveBeenCalledOnce();
+  });
+
+  it("does not click a disabled target", async () => {
+    el("button", "btn:off", (b) => (b.disabled = true));
+    const h = harness();
+    const res = await runSteps([act(0, "click", "btn:off")], h.hooks, new AbortController().signal);
+    expect(res[0]).toMatchObject({ status: "failed", note: "target is disabled" });
+  });
+
+  it("requiresConfirm waits for the answer: nothing runs before Allow", async () => {
+    const clicked = vi.fn();
+    el("button", "btn:danger", (b) => b.addEventListener("click", clicked));
+    let answer!: (v: boolean) => void;
+    const h = harness({ confirm: () => new Promise<boolean>((r) => (answer = r)) });
+    const p = runSteps([act(0, "click", "btn:danger", { requiresConfirm: true })], h.hooks, new AbortController().signal);
+    await vi.waitFor(() => expect(h.final()[0]).toBe("confirm"));
+    expect(clicked).not.toHaveBeenCalled();
+    answer(true);
+    const res = await p;
+    expect(res[0]!.status).toBe("done");
+    expect(clicked).toHaveBeenCalledOnce();
+  });
+
+  it("Skip on a confirm step skips it and the next step still runs", async () => {
+    const danger = vi.fn();
+    const safe = vi.fn();
+    el("button", "btn:danger", (b) => b.addEventListener("click", danger));
+    el("button", "btn:safe", (b) => b.addEventListener("click", safe));
+    const h = harness({ confirm: async () => false });
+    const res = await runSteps([act(0, "click", "btn:danger", { requiresConfirm: true }), act(1, "click", "btn:safe")], h.hooks, new AbortController().signal);
+    expect(res.map((r) => r.status)).toEqual(["skipped", "done"]);
+    expect(danger).not.toHaveBeenCalled();
+    expect(safe).toHaveBeenCalledOnce();
+  });
+
+  it("stop cancels the remaining steps, including a pending confirm", async () => {
+    const a = vi.fn();
+    const b = vi.fn();
+    el("button", "btn:a", (x) => x.addEventListener("click", a));
+    el("button", "btn:b", (x) => x.addEventListener("click", b));
+    el("button", "btn:c", (x) => x.addEventListener("click", b));
+    const ctl = new AbortController();
+    const h = harness({ confirm: (_a, signal) => new Promise<boolean>((r) => signal.addEventListener("abort", () => r(false))) });
+    const p = runSteps([act(0, "click", "btn:a"), act(1, "click", "btn:b", { requiresConfirm: true }), act(2, "click", "btn:c")], h.hooks, ctl.signal);
+    await vi.waitFor(() => expect(h.final()[1]).toBe("confirm"));
+    ctl.abort();
+    const res = await p;
+    expect(res.map((r) => r.status)).toEqual(["done", "stopped", "stopped"]);
+    expect(a).toHaveBeenCalledOnce();
+    expect(b).not.toHaveBeenCalled();
+  });
+
+  it("under reduced motion the cursor does not travel and scrolling is instant", async () => {
+    const target = el("button", "btn:ok");
+    const scroll = vi.fn();
+    target.scrollIntoView = scroll;
+    const sleeps: number[] = [];
+    const h = harness({ reducedMotion: true, timings: { travelMs: 900, settleMs: 5, gapMs: 0, waitMs: 0 }, sleep: async (ms) => void sleeps.push(ms) });
+    await runSteps([act(0, "click", "btn:ok")], h.hooks, new AbortController().signal);
+    expect(scroll).toHaveBeenCalledWith(expect.objectContaining({ behavior: "auto" }));
+    expect(sleeps).not.toContain(900);
+    expect(sleeps).toContain(0);
+    // and without it, it does travel and scrolls smoothly
+    const sleeps2: number[] = [];
+    const h2 = harness({ reducedMotion: false, timings: { travelMs: 900, settleMs: 5, gapMs: 0, waitMs: 0 }, sleep: async (ms) => void sleeps2.push(ms) });
+    await runSteps([act(0, "click", "btn:ok")], h2.hooks, new AbortController().signal);
+    expect(sleeps2).toContain(900);
+    expect(scroll).toHaveBeenLastCalledWith(expect.objectContaining({ behavior: "smooth" }));
+  });
+
+  it("highlights the target only while acting", async () => {
+    const t = el("button", "btn:ok");
+    let during: string | null = null;
+    t.addEventListener("click", () => (during = t.getAttribute("data-agent-target")));
+    await runSteps([act(0, "click", "btn:ok")], harness().hooks, new AbortController().signal);
+    expect(during).toBe("true");
+    expect(t.hasAttribute("data-agent-target")).toBe(false);
+  });
+
+  it("plans at most 12 steps, ordered and de-duplicated", () => {
+    const many = Array.from({ length: 20 }, (_, i) => act(19 - i, "click", "btn:x"));
+    const plan = planSteps([...many, act(5, "click", "btn:y")]);
+    expect(plan).toHaveLength(MAX_STEPS);
+    expect(plan.map((a) => a.step)).toEqual(Array.from({ length: MAX_STEPS }, (_, i) => i));
+    expect(plan[5]!.anchor).toBe("btn:x");
+  });
+});
