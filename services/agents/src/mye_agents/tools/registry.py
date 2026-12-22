@@ -1,4 +1,4 @@
-"""Tool registry. Each tool has a JSON input schema (sent to the model) and a handler(ctx, args) -> dict.
+"""Tool registry. Each tool has a JSON input schema (sent to the model) and an async handler(ctx, args).
 
 Personas get only the tools listed in their frontmatter (`tool_defs(spec)`).
 External effects go through interfaces on ToolContext (search, fetcher, engine, reports, graph, publisher)
@@ -7,13 +7,16 @@ so tests and evals inject fakes and never touch the network.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
+import jsonschema
 from mye_kit.contracts import PersonaSpec, ReportPatch, Source
 from mye_kit.engine import EngineClient
 from mye_kit.events import EventPublisher
+
+from ..llm.types import ToolSpec
 
 
 class ToolError(RuntimeError):
@@ -21,11 +24,11 @@ class ToolError(RuntimeError):
 
 
 class Search(Protocol):
-    def search(self, query: str, max_results: int) -> list[dict[str, str]]: ...
+    async def search(self, query: str, max_results: int) -> list[dict[str, str]]: ...
 
 
 class Fetcher(Protocol):
-    def fetch(self, url: str) -> dict[str, str]: ...  # {url, title, text, cacheKey}
+    async def fetch(self, url: str) -> dict[str, str]: ...  # {url, title, text, cacheKey}
 
 
 class ReportReader(Protocol):
@@ -57,7 +60,7 @@ class ToolContext:
     calls: list[str] = field(default_factory=list)
 
 
-Handler = Callable[[ToolContext, dict[str, Any]], dict[str, Any]]
+Handler = Callable[[ToolContext, dict[str, Any]], Awaitable[dict[str, Any]]]
 
 
 @dataclass(frozen=True)
@@ -89,13 +92,26 @@ def tool_defs(spec: PersonaSpec) -> list[dict[str, Any]]:
     return [REGISTRY[t].definition() for t in spec.tools]
 
 
-def run_tool(name: str, ctx: ToolContext, args: dict[str, Any], allowed: list[str]) -> dict[str, Any]:
+def tool_specs(spec: PersonaSpec) -> list[ToolSpec]:
+    from . import builtin  # noqa: F401  (registers tools)
+
+    return [ToolSpec(t.name, t.description, t.input_schema) for t in (REGISTRY[n] for n in spec.tools)]
+
+
+async def run_tool(name: str, ctx: ToolContext, args: dict[str, Any], allowed: list[str]) -> dict[str, Any]:
     from . import builtin  # noqa: F401
 
     if name not in allowed:
         raise ToolError(f"tool {name!r} is not allowed for persona {ctx.persona_id}")
+    if "__invalid_json__" in args:
+        raise ToolError("arguments were not valid JSON; call the tool again with a JSON object")
+    t = REGISTRY[name]
+    validator = jsonschema.Draft202012Validator(t.input_schema)
+    if err := next(iter(sorted(validator.iter_errors(args), key=lambda e: list(e.absolute_path))), None):
+        where = "/".join(str(p) for p in err.absolute_path) or "(root)"
+        raise ToolError(f"invalid arguments at {where}: {err.message[:200]}")
     ctx.calls.append(name)
-    return REGISTRY[name].handler(ctx, args)
+    return await t.handler(ctx, args)
 
 
 def validate_patch(ctx: ToolContext, patch: ReportPatch) -> None:

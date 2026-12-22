@@ -15,14 +15,14 @@ _STR = {"type": "string"}
 @tool("web_search", "Search the web. Returns [{title, url, snippet}]. Prefer primary sources.",
       {"properties": {"query": _STR, "max_results": {"type": "integer", "minimum": 1, "maximum": 10}},
        "required": ["query"]})
-def web_search(ctx: ToolContext, a: dict[str, Any]) -> dict[str, Any]:
-    return {"results": ctx.search.search(a["query"], int(a.get("max_results", 5)))}
+async def web_search(ctx: ToolContext, a: dict[str, Any]) -> dict[str, Any]:
+    return {"results": await ctx.search.search(a["query"], int(a.get("max_results", 5)))}
 
 
 @tool("fetch_source", "Fetch a URL and return its readable text (truncated) so you can quote it.",
       {"properties": {"url": {"type": "string", "format": "uri"}}, "required": ["url"]})
-def fetch_source(ctx: ToolContext, a: dict[str, Any]) -> dict[str, Any]:
-    page = ctx.fetcher.fetch(a["url"])
+async def fetch_source(ctx: ToolContext, a: dict[str, Any]) -> dict[str, Any]:
+    page = await ctx.fetcher.fetch(a["url"])
     ctx.fetched[a["url"]] = page
     return {"url": page["url"], "title": page.get("title", ""), "text": page.get("text", "")[:6000]}
 
@@ -32,7 +32,7 @@ def fetch_source(ctx: ToolContext, a: dict[str, Any]) -> dict[str, Any]:
                       "kind": {"enum": ["statute", "regulation", "case-law", "government-data",
                                         "industry-data", "research", "company", "pricing", "docs"]}},
        "required": ["url", "title", "publisher", "kind", "quote"]})
-def cite(ctx: ToolContext, a: dict[str, Any]) -> dict[str, Any]:
+async def cite(ctx: ToolContext, a: dict[str, Any]) -> dict[str, Any]:
     page = ctx.fetched.get(a["url"])
     if page is None:
         raise ToolError("fetch_source this URL before citing it")
@@ -49,7 +49,7 @@ def cite(ctx: ToolContext, a: dict[str, Any]) -> dict[str, Any]:
 @tool("graph_query", "Read the builder graph. kind=context: tier-filtered capabilities, gaps, capacity and "
       "derived finance. kind=graph: profile-tier nodes and edges.",
       {"properties": {"kind": {"enum": ["context", "graph"]}}, "required": ["kind"]})
-def graph_query(ctx: ToolContext, a: dict[str, Any]) -> dict[str, Any]:
+async def graph_query(ctx: ToolContext, a: dict[str, Any]) -> dict[str, Any]:
     return ctx.graph.context(ctx.user_id) if a["kind"] == "context" else ctx.graph.graph(ctx.user_id)
 
 
@@ -57,7 +57,7 @@ def graph_query(ctx: ToolContext, a: dict[str, Any]) -> dict[str, Any]:
       "op=applyPatch: preview a patch's effect.",
       {"properties": {"op": {"enum": ["overall", "applyPatch"]},
                       "patch": {"type": "object"}}, "required": ["op"]})
-def engine_score(ctx: ToolContext, a: dict[str, Any]) -> dict[str, Any]:
+async def engine_score(ctx: ToolContext, a: dict[str, Any]) -> dict[str, Any]:
     report = ctx.reports.read(ctx.idea_id)
     if a["op"] == "overall":
         return ctx.engine.call("score.overall", {"report": report})
@@ -69,7 +69,7 @@ def engine_score(ctx: ToolContext, a: dict[str, Any]) -> dict[str, Any]:
       "these yourself.",
       {"properties": {"inputs": {"type": "object", "description": "prices, volumes, fees, costs, budget"}},
        "required": ["inputs"]})
-def engine_finance(ctx: ToolContext, a: dict[str, Any]) -> dict[str, Any]:
+async def engine_finance(ctx: ToolContext, a: dict[str, Any]) -> dict[str, Any]:
     return ctx.engine.call("finance.plan", a["inputs"])
 
 
@@ -78,24 +78,25 @@ def engine_finance(ctx: ToolContext, a: dict[str, Any]) -> dict[str, Any]:
       "the builder graph. Returns rows with status and evidence node ids, plus founderFit.",
       {"properties": {"requirements": {"type": "array", "items": {"type": "object"}}},
        "required": ["requirements"]})
-def engine_coverage(ctx: ToolContext, a: dict[str, Any]) -> dict[str, Any]:
+async def engine_coverage(ctx: ToolContext, a: dict[str, Any]) -> dict[str, Any]:
     return ctx.engine.call("graph.coverage", {"graph": ctx.graph.graph(ctx.user_id),
                                               "requirements": a["requirements"]})
 
 
 @tool("report_read", "Read the current report version (thesis, dimensions, findings, assumptions, sources).",
       {"properties": {"section": {"enum": ["all", "findings", "assumptions", "dimensions", "sources"]}}})
-def report_read(ctx: ToolContext, a: dict[str, Any]) -> dict[str, Any]:
+async def report_read(ctx: ToolContext, a: dict[str, Any]) -> dict[str, Any]:
     report = ctx.reports.read(ctx.idea_id)
     sec = a.get("section", "all")
     return report if sec == "all" else {sec: report.get(sec, [])}
 
 
 @tool("propose_patch", "Propose report changes. ops follow patch.schema.json (addFinding, removeFinding, "
-      "setAssumption, setScore, adjustScore, setScenario, addSource). The API validates and applies.",
+      "setAssumption (assumptionId, status, text), setThesis (thesis), setScore, adjustScore, "
+      "setScenario, addSource). The API validates and applies.",
       {"properties": {"reason": _STR, "ops": {"type": "array", "minItems": 1, "items": {"type": "object"}}},
        "required": ["reason", "ops"]})
-def propose_patch(ctx: ToolContext, a: dict[str, Any]) -> dict[str, Any]:
+async def propose_patch(ctx: ToolContext, a: dict[str, Any]) -> dict[str, Any]:
     ops = list(a["ops"])
     ops += [{"op": "addSource", "source": s.dump()} for s in ctx.sources
             if not any(o.get("op") == "addSource" and o["source"]["id"] == s.id for o in ops)]
@@ -115,7 +116,7 @@ def propose_patch(ctx: ToolContext, a: dict[str, Any]) -> dict[str, Any]:
       {"properties": {"question": _STR, "why": _STR, "dimension": _STR,
                       "rubric": {"type": "array", "minItems": 4, "maxItems": 4, "items": _STR}},
        "required": ["question", "why", "dimension", "rubric"]})
-def ask_founder(ctx: ToolContext, a: dict[str, Any]) -> dict[str, Any]:
+async def ask_founder(ctx: ToolContext, a: dict[str, Any]) -> dict[str, Any]:
     q = {"by": ctx.persona_id, **{k: a[k] for k in ("question", "why", "dimension", "rubric")}}
     ctx.questions.append(q)
     return {"queued": len(ctx.questions)}
