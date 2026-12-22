@@ -33,7 +33,7 @@ export function PersonaCardView({
   const paneId = `desk-detail-${card.id}`;
   return (
     <Card as="article" {...anchor} tone={status === "failed" ? "crit" : "neutral"}>
-      <button type="button" className="desk-persona-toggle" aria-expanded={expanded} aria-controls={paneId} onClick={onToggle}>
+      <button type="button" className="desk-persona-toggle" aria-expanded={expanded} aria-controls={expanded ? paneId : undefined} onClick={onToggle}>
         <Avatar initials={card.initials} color={card.color} />
         <span className="desk-persona-name">{card.name}</span>
         <Badge tone={TONE[status]} live={status === "running"}>

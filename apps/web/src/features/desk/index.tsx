@@ -1,9 +1,9 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { Badge, Button, EmptyState, ErrorState, Spinner } from "@mye/ui";
 import { api, type PersonaCard } from "../../api/client";
 import { useAnchor } from "../../anchors";
-import { useQuery } from "../../state/useQuery";
+import { invalidate, invalidatePrefix, useQuery } from "../../state/useQuery";
 import { personaList, useRun, type RunState } from "../../state/runStore";
 import { formatCost, formatTokens } from "./format";
 import { PersonaCardView, type ShownStatus, type ViewCard } from "./PersonaCardView";
@@ -72,6 +72,15 @@ function RunHeader({ ideaId, runId, run }: { ideaId: string; runId: string; run:
 
 function Desk({ ideaId, runId, cards }: { ideaId: string; runId: string; cards: PersonaCard[] }) {
   const run = useRun(runId);
+  const lastVersion = run.versions.length > 0 ? run.versions[run.versions.length - 1]!.version : undefined;
+  // fresh data for the other screens: once per phase transition / new report version
+  useEffect(() => {
+    if (run.phase !== "done" && run.phase !== "error" && lastVersion === undefined) return;
+    invalidate("ideas");
+    invalidate(`idea:${ideaId}`);
+    invalidatePrefix(`report:${ideaId}:`);
+    invalidate(`runs:${ideaId}`);
+  }, [run.phase, lastVersion, ideaId]);
   const [picked, setPicked] = useState<string | null | undefined>(undefined);
   const list = personaList(run);
   // default: the first running persona follows along; the user's explicit choice (or collapse) wins

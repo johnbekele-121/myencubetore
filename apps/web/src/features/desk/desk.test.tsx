@@ -5,6 +5,7 @@ import type { RunEvent } from "@mye/contracts";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { FIXTURE_IDEA_ID, FIXTURE_RUN_ID, makePersonaCards, makeRunEvents, makeRunStatus } from "../../test/fixtures";
 import { mockFetch, sseResponse } from "../../test/mockFetch";
+import { useQuery } from "../../state/useQuery";
 import Desk from "./index";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -34,6 +35,11 @@ function setup(routes: Record<string, unknown>, url = `/ideas/${FIXTURE_IDEA_ID}
     </MemoryRouter>,
   );
   return f;
+}
+
+function IdeasProbe() {
+  useQuery("ideas", () => fetch("/v1/ideas").then((r) => r.json() as Promise<unknown>));
+  return null;
 }
 
 const card = (id: string) => document.querySelector(`[data-anchor="persona:${id}"]`) as HTMLElement;
@@ -78,6 +84,29 @@ describe("desk", () => {
     expect(screen.getByText("$0.0200")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "View report" })).toHaveAttribute("href", `/ideas/${FIXTURE_IDEA_ID}/report`);
     expect(screen.queryByRole("button", { name: /Cancel/ })).not.toBeInTheDocument();
+  });
+
+  it("collapsed persona header has no dangling aria-controls", async () => {
+    setup({ [eventsPath]: () => sseResponse(makeRunEvents()) });
+    await waitFor(() => expect(within(card("market")).getByText("done")).toBeInTheDocument());
+    const btn = within(card("market")).getByRole("button", { name: /Market Analyst/ });
+    expect(btn).not.toHaveAttribute("aria-controls");
+    await userEvent.click(btn);
+    expect(document.getElementById(btn.getAttribute("aria-controls")!)).not.toBeNull();
+  });
+
+  it("invalidates shared caches when the run finishes", async () => {
+    const f = mockFetch({ "GET /v1/personas": makePersonaCards(), "GET /v1/ideas": [], [eventsPath]: () => sseResponse(makeRunEvents()) });
+    vi.stubGlobal("fetch", f);
+    render(
+      <MemoryRouter initialEntries={[`/ideas/${FIXTURE_IDEA_ID}/desk?run=${FIXTURE_RUN_ID}`]}>
+        <IdeasProbe />
+        <Routes>
+          <Route path="/ideas/:ideaId/desk" element={<Desk />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    await waitFor(() => expect(f.calls.filter((c) => c.url === "/v1/ideas").length).toBeGreaterThanOrEqual(2));
   });
 
   it("shows cost unknown when costKnown is false", async () => {
