@@ -76,14 +76,14 @@ describe("profile import", () => {
       "GET /v1/profile/facts": () => ({ facts, imports: [] }),
       "POST /v1/profile/import": () => {
         facts = [fact("f_0a1b", "Writes production Python")];
-        return { dropped: { contact: 2, health: 1 }, facts, invalid: 1 };
+        return { dropped: { contact: 2, oversize: 1 }, facts, invalid: 1 };
       },
     });
     await screen.findByText("Pending review (0)");
     await user.type(screen.getByLabelText("Text to import"), SENTENCE);
     expect(screen.getByText(`${SENTENCE.length} / 50,000 characters`)).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Import" }));
-    expect(await screen.findByText("3 sentences dropped: contact 2, health 1")).toBeInTheDocument();
+    expect(await screen.findByText("3 sentences dropped: contact 2, oversize 1")).toBeInTheDocument();
     expect(screen.getByText(/1 invalid proposal was skipped/)).toBeInTheDocument();
     expect(await screen.findByText("Writes production Python")).toBeInTheDocument();
     expect(fetch.calls.find((c) => c.method === "POST")?.body).toEqual({ text: SENTENCE, source: "paste" });
@@ -94,8 +94,8 @@ describe("profile import", () => {
 
   it("droppedSummary renders counts only and neutralises odd category keys", () => {
     expect(droppedSummary({})).toBe("No sentences were dropped.");
-    expect(droppedSummary({ health: 1 })).toBe("1 sentence dropped: health 1");
-    expect(droppedSummary({ "Call me at 555-0100!": 2, health: 0 })).toBe("2 sentences dropped: other 2");
+    expect(droppedSummary({ oversize: 1 })).toBe("1 sentence dropped: oversize 1");
+    expect(droppedSummary({ "Call me at 555-0100!": 2, oversize: 0 })).toBe("2 sentences dropped: other 2");
   });
 
   it("blocks over-limit text", async () => {

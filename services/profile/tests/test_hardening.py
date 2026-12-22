@@ -222,7 +222,8 @@ def test_existing_parent_dir_is_not_chmodded(tmp_path):
     from mye_profile.store import ProfileStore
     d = tmp_path / "shared"
     d.mkdir()
-    os.chmod(d, 0o755)
+    # A shared, pre-existing directory with group/other read: the store must leave its mode alone.
+    os.chmod(d, 0o755)  # nosemgrep: python.lang.security.audit.insecure-file-permissions.insecure-file-permissions
     ProfileStore(d / "profile.db").close()
     assert (d.stat().st_mode & 0o777) == 0o755
     assert ((d / "profile.db").stat().st_mode & 0o777) == 0o600

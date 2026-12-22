@@ -220,12 +220,16 @@ class ProfileStore:
 
     # ---------- facts ----------
     def facts(self, status: str | None = None, limit: int = 500) -> list[dict[str, Any]]:
-        q, args = "SELECT * FROM facts WHERE user_id=?", [self.user]
-        if status:
-            q += " AND status=?"
-            args.append(status)
         with self._lock:
-            rows = self._c.execute(q + " ORDER BY created_at, id LIMIT ?", (*args, limit)).fetchall()
+            if status:
+                rows = self._c.execute(
+                    "SELECT * FROM facts WHERE user_id=? AND status=? ORDER BY created_at, id LIMIT ?",
+                    (self.user, status, limit),
+                ).fetchall()
+            else:
+                rows = self._c.execute(
+                    "SELECT * FROM facts WHERE user_id=? ORDER BY created_at, id LIMIT ?", (self.user, limit)
+                ).fetchall()
         return [self._fact(r) for r in rows]
 
     def pending_count(self) -> int:
