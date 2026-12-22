@@ -1,0 +1,122 @@
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { ToastProvider } from "@mye/ui";
+import * as client from "../../api/client";
+import { clearQueryCache } from "../../state/useQuery";
+import { FIXTURE_RUN_ID, makeIdea, makeRunStatus } from "../../test/fixtures";
+import { json, mockFetch, type Handler } from "../../test/mockFetch";
+import Workspace from "./index";
+
+function Where() {
+  const l = useLocation();
+  return <p data-testid="where">{l.pathname + l.search}</p>;
+}
+
+function setup(routes: Record<string, Handler>) {
+  const f = mockFetch(routes);
+  const real = client.createApi({ fetch: f });
+  vi.spyOn(client, "api", "get").mockReturnValue(real);
+  render(
+    <ToastProvider>
+      <MemoryRouter>
+        <Routes>
+          <Route index element={<Workspace />} />
+          <Route path="*" element={<Where />} />
+        </Routes>
+      </MemoryRouter>
+    </ToastProvider>,
+  );
+  return f;
+}
+
+afterEach(() => {
+  clearQueryCache();
+  vi.restoreAllMocks();
+});
+
+describe("Workspace", () => {
+  it("lists ideas newest first with stage and version", async () => {
+    setup({
+      "GET /v1/ideas": [
+        makeIdea({ id: "idea-old", raw: "Older example idea text", createdAt: "2026-01-01T00:00:00.000Z" }),
+        makeIdea({ id: "idea-new", raw: "Newer example idea text", createdAt: "2026-02-01T00:00:00.000Z", currentVersion: 0 }),
+      ],
+    });
+    const items = await screen.findAllByRole("listitem");
+    expect(items[0]).toHaveTextContent("Newer example idea text");
+    expect(items[0]).toHaveTextContent("no report");
+    expect(items[1]).toHaveTextContent("v2");
+    expect(items[1]).toHaveTextContent("Due diligence");
+  });
+
+  it("opens the report, or the desk when a run is active", async () => {
+    setup({
+      "GET /v1/ideas": [makeIdea()],
+      "GET /v1/runs": [makeRunStatus({ state: "running" })],
+    });
+    await userEvent.click(await screen.findByRole("button", { name: /Example idea/ }));
+    await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent(`/desk?run=${FIXTURE_RUN_ID}`));
+  });
+
+  it("opens the report when no run is active", async () => {
+    setup({ "GET /v1/ideas": [makeIdea()], "GET /v1/runs": [makeRunStatus()] });
+    await userEvent.click(await screen.findByRole("button", { name: /Example idea/ }));
+    await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent("/report"));
+  });
+
+  it("shows an empty state", async () => {
+    setup({ "GET /v1/ideas": [] });
+    expect(await screen.findByText("No ideas yet")).toBeInTheDocument();
+  });
+
+  it("shows a load error with details", async () => {
+    setup({ "GET /v1/ideas": () => json({ error: "boom", messages: ["detail one"] }, 500) });
+    expect(await screen.findByText("Could not load ideas")).toBeInTheDocument();
+    expect(screen.getByText("detail one")).toBeInTheDocument();
+  });
+
+  it("validates the idea text client-side", async () => {
+    const f = setup({ "GET /v1/ideas": [] });
+    await userEvent.click(await screen.findByRole("button", { name: "New idea" }));
+    await userEvent.type(screen.getByLabelText("Your idea"), "short");
+    await userEvent.click(screen.getByRole("button", { name: "Start due diligence" }));
+    expect(screen.getByRole("alert")).toHaveTextContent(/at least 10 characters/);
+    expect(f.calls.some((c) => c.method === "POST")).toBe(false);
+  });
+
+  it("creates an idea and starts a run with the chosen scenario", async () => {
+    const f = setup({
+      "GET /v1/ideas": [],
+      "POST /v1/ideas": () => json(makeIdea({ id: "new-example", raw: "A fresh example idea text" }), 201),
+      "POST /v1/runs": { runId: "run-9", ideaId: "new-example" },
+    });
+    await userEvent.click(await screen.findByRole("button", { name: "New idea" }));
+    await userEvent.type(screen.getByLabelText("Your idea"), "A fresh example idea text");
+    await userEvent.click(screen.getByRole("button", { name: "Other" }));
+    await userEvent.type(screen.getByLabelText("Other market code"), "nl");
+    await userEvent.click(screen.getByRole("button", { name: "Angel" }));
+    expect(screen.getByRole("button", { name: "Angel" })).toHaveAttribute("aria-pressed", "true");
+    await userEvent.click(screen.getByRole("button", { name: "Start due diligence" }));
+    await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent("/ideas/new-example/desk?run=run-9"));
+    const start = f.calls.find((c) => c.method === "POST" && c.url === "/v1/runs");
+    expect(start?.body).toEqual({ ideaId: "new-example", raw: "A fresh example idea text", scenario: { market: "NL", funding: "angel" } });
+  });
+
+  it("shows API errors and does not re-create the idea on retry", async () => {
+    let attempts = 0;
+    const f = setup({
+      "GET /v1/ideas": [],
+      "POST /v1/ideas": () => json(makeIdea({ id: "new-example", raw: "A fresh example idea text" }), 201),
+      "POST /v1/runs": () => (++attempts === 1 ? json({ error: "run rejected", messages: ["no provider configured"] }, 400) : { runId: "run-2", ideaId: "new-example" }),
+    });
+    await userEvent.click(await screen.findByRole("button", { name: "New idea" }));
+    await userEvent.type(screen.getByLabelText("Your idea"), "A fresh example idea text");
+    await userEvent.click(screen.getByRole("button", { name: "Start due diligence" }));
+    expect((await screen.findAllByText("no provider configured")).length).toBeGreaterThan(0);
+    await userEvent.click(screen.getByRole("button", { name: "Start due diligence" }));
+    await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent("run=run-2"));
+    expect(f.calls.filter((c) => c.method === "POST" && c.url === "/v1/ideas")).toHaveLength(1);
+  });
+});
