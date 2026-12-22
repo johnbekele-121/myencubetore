@@ -14,6 +14,8 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from mye_kit.redact import redact
+
 from .fakes import FakeFetcher, FakeGraph, FakeProvider, FakeSearch, fake_engine, offline_scripts
 from .llm.config import ProviderConfig
 from .llm.http import aclose_shared
@@ -87,7 +89,7 @@ def format_event(ev: dict[str, Any], elapsed: float, *, stream_text: bool = Fals
     if t == "agent.done":
         if ev.get("ok", True):
             return f"{stamp} {_pid(ev)} ■ done {ev.get('durationMs', 0) / 1000:.1f}s"
-        return f"{stamp} {_pid(ev)} ✗ failed: {ev.get('error', 'unknown error')}"
+        return f"{stamp} {_pid(ev)} ✗ failed: {redact(str(ev.get('error', 'unknown error')))}"
     if t == "report.patch.proposed":
         patch = ev.get("patch") or {}
         who = str((patch.get("author") or {}).get("id") or ev.get("agentId", ""))[:_W].ljust(_W)
@@ -101,7 +103,7 @@ def format_event(ev: dict[str, Any], elapsed: float, *, stream_text: bool = Fals
         extra = f", failed: {','.join(failed)}" if failed else ""
         return f"{stamp} run          ■ done{extra}"
     if t == "run.error":
-        return f"{stamp} run          ✗ error [{ev.get('code')}]: {ev.get('message', '')}"
+        return f"{stamp} run          ✗ error [{ev.get('code')}]: {redact(str(ev.get('message', '')))}"
     return None
 
 
@@ -115,7 +117,17 @@ def build_router(fake: bool) -> Router:
 
 
 def _err(msg: str) -> None:
-    print(f"mye-pipeline: {msg}", file=sys.stderr)
+    print(f"mye-pipeline: {redact(msg)}", file=sys.stderr)
+
+
+class UnconfiguredEngineTransport:
+    """Real runs without $MYE_ENGINE_URL: engine calls fail loudly instead of returning fabricated results."""
+
+    MESSAGE = ("engine not configured: scores are computed in-process from phase 2; "
+               "set MYE_ENGINE_URL to use a running engine")
+
+    def send(self, envelope: dict[str, Any]) -> dict[str, Any]:
+        return {"error": self.MESSAGE}
 
 
 async def _run(a: argparse.Namespace) -> int:
@@ -131,7 +143,7 @@ async def _run(a: argparse.Namespace) -> int:
         _err(NO_PROVIDER_HINT + ". Or pass --fake to run offline.")
         return 2
     if not a.fake and not quiet:
-        ids = ", ".join(f"{c.id} ({c.api_key!r})" if c.api_key else c.id for c in router._configs)
+        ids = ", ".join(f"{c.id} ({'key set' if c.api_key else 'no key'})" for c in router._configs)
         print(f"{_DIM}providers: {ids}{_RESET}")
 
     def note(msg: str) -> None:
@@ -142,14 +154,21 @@ async def _run(a: argparse.Namespace) -> int:
     engine_url = os.environ.get("MYE_ENGINE_URL")
     if engine_url:
         engine = EngineClient(HttpTransport(engine_url))
-    else:
+    elif a.fake:
         engine = EngineClient(LocalTransport(fake_engine()))
         note("scores are not computed until the engine runs in-process (phase 2)")
+    else:
+        engine = EngineClient(UnconfiguredEngineTransport())
+        note("engine not configured: score tools will return an error (set MYE_ENGINE_URL)")
     tools = ToolDeps(engine=engine, search=FakeSearch(), fetcher=FakeFetcher(), graph=FakeGraph())
 
     bundle: BundleSink | None = None
     if a.api:
-        sink: Any = HttpApiSink(a.api, token=os.environ.get("MYE_INTERNAL_TOKEN") or None)
+        try:
+            sink: Any = HttpApiSink(a.api, token=os.environ.get("MYE_INTERNAL_TOKEN") or None)
+        except ValueError as e:
+            _err(str(e))
+            return 2
     else:
         bundle = sink = BundleSink(out=Path(a.out) if a.out else None)
 
@@ -191,7 +210,10 @@ async def _run(a: argparse.Namespace) -> int:
             f"output: {path or (a.api or 'none')}",
         ]
         if result.error:
-            lines.insert(1, f"error: {result.error}")
+            lines.insert(1, f"error: {redact(result.error)}")
+        if result.rejected:
+            lines.append(f"rejected patches: {len(result.rejected)}")
+            lines.extend(f"  - {r.get('persona')}: {redact(str(r.get('error')))}" for r in result.rejected)
         print("\n".join(lines))
     return 0 if result.ok else 1
 

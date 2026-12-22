@@ -7,13 +7,16 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
+from urllib.parse import urlparse
 
 import httpx
-from mye_kit.contracts import ReportPatch
+from mye_kit.contracts import CitedGrounding, ReportPatch
 
 from mye_agents.report_view import ReportView
 
@@ -39,6 +42,9 @@ class PatchSink(Protocol):
         """Apply one patch whose baseVersion was set by the caller to the current version."""
         ...
 
+    # Optional: `async def ensure_idea(self, idea_id: str, raw: str) -> None` makes sure the idea exists
+    # before init_report (HttpApiSink only; BundleSink's is a no-op). The orchestrator calls it if present.
+
 
 class BundleSink:
     def __init__(self, out: Path | None = None) -> None:
@@ -56,13 +62,52 @@ class BundleSink:
         self.view = ReportView(report)
         return 1
 
+    async def ensure_idea(self, idea_id: str, raw: str) -> None:
+        return None
+
     async def read(self, idea_id: str) -> dict[str, Any]:
         return self._need_view().snapshot()
+
+    @staticmethod
+    def _violations(report: dict[str, Any], patch: ReportPatch) -> list[str]:
+        """Mirror of the API's checks so offline results match what the API would land."""
+        source_ids = {s["id"] for s in report.get("sources", [])}
+        for op in patch.ops:
+            if op.op == "addSource":
+                source_ids.add(op.source.id)
+        finding_ids = {f["id"] for f in report.get("findings", [])}
+        dims = {d["key"] for d in report.get("dimensions", [])}
+        assumptions = {a["id"] for a in report.get("assumptions", [])}
+        out: list[str] = []
+        for op in patch.ops:
+            match op.op:
+                case "addFinding":
+                    f = op.finding
+                    if f.id in finding_ids:
+                        out.append(f"{f.id}: duplicate finding id")
+                    finding_ids.add(f.id)
+                    if isinstance(f.grounding, CitedGrounding):
+                        missing = [i for i in f.grounding.source_ids if i not in source_ids]
+                        if missing:
+                            out.append(f"{f.id}: cites unknown source(s) {', '.join(map(str, missing))}")
+                case "removeFinding":
+                    finding_ids.discard(op.finding_id)
+                case "setScore" | "adjustScore":
+                    if op.dimension not in dims:
+                        out.append(f"unknown dimension {op.dimension}")
+                case "setAssumption":
+                    if op.assumption_id not in assumptions and not op.text:
+                        out.append(f"setAssumption {op.assumption_id}: new assumption needs text")
+                    assumptions.add(op.assumption_id)
+        return out
 
     async def apply(self, patch: ReportPatch) -> Applied:
         view = self._need_view()
         if patch.base_version != view.version:
             return Applied(ok=False, version=view.version, error="stale baseVersion")
+        problems = self._violations(view.snapshot(), patch)
+        if problems:
+            return Applied(ok=False, version=view.version, error="; ".join(problems)[:300])
         new = view.version + 1
         pending = view.apply_data_ops(patch, new)
         self._patches.append(patch.dump())
@@ -77,6 +122,8 @@ class BundleSink:
             "patches": list(self._patches),
             "pendingScoreOps": list(self._pending),
             "warnings": list(view.warnings),
+            "preview": True,
+            "note": "offline preview: scores are not evaluated (pendingScoreOps were not applied)",
         }
 
     def write(self) -> Path | None:
@@ -87,6 +134,19 @@ class BundleSink:
         return self.out
 
 
+_LOOPBACK = frozenset({"127.0.0.1", "::1", "localhost"})
+_RETRY_STATUS = frozenset({502, 503, 504})
+_ATTEMPTS = 3
+
+
+class ApiUnavailable(RuntimeError):
+    """Transient API failure that survived the retries."""
+
+    def __init__(self, detail: str, label: str) -> None:
+        super().__init__(detail)
+        self.label = label
+
+
 class HttpApiSink:
     def __init__(
         self,
@@ -95,7 +155,12 @@ class HttpApiSink:
         token: str | None = None,
         user_id: str = "local",
         client: httpx.AsyncClient | None = None,
+        sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
     ) -> None:
+        parsed = urlparse(base_url)
+        if parsed.scheme != "https" and (parsed.hostname or "") not in _LOOPBACK:
+            raise ValueError("refusing to send credentials over non-https to a non-loopback host")
+        self._sleep = sleep
         self._base = base_url.rstrip("/")
         self._headers = {"x-mye-user": user_id}
         if token:
@@ -112,15 +177,40 @@ class HttpApiSink:
 
     async def _send(self, method: str, path: str, body: dict[str, Any] | None = None) -> httpx.Response:
         url = f"{self._base}{path}"
-        try:
-            resp = await self._http().request(
-                method, url, json=body, headers=self._headers, timeout=self._timeout
-            )
-        except httpx.HTTPError as e:
-            raise RuntimeError(f"api transport error on {method} {path}: {type(e).__name__}") from None
-        if resp.status_code >= 500:
-            raise RuntimeError(f"api error {resp.status_code} on {method} {path}")
-        return resp
+        for attempt in range(_ATTEMPTS):
+            last = attempt == _ATTEMPTS - 1
+            try:
+                resp = await self._http().request(
+                    method, url, json=body, headers=self._headers, timeout=self._timeout
+                )
+            except httpx.HTTPError as e:
+                if last:
+                    raise ApiUnavailable(
+                        f"api transport error on {method} {path}: {type(e).__name__}", "transport error"
+                    ) from None
+            else:
+                if resp.status_code in _RETRY_STATUS:
+                    if last:
+                        raise ApiUnavailable(
+                            f"api error {resp.status_code} on {method} {path}", str(resp.status_code)
+                        )
+                elif resp.status_code >= 500:
+                    raise RuntimeError(f"api error {resp.status_code} on {method} {path}")
+                else:
+                    return resp
+            await self._sleep(0.5 * (2**attempt))
+        raise AssertionError("unreachable")  # pragma: no cover
+
+    async def ensure_idea(self, idea_id: str, raw: str) -> None:
+        """Create the idea only if it does not exist (POST /v1/ideas overwrites and would reset it)."""
+        resp = await self._send("GET", f"/v1/ideas/{idea_id}")
+        if resp.status_code == 200:
+            return
+        if resp.status_code != 404:
+            raise RuntimeError(f"cannot read idea: {resp.status_code} {self._message(resp)}")
+        resp = await self._send("POST", "/v1/ideas", {"id": idea_id, "raw": raw})
+        if resp.status_code >= 400:
+            raise RuntimeError(f"create idea failed: {resp.status_code} {self._message(resp)}")
 
     @staticmethod
     def _json(resp: httpx.Response) -> Any:
@@ -163,6 +253,12 @@ class HttpApiSink:
         return self._report_of(await self._latest(idea_id))
 
     async def apply(self, patch: ReportPatch) -> Applied:
+        try:
+            return await self._apply(patch)
+        except ApiUnavailable as e:
+            return Applied(ok=False, version=patch.base_version, error=f"api unavailable ({e.label})")
+
+    async def _apply(self, patch: ReportPatch) -> Applied:
         path = f"/v1/reports/{patch.idea_id}/patches"
         resp = await self._send("POST", path, patch.dump())
         if resp.status_code == 409:

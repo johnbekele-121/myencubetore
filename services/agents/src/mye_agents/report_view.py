@@ -71,17 +71,18 @@ class ReportView:
         """Apply data ops of an already-rebased patch, set version = new_version, return pending score ops."""
         r = self._report
         pending: list[dict[str, Any]] = []
+        ids = {f["id"] for f in r["findings"]}
+        for op in patch.ops:  # safety net, checked before anything is mutated
+            if op.op == "addFinding":
+                if op.finding.id in ids:
+                    raise ValueError(f"duplicate finding id {op.finding.id}")
+                ids.add(op.finding.id)
+            elif op.op == "removeFinding":
+                ids.discard(op.finding_id)
         for op in patch.ops:
             match op.op:
                 case "addFinding":
-                    f = op.finding.dump()
-                    items = r["findings"]
-                    for i, e in enumerate(items):
-                        if e["id"] == f["id"]:
-                            items[i] = f
-                            break
-                    else:
-                        items.append(f)
+                    r["findings"].append(op.finding.dump())
                 case "removeFinding":
                     r["findings"] = [f for f in r["findings"] if f["id"] != op.finding_id]
                 case "setAssumption":

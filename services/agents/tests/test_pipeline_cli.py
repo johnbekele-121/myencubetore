@@ -98,3 +98,63 @@ def test_json_output_is_events_with_increasing_seq(capsys):
 
 def test_pipeline_stub_marker():
     assert Pipeline is not None and pipeline.main is main
+
+
+def test_unconfigured_engine_transport_message():
+    from mye_kit.contracts import ENGINE_OPS
+    from mye_kit.engine import EngineClient, EngineError
+
+    client = EngineClient(pipeline.UnconfiguredEngineTransport())
+    with pytest.raises(EngineError) as e:
+        client.call(ENGINE_OPS[0], {})
+    assert "engine not configured" in str(e.value) and "MYE_ENGINE_URL" in str(e.value)
+
+
+def test_real_run_uses_unconfigured_engine_and_hides_keys(monkeypatch, capsys):
+    key = "sk-ant-api03-SYNTHETICKEYabcdef1234"
+    monkeypatch.setenv("ANTHROPIC_API_KEY", key)
+    seen = {}
+    real = pipeline.Router.from_env
+
+    def fake_build(fake):
+        r = real()
+        seen["router"] = r
+        return r
+
+    monkeypatch.setattr(pipeline, "build_router", fake_build)
+
+    async def boom(self, req):
+        seen["engine"] = self.tools.engine.transport
+        raise RuntimeError(f"upstream said {key}")
+
+    monkeypatch.setattr(Pipeline, "run", boom)
+    code = main(["idea about pets"])
+    cap = capsys.readouterr()
+    assert code == 1
+    assert isinstance(seen["engine"], pipeline.UnconfiguredEngineTransport)
+    assert "key set" in cap.out and "anthropic" in cap.out
+    assert key not in cap.out + cap.err and "SYNTHETICKEY" not in cap.out + cap.err
+    assert "\u2026" not in cap.out and "..." not in cap.out.split("providers:")[1].splitlines()[0]
+    assert "run failed" in cap.err
+
+
+def test_summary_prints_rejected_and_redacts(monkeypatch, capsys):
+    from mye_agents.orchestrator import RunResult
+
+    key = "sk-ant-api03-SYNTHETICKEYabcdef1234"
+
+    async def fake_run(self, req):
+        return RunResult(run_id=req.run_id, ok=False, version=2, error=f"bad {key}", error_code="internal",
+                         rejected=[{"persona": "market", "error": f"cites unknown source(s) 9 {key}"}])
+
+    monkeypatch.setattr(Pipeline, "run", fake_run)
+    code = main(["idea about pets", "--fake"])
+    out = capsys.readouterr().out
+    assert code == 1
+    assert "rejected patches: 1" in out and "market: cites unknown source(s) 9" in out
+    assert "SYNTHETICKEY" not in out and "[REDACTED]" in out
+
+
+def test_api_plain_http_non_loopback_refused(capsys):
+    assert main(["idea about pets", "--fake", "--quiet", "--api", "http://api.example.com"]) == 2
+    assert "non-https" in capsys.readouterr().err

@@ -1,5 +1,6 @@
 import copy
 
+import pytest
 from mye_agents.report_view import ReportView
 from mye_agents.skeleton import build_skeleton
 from mye_kit.contracts import ReportPatch
@@ -79,6 +80,23 @@ def test_rebase_maps_existing_id():
     assert out.ops[0].finding.grounding.source_ids == [4]
 
 
+def test_apply_data_ops_duplicate_finding_raises_without_mutation():
+    r = base_report()
+    r["findings"] = [finding("F0")]
+    v = ReportView(r)
+    p = patch([{"op": "addFinding", "finding": finding("F1")},
+               {"op": "addFinding", "finding": finding("F0", text="again")}])
+    with pytest.raises(ValueError):
+        v.apply_data_ops(p, 2)
+    assert v.version == 1 and [f["id"] for f in v.snapshot()["findings"]] == ["F0"]
+    dup_in_patch = patch([{"op": "addFinding", "finding": finding("F2")},
+                          {"op": "addFinding", "finding": finding("F2")}])
+    with pytest.raises(ValueError):
+        v.apply_data_ops(dup_in_patch, 2)
+    ok = patch([{"op": "removeFinding", "findingId": "F0"}, {"op": "addFinding", "finding": finding("F0")}])
+    v.apply_data_ops(ok, 2)
+
+
 def test_apply_data_ops_all():
     r = base_report()
     r["assumptions"] = [{"id": "A1", "text": "old text", "status": "open"}]
@@ -86,7 +104,6 @@ def test_apply_data_ops_all():
     v = ReportView(r)
     p = patch([
         {"op": "addFinding", "finding": finding("F1")},
-        {"op": "addFinding", "finding": finding("F0", text="Replaced text")},
         {"op": "removeFinding", "findingId": "nope"},
         {"op": "setAssumption", "assumptionId": "A1", "status": "pass"},
         {"op": "setAssumption", "assumptionId": "A2", "status": "open", "text": "New assumption"},
@@ -102,7 +119,6 @@ def test_apply_data_ops_all():
     s = v.snapshot()
     assert v.version == 2 and s["version"] == 2
     assert [f["id"] for f in s["findings"]] == ["F0", "F1"]
-    assert s["findings"][0]["text"] == "Replaced text"
     assert s["assumptions"][0] == {"id": "A1", "text": "old text", "status": "pass"}
     assert s["assumptions"][1] == {"id": "A2", "text": "New assumption", "status": "open"}
     assert len(s["assumptions"]) == 2 and len(v.warnings) == 1 and "A3" in v.warnings[0]

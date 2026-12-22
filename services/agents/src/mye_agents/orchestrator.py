@@ -10,6 +10,7 @@ BudgetExceeded, stops the run with run.error. run.done lists failed persona ids.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
@@ -23,6 +24,7 @@ from .skeleton import build_skeleton
 from .tools.registry import ToolContext
 
 STOP_ON_FAILURE = frozenset({"intake", "ic"})
+_PROVIDER_ERRORS = ("ProviderError", "ProviderUnavailable", "ThrottleError", "AuthError")
 
 
 @dataclass(frozen=True)
@@ -109,8 +111,9 @@ class Pipeline:
                         failed=list(result.failed), costKnown=result.cost_known)
             return result
         except BaseException as e:
-            if not isinstance(e, asyncio.CancelledError):
-                pub.publish(req.run_id, "run.error", code="internal", message=type(e).__name__)
+            message = "cancelled" if isinstance(e, asyncio.CancelledError) else type(e).__name__
+            with contextlib.suppress(Exception):  # best-effort while unwinding
+                pub.publish(req.run_id, "run.error", code="internal", message=message)
             raise
         finally:
             forget = getattr(self.router, "forget", None)
@@ -131,6 +134,9 @@ class Pipeline:
 
     async def _execute(self, req: RunRequest, plan: list[list[str]], result: RunResult) -> None:
         sink = self.sink
+        ensure_idea = getattr(sink, "ensure_idea", None)
+        if ensure_idea is not None:
+            await ensure_idea(req.idea_id, req.raw_idea)
         await sink.init_report(build_skeleton(req.idea_id, req.raw_idea, req.scenario))
         view = ReportView(await sink.read(req.idea_id))
         result.version = view.version
@@ -138,7 +144,7 @@ class Pipeline:
         dossiers: dict[str, str] = {}
         make_loop = self.loop_factory or (lambda router, publisher: AgentLoop(router, publisher))
 
-        for wave_ids in plan:
+        for wave_no, wave_ids in enumerate(plan, start=1):
             snap = view.snapshot()
             base = view.version
 
@@ -147,7 +153,8 @@ class Pipeline:
                     run_id=req.run_id, idea_id=req.idea_id, user_id=req.user_id, persona_id=pid,
                     base_version=base, publisher=self.publisher, engine=self.tools.engine,
                     search=self.tools.search, fetcher=self.tools.fetcher,
-                    reports=SnapshotReader(snap), graph=self.tools.graph)
+                    reports=SnapshotReader(snap), graph=self.tools.graph,
+                    owns=tuple(self.personas[pid].spec.owns))
                 inputs = AgentInputs(
                     run_id=req.run_id, idea_id=req.idea_id, user_id=req.user_id, raw_idea=req.raw_idea,
                     scenario=req.scenario, base_version=base, dossiers=dict(dossiers))
@@ -170,7 +177,7 @@ class Pipeline:
                     raise _Stop("budget", str(exc)[:200])
             for exc in errors:
                 if isinstance(exc, NoProviderAvailable):
-                    raise _Stop("provider", "no provider available")
+                    raise _Stop("provider", "no model provider available")
             if errors:
                 raise errors[0]  # type: ignore[misc]
 
@@ -183,12 +190,20 @@ class Pipeline:
                 else:
                     result.failed.append(pid)
 
+            if all(not wave_results[pid].ok for pid in wave_ids):
+                provider_like = all(
+                    (wave_results[pid].error or "").split(":", 1)[0] in _PROVIDER_ERRORS for pid in wave_ids)
+                raise _Stop("provider" if provider_like else "internal",
+                            f"all personas in wave {wave_no} failed")
+
             for pid in wave_ids:
                 r = wave_results[pid]
                 if not r.ok:
                     continue
                 for patch in r.patches:
                     rebased = view.rebase(patch)
+                    if not rebased.ops:
+                        continue  # nothing left after dedup: no apply, no version bump
                     applied = await sink.apply(rebased)
                     if applied.ok:
                         view.apply_data_ops(rebased, applied.version)
@@ -201,3 +216,6 @@ class Pipeline:
                 if pid in STOP_ON_FAILURE and not wave_results[pid].ok:
                     err = (wave_results[pid].error or "")[:200]
                     raise _Stop("internal", f"{pid} failed: {err}")
+
+        if not any(r.ok for r in result.results.values()):
+            raise _Stop("internal", "no persona succeeded")

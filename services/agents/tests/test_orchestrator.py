@@ -3,15 +3,15 @@ from __future__ import annotations
 import asyncio
 
 import pytest
-from mye_agents.agent import AgentLoop
+from mye_agents.agent import AgentLoop, AgentResult
 from mye_agents.fakes import FakeFetcher, FakeGraph, FakeProvider, FakeSearch, fake_engine, offline_scripts
 from mye_agents.llm.config import ProviderConfig
 from mye_agents.llm.provider import ProviderError
 from mye_agents.orchestrator import Pipeline, RunRequest, ToolDeps
 from mye_agents.personas import load_all
-from mye_agents.router import InMemoryBudget, Router
+from mye_agents.router import InMemoryBudget, NoProviderAvailable, Router
 from mye_agents.sinks import BundleSink
-from mye_kit.contracts import Source
+from mye_kit.contracts import ReportPatch, Source
 from mye_kit.engine import EngineClient, LocalTransport
 from mye_kit.events import LocalBus
 
@@ -200,9 +200,10 @@ async def test_non_critical_failure_continues():
 async def test_intake_failure_stops():
     pipe, bus, _ = build(ScriptedProvider(fail={"intake"}))
     res = await pipe.run(req())
-    assert not res.ok and res.error_code == "internal"
-    assert bus.events[-1]["type"] == "run.error" and bus.events[-1]["code"] == "internal"
-    assert bus.events[-1]["message"].startswith("intake failed:")
+    assert not res.ok and res.error_code == "provider"  # ProviderError is provider-ish
+    assert bus.events[-1]["type"] == "run.error" and bus.events[-1]["code"] == "provider"
+    assert bus.events[-1]["message"] == "all personas in wave 1 failed"
+    assert "secret-ish" not in bus.events[-1]["message"]
     started = {e["agentId"] for e in bus.events if e["type"] == "agent.started"}
     assert started == {"intake"}
     assert not bus.of_type("run.done")
@@ -240,3 +241,103 @@ async def test_unexpected_exception_published_and_reraised():
         await pipe.run(req())
     e = bus.of_type("run.error")[0]
     assert e["code"] == "internal" and e["message"] == "KeyError"
+
+
+class FixedLoop:
+    def __init__(self, fn):
+        self.fn = fn
+
+    async def run(self, persona, inputs, ctx):
+        return await self.fn(persona, inputs, ctx)
+
+
+async def test_no_provider_stops_with_clean_message():
+    async def fn(persona, inputs, ctx):
+        raise NoProviderAvailable("all providers failed: sk-ant-abcdefghijkl leaked")
+
+    pipe, bus, _ = build(loop_factory=lambda r, p: FixedLoop(fn))
+    res = await pipe.run(req())
+    assert not res.ok and res.error_code == "provider"
+    errs = bus.of_type("run.error")
+    assert len(errs) == 1 and errs[0]["code"] == "provider"
+    assert errs[0]["message"] == "no model provider available"
+    assert "sk-ant" not in str(bus.events) and not bus.of_type("run.done")
+
+
+async def test_all_wave_failed_non_provider_is_internal():
+    async def fn(persona, inputs, ctx):
+        return AgentResult(persona_id=persona.id, ok=False, error="ValueError: bad")
+
+    pipe, bus, _ = build(loop_factory=lambda r, p: FixedLoop(fn))
+    res = await pipe.run(req(["market", "tech"]))
+    assert not res.ok and res.error_code == "internal"
+    assert bus.events[-1]["message"] == "all personas in wave 1 failed"
+    assert not bus.of_type("run.done")
+
+
+async def test_partial_wave_failure_not_a_stop():
+    pipe, _, _ = build(ScriptedProvider(fail={"market"}))
+    res = await pipe.run(req(["intake", "market", "tech"]))
+    assert res.ok and res.failed == ["market"]
+
+
+async def test_ensure_idea_called_before_init_report():
+    calls = []
+
+    class Sink(BundleSink):
+        async def ensure_idea(self, idea_id, raw):
+            calls.append(("ensure", idea_id, raw))
+
+        async def init_report(self, report):
+            calls.append(("init",))
+            return await super().init_report(report)
+
+    sink = Sink()
+    pipe = Pipeline(router=make_router(ScriptedProvider()), publisher=LocalBus(), sink=sink, tools=deps())
+    assert (await pipe.run(req(["intake"]))).ok
+    assert calls == [("ensure", "idea1", IDEA), ("init",)]
+
+
+async def test_tool_context_gets_owns():
+    seen = {}
+
+    async def fn(persona, inputs, ctx):
+        seen[persona.id] = ctx.owns
+        return AgentResult(persona_id=persona.id, ok=True)
+
+    pipe, _, _ = build(loop_factory=lambda r, p: FixedLoop(fn))
+    await pipe.run(req(["market"]))
+    assert seen["market"] == tuple(load_all()["market"].spec.owns)
+
+
+def source_patch(pid, url):
+    return ReportPatch.model_validate({
+        "ideaId": "idea1", "baseVersion": 1, "author": {"kind": "persona", "id": pid}, "reason": "src",
+        "ops": [{"op": "addSource", "source": {"id": 1, "title": "T", "publisher": "P", "kind": "docs",
+                                               "url": url}}]})
+
+
+async def test_empty_patch_after_rebase_is_skipped():
+    async def fn(persona, inputs, ctx):
+        return AgentResult(persona_id=persona.id, ok=True,
+                           patches=[source_patch(persona.id, "https://example.com/a")])
+
+    pipe, _, sink = build(loop_factory=lambda r, p: FixedLoop(fn))
+    res = await pipe.run(req(["market", "tech"]))
+    assert res.ok and not res.rejected
+    assert res.version == 2 and len(sink.bundle()["patches"]) == 1
+    assert [p["author"]["id"] for p in sink.bundle()["patches"]] == ["market"]
+
+
+async def test_cancellation_publishes_run_error_and_reraises():
+    async def fn(persona, inputs, ctx):
+        await asyncio.sleep(30)
+
+    pipe, bus, _ = build(loop_factory=lambda r, p: FixedLoop(fn))
+    task = asyncio.ensure_future(pipe.run(req(["intake"])))
+    await asyncio.sleep(0.05)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    e = bus.of_type("run.error")
+    assert len(e) == 1 and e[0]["code"] == "internal" and e[0]["message"] == "cancelled"

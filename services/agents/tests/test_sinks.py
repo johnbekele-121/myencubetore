@@ -31,14 +31,15 @@ async def test_bundle_sink(tmp_path):
     ok = await s.apply(patch(ops=[
         {"op": "setThesis", "thesis": "A different thesis here"},
         {"op": "setScore", "dimension": "market", "score": 7},
-        {"op": "setAssumption", "assumptionId": "A1", "status": "open"},
+        {"op": "setAssumption", "assumptionId": "A1", "status": "open", "text": "Users will pay"},
     ]))
     assert ok.ok and ok.version == 2 and len(ok.pending_score_ops) == 1
     assert (await s.apply(patch(base=2))).version == 3
     assert (await s.read("idea-one"))["thesis"] == "A different thesis here"
     b = s.bundle()
     assert b["report"]["version"] == 3 and len(b["patches"]) == 2
-    assert b["pendingScoreOps"][0]["op"] == "setScore" and len(b["warnings"]) == 1
+    assert b["pendingScoreOps"][0]["op"] == "setScore" and b["warnings"] == []
+    assert b["preview"] is True and "not evaluated" in b["note"]
     s.write()
     assert json.loads(out.read_text()) == b
     assert BundleSink().write() is None
@@ -46,7 +47,7 @@ async def test_bundle_sink(tmp_path):
 
 def make(handler, **kw):
     client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
-    return HttpApiSink("http://api.test", client=client, **kw)
+    return HttpApiSink("https://api.test", client=client, **kw)
 
 
 async def test_http_init_and_headers():
@@ -59,7 +60,7 @@ async def test_http_init_and_headers():
     s = make(h, token=TOKEN, user_id="u1")
     assert await s.init_report(report()) == 1
     r = seen[0]
-    assert str(r.url) == "http://api.test/v1/reports/idea-one/versions" and r.method == "POST"
+    assert str(r.url) == "https://api.test/v1/reports/idea-one/versions" and r.method == "POST"
     assert r.headers["x-mye-user"] == "u1" and r.headers["authorization"] == f"Bearer {TOKEN}"
     assert json.loads(r.content)["version"] == 1
 
@@ -130,16 +131,161 @@ async def test_http_apply_400_not_ok_truncated():
     assert not res.ok and res.version == 1 and len(res.error) == 300
 
 
-async def test_http_5xx_and_transport_raise_without_token():
-    s = make(lambda req: httpx.Response(503, text="down"), token=TOKEN)
-    with pytest.raises(RuntimeError) as e:
-        await s.apply(patch())
-    assert TOKEN not in str(e.value)
+async def _nosleep(_):
+    return None
 
+
+def make2(handler, sleeps=None, **kw):
+    async def sl(d):
+        if sleeps is not None:
+            sleeps.append(d)
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    return HttpApiSink("https://api.test", client=client, sleep=sl, **kw)
+
+
+async def test_http_apply_retries_then_rejected():
+    calls, sleeps = [], []
+
+    def h(req):
+        calls.append(1)
+        return httpx.Response(503, text="down")
+
+    res = await make2(h, sleeps, token=TOKEN).apply(patch())
+    assert not res.ok and res.error == "api unavailable (503)" and TOKEN not in res.error
+    assert len(calls) == 3 and sleeps == [0.5, 1.0]
+
+
+async def test_http_apply_recovers_after_transient():
+    n = []
+
+    def h(req):
+        n.append(1)
+        if len(n) < 3:
+            raise httpx.ConnectError("nope")
+        return httpx.Response(201, json={"version": 2})
+
+    assert (await make2(h).apply(patch())).ok and len(n) == 3
+
+
+async def test_http_apply_transport_error_rejected_not_raised():
     def boom(req):
         raise httpx.ConnectError(f"cannot connect {req.headers['authorization']}")
 
-    s = make(boom, token=TOKEN)
-    with pytest.raises(RuntimeError) as e2:
+    res = await make2(boom, token=TOKEN).apply(patch())
+    assert not res.ok and TOKEN not in res.error and "unavailable" in res.error
+
+
+async def test_http_init_and_read_raise_after_retries():
+    s = make2(lambda req: httpx.Response(502, text="x"), token=TOKEN)
+    with pytest.raises(RuntimeError) as e:
         await s.init_report(report())
-    assert TOKEN not in str(e2.value) and TOKEN not in repr(e2.value.__cause__)
+    assert TOKEN not in str(e.value)
+    with pytest.raises(RuntimeError):
+        await s.read("idea-one")
+
+
+async def test_http_500_is_not_retried():
+    calls = []
+
+    def h(req):
+        calls.append(1)
+        return httpx.Response(500, text="x")
+
+    with pytest.raises(RuntimeError):
+        await make2(h).init_report(report())
+    assert len(calls) == 1
+
+
+async def test_ensure_idea_existing_never_posts():
+    seen = []
+
+    def h(req):
+        seen.append((req.method, req.url.path))
+        return httpx.Response(200, json={"id": "idea-one", "version": 7})
+
+    await make2(h).ensure_idea("idea-one", "raw text of idea")
+    assert seen == [("GET", "/v1/ideas/idea-one")]
+
+
+async def test_ensure_idea_creates_on_404():
+    seen = []
+
+    def h(req):
+        seen.append((req.method, req.url.path, req.content))
+        if req.method == "GET":
+            return httpx.Response(404, json={"message": "no"})
+        return httpx.Response(201, json={})
+
+    await make2(h).ensure_idea("idea-one", "raw text of idea")
+    assert [x[:2] for x in seen] == [("GET", "/v1/ideas/idea-one"), ("POST", "/v1/ideas")]
+    assert json.loads(seen[1][2]) == {"id": "idea-one", "raw": "raw text of idea"}
+
+
+async def test_ensure_idea_other_error_raises_without_post():
+    seen = []
+
+    def h(req):
+        seen.append(req.method)
+        return httpx.Response(403, json={"message": "no"})
+
+    with pytest.raises(RuntimeError):
+        await make2(h).ensure_idea("idea-one", "raw text of idea")
+    assert seen == ["GET"]
+
+
+async def test_bundle_ensure_idea_noop():
+    assert await BundleSink().ensure_idea("x", "y") is None
+
+
+@pytest.mark.parametrize("url", ["http://api.example.com", "http://10.0.0.5:3000", "ftp://x"])
+def test_refuses_plain_http_non_loopback(url):
+    with pytest.raises(ValueError):
+        HttpApiSink(url, token=TOKEN)
+    with pytest.raises(ValueError):
+        HttpApiSink(url)  # x-mye-user header is identity too
+
+
+@pytest.mark.parametrize("url", ["http://127.0.0.1:3000", "http://localhost:3000/", "http://[::1]:3000",
+                                 "https://api.example.com"])
+def test_allows_loopback_and_https(url):
+    HttpApiSink(url, token=TOKEN)
+
+
+def cited(fid, ids):
+    return {"op": "addFinding", "finding": {"id": fid, "persona": "market", "text": "Cited finding.",
+                                            "grounding": {"kind": "cited", "sourceIds": ids}}}
+
+
+SRC = {"op": "addSource", "source": {"id": 1, "title": "T", "publisher": "P", "kind": "docs",
+                                     "url": "https://e.example/a"}}
+
+
+async def test_bundle_rejects_unknown_source():
+    s = BundleSink()
+    await s.init_report(report())
+    res = await s.apply(patch(ops=[cited("F1", [3])]))
+    assert not res.ok and "unknown source" in res.error and res.version == 1
+    assert (await s.apply(patch(ops=[SRC, cited("F1", [1])]))).ok
+
+
+async def test_bundle_rejects_duplicate_finding_id():
+    s = BundleSink()
+    await s.init_report(report())
+    est = {"op": "addFinding", "finding": {"id": "F1", "persona": "market", "text": "x finding",
+                                           "grounding": {"kind": "estimate", "method": "rough sizing"}}}
+    assert (await s.apply(patch(ops=[est]))).ok
+    res = await s.apply(patch(base=2, ops=[est]))
+    assert not res.ok and "duplicate" in res.error
+    assert s.view.version == 2 and len(s.bundle()["patches"]) == 1
+
+
+async def test_bundle_rejects_unknown_dimension_and_textless_assumption():
+    s = BundleSink()
+    await s.init_report(report())
+    r1 = await s.apply(patch(ops=[{"op": "setScore", "dimension": "nope", "score": 3}]))
+    r2 = await s.apply(patch(ops=[{"op": "adjustScore", "dimension": "nope", "delta": 1, "evidence": "e"}]))
+    r3 = await s.apply(patch(ops=[{"op": "setAssumption", "assumptionId": "A9", "status": "open"}]))
+    assert not r1.ok and "unknown dimension" in r1.error
+    assert not r2.ok and not r3.ok and "needs text" in r3.error
+    assert s.view.version == 1
