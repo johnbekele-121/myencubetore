@@ -110,6 +110,7 @@ jobs:
       - run: pnpm smoke
         env:
           MYE_FAKE_LLM: "1"
+      - run: pnpm smoke:settings
 
   actionlint:
     name: actionlint (workflow syntax)
