@@ -2,5 +2,5 @@ import { defineConfig } from "vitest/config";
 
 export default defineConfig({
   esbuild: { jsx: "automatic" },
-  test: { environment: "jsdom", setupFiles: ["./test/setup.ts"], include: ["test/**/*.test.tsx"], css: false },
+  test: { environment: "happy-dom", setupFiles: ["./test/setup.ts"], include: ["test/**/*.test.tsx"], css: false },
 });
