@@ -10,7 +10,8 @@ from typing import Any
 from mye_kit.contracts import PatchAuthor, ReportPatch, Source
 from pydantic import ValidationError
 
-from .registry import ToolContext, ToolError, tool, validate_patch
+from .patch_schema import EXAMPLE_HINT, OPS_ITEM_SCHEMA
+from .registry import ToolContext, ToolError, format_errors, tool, validate_patch
 
 _STR = {"type": "string"}
 _URL = {"type": "string", "format": "uri", "pattern": "^https?://", "maxLength": 2048}
@@ -110,10 +111,10 @@ async def report_read(ctx: ToolContext, a: dict[str, Any]) -> dict[str, Any]:
       "setAssumption (assumptionId, status, text), setThesis (thesis), setScore, adjustScore, "
       "setScenario, addSource). The API validates and applies.",
       {"properties": {"reason": {"type": "string", "maxLength": 300},
-                      "ops": {"type": "array", "minItems": 1, "items": {"type": "object"}}},
-       "required": ["reason", "ops"]})
+                      "ops": {"type": "array", "minItems": 1, "items": OPS_ITEM_SCHEMA}},
+       "required": ["reason", "ops"]}, hint=EXAMPLE_HINT)
 async def propose_patch(ctx: ToolContext, a: dict[str, Any]) -> dict[str, Any]:
-    ops = list(a["ops"])
+    ops = _fill_findings(ctx, list(a["ops"]))
     if len(ops) > _MAX_OPS:
         raise ToolError(f"too many ops (max {_MAX_OPS})")
     have = {o["source"].get("id") for o in ops
@@ -124,12 +125,50 @@ async def propose_patch(ctx: ToolContext, a: dict[str, Any]) -> dict[str, Any]:
                             author=PatchAuthor(kind="persona", id=ctx.persona_id, run_id=ctx.run_id),
                             ops=auto + ops)
     except ValidationError as e:
-        raise ToolError(f"invalid patch: {e.errors()[0]['loc']}: {e.errors()[0]['msg']}") from None
+        errs = [(_loc(x["loc"], len(auto)), x["msg"]) for x in e.errors()]
+        raise ToolError(format_errors("invalid patch", errs, EXAMPLE_HINT)) from None
     patch = _enforce_ownership(ctx, patch)
     validate_patch(ctx, patch)
     ctx.patches.append(patch)
     _publish(ctx, patch)
     return {"accepted": True, "ops": len(patch.ops)}
+
+
+def _loc(loc: tuple[Any, ...], offset: int) -> str:
+    """pydantic loc ('ops', i, 'addFinding', 'finding', ...) -> ops[i-offset].finding...; skips union tags."""
+    parts = [p for p in loc if p not in _OP_TAGS]
+    out = ""
+    for p in parts:
+        if isinstance(p, int):
+            out += f"[{max(p - offset, 0)}]"
+        else:
+            out += f".{p}" if out else str(p)
+    return out
+
+
+_OP_TAGS = {"addFinding", "removeFinding", "setAssumption", "setThesis", "setScore", "adjustScore",
+            "setScenario", "addSource"}
+
+
+def _fill_findings(ctx: ToolContext, ops: list[Any]) -> list[Any]:
+    """Force finding.persona to the caller; assign f-<persona>-<k> ids where missing."""
+    taken = {f.get("id") for f in ctx.reports.read(ctx.idea_id).get("findings", [])}
+    taken |= {o["finding"]["id"] for o in ops if isinstance(o, dict) and isinstance(o.get("finding"), dict)
+              and o["finding"].get("id")}
+    k = 0
+    out: list[Any] = []
+    for o in ops:
+        if isinstance(o, dict) and o.get("op") == "addFinding" and isinstance(o.get("finding"), dict):
+            f = dict(o["finding"])
+            f["persona"] = ctx.persona_id
+            if not f.get("id"):
+                while f"f-{ctx.persona_id}-{k}" in taken:
+                    k += 1
+                f["id"] = f"f-{ctx.persona_id}-{k}"
+                taken.add(f["id"])
+            o = {**o, "finding": f}
+        out.append(o)
+    return out
 
 
 def _publish(ctx: ToolContext, patch: ReportPatch) -> None:

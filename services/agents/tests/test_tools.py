@@ -75,7 +75,7 @@ async def test_propose_patch_emits_event_and_accepts_new_ops(ctx, bus):
 
 
 async def test_propose_patch_invalid_op(ctx):
-    with pytest.raises(ToolError, match="invalid patch"):
+    with pytest.raises(ToolError, match=r"invalid (patch|arguments)"):
         await run_tool("propose_patch", ctx, {"reason": "test", "ops": [{"op": "nope"}]}, ALL)
 
 

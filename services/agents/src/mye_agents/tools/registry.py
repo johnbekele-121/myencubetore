@@ -70,6 +70,7 @@ class Tool:
     description: str
     input_schema: dict[str, Any]
     handler: Handler
+    hint: str = ""
 
     def definition(self) -> dict[str, Any]:
         return {"name": self.name, "description": self.description, "input_schema": self.input_schema}
@@ -78,10 +79,10 @@ class Tool:
 REGISTRY: dict[str, Tool] = {}
 
 
-def tool(name: str, description: str, schema: dict[str, Any]) -> Callable[[Handler], Handler]:
+def tool(name: str, description: str, schema: dict[str, Any], hint: str = "") -> Callable[[Handler], Handler]:
     def wrap(fn: Handler) -> Handler:
         REGISTRY[name] = Tool(name, description,
-                              {"type": "object", "additionalProperties": False, **schema}, fn)
+                              {"type": "object", "additionalProperties": False, **schema}, fn, hint)
         return fn
 
     return wrap
@@ -109,11 +110,47 @@ async def run_tool(name: str, ctx: ToolContext, args: dict[str, Any], allowed: l
     t = REGISTRY[name]
     validator = jsonschema.Draft202012Validator(
         t.input_schema, format_checker=jsonschema.Draft202012Validator.FORMAT_CHECKER)
-    if err := next(iter(sorted(validator.iter_errors(args), key=lambda e: list(e.absolute_path))), None):
-        where = "/".join(str(p) for p in err.absolute_path) or "(root)"
-        raise ToolError(f"invalid arguments at {where}: {err.message[:200]}")
+    errs = sorted(validator.iter_errors(args),
+                  key=lambda e: (len(e.absolute_path), [str(p) for p in e.absolute_path]))
+    if errs:
+        raise ToolError(format_errors("invalid arguments", flatten_errors(errs), t.hint))
     ctx.calls.append(name)
     return await t.handler(ctx, args)
+
+
+def format_path(path: Any) -> str:
+    out = ""
+    for p in path:
+        out += f"[{p}]" if isinstance(p, int) else (f".{p}" if out else str(p))
+    return out or "(root)"
+
+
+def flatten_errors(errs: list[Any]) -> list[tuple[str, str]]:
+    """(path, message) pairs. For oneOf/anyOf, descend into the branch whose const discriminator matched."""
+    out: list[tuple[str, str]] = []
+    for e in errs:
+        if e.context:
+            groups: dict[int, list[Any]] = {}
+            for sub in e.context:
+                groups.setdefault(sub.schema_path[0], []).append(sub)
+            matched = [v for v in groups.values() if not any(x.validator == "const" for x in v)]
+            if matched:
+                best = min(matched, key=len)
+                out.extend(flatten_errors(sorted(best, key=lambda x: len(x.absolute_path))))
+                continue
+            consts = [x for v in groups.values() for x in v if x.validator == "const"]
+            names = sorted({str(x.validator_value) for x in consts})
+            out.append((format_path(consts[0].absolute_path), f"must be one of {names}"))
+            continue
+        out.append((format_path(e.absolute_path), e.message[:160]))
+    seen: set[tuple[str, str]] = set()
+    return [x for x in out if not (x in seen or seen.add(x))]
+
+
+def format_errors(prefix: str, errs: list[tuple[str, str]], hint: str = "", limit: int = 5) -> str:
+    lines = [f"{p}: {m}" for p, m in errs[:limit]]
+    more = f" (+{len(errs) - limit} more)" if len(errs) > limit else ""
+    return f"{prefix}{more}: " + "; ".join(lines) + (f". {hint}" if hint else "")
 
 
 def validate_patch(ctx: ToolContext, patch: ReportPatch) -> None:
