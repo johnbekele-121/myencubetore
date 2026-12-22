@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://myencubetore.dev/schemas/engine.schema.json",
   "title": "EngineCall",
-  "description": "Request/response envelope for engine-lambda and engine-wasm. Engines are pure: same input, same output.",
+  "description": "Request/response envelope for engine-core dispatch (engine-wasm in Node, engine-py in Python). Engines are pure: same input, same output.",
   "type": "object",
   "required": ["op", "input"],
   "properties": {

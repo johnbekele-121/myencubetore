@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://myencubetore.dev/schemas/events.schema.json",
   "title": "RunEvent",
-  "description": "Events published to AppSync Events channel runs/{runId} (or the local bus). Consumers must ignore unknown types.",
+  "description": "Run events: Python batches them to Node /internal/events, Node stores them in SQLite and streams them over SSE at /v1/runs/{runId}/events. Consumers must ignore unknown types.",
   "type": "object",
   "required": ["runId", "seq", "ts", "type"],
   "properties": {
