@@ -85,6 +85,10 @@ export interface Provider {
     checkedAt: string;
     error?: string;
   };
+  /**
+   * saved: configured in settings (editable). env: detected from environment variables (read-only; saving a provider with the same id overrides it).
+   */
+  origin?: "saved" | "env";
 }
 /**
  * This interface was referenced by `Settings`'s JSON-Schema
@@ -171,6 +175,9 @@ export interface Settings1 {
   tiers: TierMap;
   limits: Limits;
   search: Search;
+  /**
+   *  providers: saved when any saved provider exists; see Provider.origin per entry.
+   */
   source: {
     providers: SettingSource;
     tiers: SettingSource;

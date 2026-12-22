@@ -135,6 +135,13 @@
               "maxLength": 300
             }
           }
+        },
+        "origin": {
+          "enum": [
+            "saved",
+            "env"
+          ],
+          "description": "saved: configured in settings (editable). env: detected from environment variables (read-only; saving a provider with the same id overrides it)."
         }
       }
     },
@@ -316,7 +323,8 @@
             "search": {
               "$ref": "#/$defs/SettingSource"
             }
-          }
+          },
+          "description": " providers: saved when any saved provider exists; see Provider.origin per entry."
         }
       }
     },
