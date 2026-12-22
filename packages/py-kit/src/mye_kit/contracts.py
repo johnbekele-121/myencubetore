@@ -10,7 +10,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
 from pydantic.alias_generators import to_camel
 
 PersonaId = Literal[
@@ -24,7 +24,9 @@ def utcnow() -> str:
 
 
 class Model(BaseModel):
-    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True, extra="forbid")
+    model_config = ConfigDict(
+        alias_generator=to_camel, populate_by_name=True, extra="forbid", hide_input_in_errors=True
+    )
 
     def dump(self) -> dict[str, Any]:
         return self.model_dump(mode="json", by_alias=True, exclude_none=True)
@@ -284,7 +286,7 @@ EVENT_TYPES: tuple[str, ...] = EventType.__args__  # type: ignore[attr-defined]
 
 
 # ---------- runs (Node <-> Python localhost HTTP) ----------
-RunErrorCode = Literal["budget", "provider", "timeout", "validation", "internal"]
+RunErrorCode = Literal["budget", "provider", "timeout", "validation", "internal", "cancelled"]
 
 
 class RunStartRequest(Model):
@@ -334,3 +336,167 @@ class RunStatus(Model):
 
 class InternalEventBatch(Model):
     events: Annotated[list[dict[str, Any]], Field(min_length=1, max_length=500)]
+
+
+# ---------- settings (browser <-> Node proxy <-> Python settings API) ----------
+Protocol = Literal["anthropic", "openai"]
+ToolMode = Literal["auto", "native", "json"]
+SearchBackend = Literal["native", "brave", "tavily", "off"]
+SettingSource = Literal["saved", "env", "default"]
+ProviderId = Annotated[str, Field(pattern=r"^[a-z0-9-]{2,32}$")]
+HeaderName = Annotated[str, Field(pattern=r"^[A-Za-z0-9-]{1,64}$")]
+WriteKey = Annotated[SecretStr, Field(min_length=8, max_length=512)]
+
+
+class ModelInfo(Model):
+    id: Annotated[str, Field(min_length=1, max_length=200)]
+    label: Annotated[str, Field(max_length=200)] | None = None
+    tools: Literal["native", "json", "unknown"]
+    streaming: bool
+    price_in: Annotated[float, Field(ge=0)] | None = None
+    price_out: Annotated[float, Field(ge=0)] | None = None
+
+
+class ProviderStatus(Model):
+    ok: bool
+    checked_at: str
+    error: Annotated[str, Field(max_length=300)] | None = None
+
+
+BASE_URL_PATTERN = r"^(https://[^\s/?#@]+([/?#][^\s]*)?|http://(localhost|127\.0\.0\.1|\[::1\])(:[0-9]{1,5})?([/?#][^\s]*)?)$"
+
+
+class Provider(Model):
+    """Read model: no key field. Header names only."""
+
+    id: ProviderId
+    name: Annotated[str, Field(min_length=1, max_length=80)]
+    protocol: Protocol
+    base_url: Annotated[str, Field(max_length=300, pattern=BASE_URL_PATTERN)]
+    has_key: bool
+    key_last4: Annotated[str, Field(min_length=1, max_length=4)] | None = None
+    headers: Annotated[list[HeaderName], Field(max_length=10)] | None = None
+    models: Annotated[list[ModelInfo], Field(max_length=500)]
+    tool_mode: ToolMode
+    status: ProviderStatus | None = None
+    origin: Literal["saved", "env"] | None = None
+
+
+class TierRef(Model):
+    provider_id: ProviderId
+    model: Annotated[str, Field(min_length=1, max_length=200)]
+
+
+class TierRoute(Model):
+    provider_id: ProviderId
+    model: Annotated[str, Field(min_length=1, max_length=200)]
+    fallbacks: Annotated[list[TierRef], Field(max_length=3)]
+
+
+class TierMap(Model):
+    fast: TierRoute
+    standard: TierRoute
+    deep: TierRoute
+
+
+class Limits(Model):
+    max_concurrency: Annotated[int, Field(ge=1, le=20)] = 5
+    daily_token_budget: Annotated[int, Field(ge=0)] = 0
+    max_runs: Annotated[int, Field(ge=1, le=5)] = 2
+
+
+class Search(Model):
+    backend: SearchBackend
+    has_key: bool
+    key_last4: Annotated[str, Field(min_length=1, max_length=4)] | None = None
+
+
+class SettingsSource(Model):
+    providers: SettingSource
+    tiers: SettingSource
+    limits: SettingSource
+    search: SettingSource
+
+
+class Settings(Model):
+    providers: Annotated[list[Provider], Field(max_length=10)]
+    tiers: TierMap
+    limits: Limits
+    search: Search
+    source: SettingsSource
+
+
+class _WriteWithKey(Model):
+    """Write models hold apiKey as SecretStr. dump() omits it unless reveal_key=True."""
+
+    api_key: WriteKey | None = None
+
+    def dump(self, reveal_key: bool = False) -> dict[str, Any]:  # type: ignore[override]
+        out = self.model_dump(mode="json", by_alias=True, exclude_none=True, exclude={"api_key"})
+        if reveal_key and self.api_key is not None:
+            out["apiKey"] = self.api_key.get_secret_value()
+        return out
+
+    def reveal_key(self) -> str | None:
+        return self.api_key.get_secret_value() if self.api_key is not None else None
+
+
+class ProviderWrite(_WriteWithKey):
+    id: ProviderId
+    name: Annotated[str, Field(min_length=1, max_length=80)]
+    protocol: Protocol
+    base_url: Annotated[
+        str,
+        Field(
+            max_length=300,
+            pattern=BASE_URL_PATTERN,
+        ),
+    ]
+    headers: (
+        Annotated[dict[HeaderName, Annotated[SecretStr, Field(max_length=2048)]], Field(max_length=10)] | None
+    ) = None
+    models: Annotated[list[ModelInfo], Field(max_length=500)] | None = None
+    tool_mode: ToolMode | None = None
+
+    @field_validator("headers")
+    @classmethod
+    def _printable_header_values(cls, v: dict[str, SecretStr] | None) -> dict[str, SecretStr] | None:
+        if v is None:
+            return v
+        lowered = [k.lower() for k in v]
+        if len(set(lowered)) != len(lowered):
+            raise ValueError("duplicate header names (case-insensitive)")
+        for value in v.values():
+            raw = value.get_secret_value()
+            if not raw or any(not (0x20 <= ord(ch) <= 0x7E) for ch in raw):
+                raise ValueError("header values must be non-empty printable ASCII")
+        return v
+
+    def dump(self, reveal_key: bool = False) -> dict[str, Any]:  # type: ignore[override]
+        out = super().dump(reveal_key)
+        out.pop("headers", None)
+        if self.headers is not None:
+            out["headers"] = {
+                k: (v.get_secret_value() if reveal_key else "**********") for k, v in self.headers.items()
+            }
+        return out
+
+
+class SearchWrite(_WriteWithKey):
+    backend: SearchBackend
+
+
+TierMapWrite = TierMap
+LimitsWrite = Limits
+
+
+class ProviderTestError(Model):
+    code: Literal["auth", "network", "timeout", "protocol", "not_found", "unknown"]
+    message: Annotated[str, Field(max_length=300)]
+
+
+class ProviderTestResult(Model):
+    ok: bool
+    models: Annotated[list[ModelInfo], Field(max_length=500)]
+    latency_ms: Annotated[int, Field(ge=0)]
+    error: ProviderTestError | None = None

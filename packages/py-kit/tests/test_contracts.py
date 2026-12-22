@@ -171,3 +171,198 @@ def test_run_start_request_schema_and_pydantic_agree():
         except ValidationError:
             model_ok = False
         assert schema_ok == model_ok, payload
+
+
+# ---------- settings ----------
+FAKE_KEY = "sk-test-0000000000000000"
+
+
+def settings_errors(name: str, payload):
+    ref = {"$ref": f"{schemas.BASE_URI}settings.schema.json#/$defs/{name}"}
+    v = Draft202012Validator(ref, registry=schemas._registry())
+    return [e.message for e in v.iter_errors(payload)]
+
+
+def _route(**kw):
+    return {"providerId": "anthropic", "model": "m1", "fallbacks": [], **kw}
+
+
+def _tiers():
+    deep = _route(fallbacks=[{"providerId": "openai", "model": "m2"}])
+    return {"fast": _route(), "standard": _route(), "deep": deep}
+
+
+def _provider(**kw):
+    base = {"id": "my-proxy", "name": "Proxy", "protocol": "openai", "baseUrl": "https://example.com/v1",
+            "hasKey": True, "keyLast4": "0000", "headers": ["X-Org"],
+            "models": [{"id": "m1", "tools": "native", "streaming": True, "priceIn": 1.5, "priceOut": 3}],
+            "toolMode": "auto", "status": {"ok": True, "checkedAt": "2026-01-01T00:00:00.000Z"}}
+    return {**base, **kw}
+
+
+def _settings(**kw):
+    base = {"providers": [_provider()], "tiers": _tiers(),
+            "limits": {"maxConcurrency": 5, "dailyTokenBudget": 0, "maxRuns": 2},
+            "search": {"backend": "native", "hasKey": False},
+            "source": {"providers": "saved", "tiers": "env", "limits": "default", "search": "default"}}
+    return {**base, **kw}
+
+
+def _w(**kw):
+    base = {"id": "my-proxy", "name": "Proxy", "protocol": "openai", "baseUrl": "https://example.com/v1"}
+    return {**base, **kw}
+
+
+def _agree(name, model, cases):
+    from pydantic import ValidationError
+
+    for payload in cases:
+        schema_ok = settings_errors(name, payload) == []
+        try:
+            model.model_validate(payload)
+            model_ok = True
+        except ValidationError:
+            model_ok = False
+        assert schema_ok == model_ok, (name, payload)
+
+
+def test_settings_defs_schema_and_pydantic_agree():
+    from mye_kit.contracts import (
+        Limits,
+        ModelInfo,
+        Provider,
+        ProviderTestResult,
+        ProviderWrite,
+        Search,
+        SearchWrite,
+        Settings,
+        TierMap,
+    )
+
+    _agree("ModelInfo", ModelInfo, [
+        {"id": "m", "tools": "json", "streaming": False}, {"id": "m", "tools": "x", "streaming": False},
+        {"id": "m", "tools": "json", "streaming": False, "priceIn": -1},
+        {"id": "m", "tools": "json"}, {"id": "m", "tools": "json", "streaming": True, "extra": 1},
+    ])
+    _agree("Provider", Provider, [
+        _provider(), _provider(protocol="grpc"), _provider(apiKey=FAKE_KEY),
+        _provider(headers={"X-Org": "v"}),
+        _provider(id="X"), _provider(hasKey=None), _provider(keyLast4="12345"),
+        _provider(status={"ok": True}),
+    ])
+    _agree("TierMap", TierMap, [
+        _tiers(), {**_tiers(), "extra": _route()}, {"fast": _route()},
+        {**_tiers(), "fast": _route(fallbacks=[{"providerId": "ab", "model": "m"}] * 4)},
+        {**_tiers(), "fast": {"providerId": "anthropic", "model": "m"}},
+    ])
+    _agree("Limits", Limits, [
+        {"maxConcurrency": 5, "dailyTokenBudget": 0, "maxRuns": 2},
+        {"maxConcurrency": 0, "dailyTokenBudget": 0, "maxRuns": 2},
+        {"maxConcurrency": 21, "dailyTokenBudget": 0, "maxRuns": 2},
+        {"maxConcurrency": 5, "dailyTokenBudget": -1, "maxRuns": 2},
+        {"maxConcurrency": 5, "dailyTokenBudget": 0, "maxRuns": 6},
+    ])
+    _agree("Search", Search, [
+        {"backend": "brave", "hasKey": True, "keyLast4": "0000"}, {"backend": "bing", "hasKey": True},
+        {"backend": "off", "hasKey": False, "apiKey": FAKE_KEY},
+    ])
+    _agree("Settings", Settings, [
+        _settings(), _settings(source={"providers": "saved"}), _settings(apiKey=FAKE_KEY),
+        _settings(providers=[_provider()] * 11), _settings(providers=[_provider(apiKey=FAKE_KEY)]),
+    ])
+    _agree("ProviderWrite", ProviderWrite, [
+        _w(), _w(apiKey=FAKE_KEY), _w(apiKey="short"), _w(apiKey="x" * 513), _w(id="A"), _w(id="a"),
+        _w(baseUrl="http://example.com"), _w(baseUrl="http://localhost:11434/v1"),
+        _w(baseUrl="http://127.0.0.1:8080"), _w(baseUrl="http://localhost.evil.com"),
+        _w(baseUrl="ftp://example.com"), _w(baseUrl="https://"),
+        _w(headers={"X-Org": "v"}), _w(headers={"bad name": "v"}),
+        _w(headers={f"H{i}": "v" for i in range(11)}), _w(headers={"X-Org": 1}),
+        _w(toolMode="json", models=[{"id": "m", "tools": "json", "streaming": True}]),
+        _w(toolMode="weird"), _w(key=FAKE_KEY),
+    ])
+    _agree("SearchWrite", SearchWrite, [
+        {"backend": "tavily", "apiKey": FAKE_KEY}, {"backend": "tavily", "apiKey": "short"},
+        {"apiKey": FAKE_KEY},
+        {"backend": "native"},
+    ])
+    _agree("ProviderTestResult", ProviderTestResult, [
+        {"ok": True, "models": [], "latencyMs": 12},
+        {"ok": False, "models": [], "latencyMs": 1, "error": {"code": "auth", "message": "bad key"}},
+        {"ok": False, "models": [], "latencyMs": 1, "error": {"code": "weird", "message": "x"}},
+        {"ok": False, "models": [], "latencyMs": 1, "error": {"code": "auth", "message": "x" * 301}},
+        {"ok": True, "models": [], "latencyMs": -1}, {"ok": True, "models": []},
+    ])
+    _agree("TierMapWrite", TierMap, [_tiers(), {"fast": _route()}])
+    _agree("LimitsWrite", Limits, [{"maxConcurrency": 5, "dailyTokenBudget": 0, "maxRuns": 2},
+                                   {"maxConcurrency": 0, "dailyTokenBudget": 0, "maxRuns": 2}])
+
+
+def test_provider_write_never_shows_key_unless_revealed():
+    from mye_kit.contracts import ProviderWrite, SearchWrite
+
+    pw = ProviderWrite.model_validate(_w(apiKey=FAKE_KEY, headers={"X-Org": "hdr-secret-value"}))
+    for text in (repr(pw), str(pw), str(pw.model_dump(mode="json")), str(pw.model_dump()),
+                 pw.model_dump_json(), str(pw.dump())):
+        assert FAKE_KEY not in text and "hdr-secret-value" not in text
+    assert "apiKey" not in pw.dump()
+    assert pw.dump(reveal_key=True)["apiKey"] == FAKE_KEY
+    assert pw.reveal_key() == FAKE_KEY
+    assert settings_errors("ProviderWrite", pw.dump(reveal_key=True)) == []
+    assert settings_errors("ProviderWrite", pw.dump()) == []
+    sw = SearchWrite.model_validate({"backend": "brave", "apiKey": FAKE_KEY})
+    assert FAKE_KEY not in repr(sw) and FAKE_KEY not in str(sw.dump())
+    assert sw.dump(reveal_key=True)["apiKey"] == FAKE_KEY
+
+
+def test_read_models_have_no_key_field():
+    from mye_kit.contracts import Provider, Search, Settings
+
+    for m in (Provider, Search, Settings):
+        assert not {n for n in m.model_fields if "key" in n and n not in ("key_last4", "has_key")}, m
+
+
+def test_run_error_cancelled_validates():
+    bus = LocalBus()
+    bus.publish("r1", "run.error", code="cancelled", message="Run cancelled by user")
+    assert schemas.errors("events", bus.events[0]) == []
+    st = RunStatus(run_id="r1", idea_id="shiftplate", state="error", started_at="2026-01-01T00:00:00.000Z",
+                   error={"code": "cancelled", "message": "cancelled"})
+    assert def_errors("RunStatus", st.dump()) == []
+    assert schemas.errors("events", dict(bus.events[0], code="nope"))
+
+
+def test_settings_review_hardening_agrees_and_never_leaks_keys():
+    from mye_kit.contracts import Limits, Provider, ProviderWrite
+    from pydantic import ValidationError
+
+    fake = "sk-test-0000000000000000"
+    _agree("ProviderWrite", ProviderWrite, [
+        _w(baseUrl="https://user:pw@example.com/v1"),       # credentials in the authority
+        _w(baseUrl="https://evil.com@good.com"),
+        _w(baseUrl="http://[::1]:8080/v1"),                  # loopback v6 allowed
+        _w(baseUrl="http://localhost@evil.com"),
+        _w(baseUrl="https://example.com"),
+        _w(headers={"X-Org": "line\r\nInjected: 1"}),        # CR/LF
+        _w(headers={"X-Org": ""}),
+        _w(headers={"X-Org": "acme"}),
+    ])
+    _agree("Provider", Provider, [_provider(baseUrl="https://u:p@example.com"), _provider()])
+    _agree("Limits", Limits, [{}, {"maxConcurrency": 3}, {"maxConcurrency": 0}])
+    assert Limits.model_validate({}).max_concurrency == 5
+
+    # duplicate header names (case-insensitive) are refused
+    try:
+        ProviderWrite.model_validate(_w(headers={"X-Org": "a", "x-org": "b"}))
+        raise AssertionError("duplicate header names accepted")
+    except ValidationError:
+        pass
+
+    # validation errors never carry the rejected input
+    for bad in (_w(apiKey="qzqzq"), _w(apiKey=fake, baseUrl="ftp://x"), {**_w(), "apikey": fake}):
+        try:
+            ProviderWrite.model_validate(bad)
+            raise AssertionError("invalid payload accepted")
+        except ValidationError as e:
+            # str() hides inputs; errors() and json() need include_input=False
+            for text in (str(e), repr(e.errors(include_input=False)), e.json(include_input=False)):
+                assert fake not in text and "qzqzq" not in text

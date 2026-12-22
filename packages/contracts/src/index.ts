@@ -19,6 +19,20 @@ export type {
   RejectedPatch,
   InternalEventBatch,
 } from "../gen/ts/runs.js";
+export type {
+  Provider,
+  ModelInfo,
+  TierMap,
+  TierRoute,
+  TierRef,
+  Limits,
+  Search,
+  Settings,
+  ProviderWrite,
+  SearchWrite,
+  ProviderTestResult,
+} from "../gen/ts/settings.js";
+export type { TierMap as TierMapWrite, Limits as LimitsWrite } from "../gen/ts/settings.js";
 export type { UiAction } from "../gen/ts/ui-action.js";
 export type { BuilderGraph, Node as GraphNode, Edge as GraphEdge, NodeType, Tier } from "../gen/ts/graph.js";
 export type { PersonaSpec } from "../gen/ts/persona.js";
