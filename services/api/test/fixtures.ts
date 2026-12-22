@@ -1,5 +1,5 @@
 import type { Report, ReportPatch } from "@mye/contracts";
-import type { EngineClient } from "../src/engine.js";
+import { EngineError, type EngineClient } from "../src/engine.js";
 
 export const report1: Report = {
   ideaId: "shiftplate",
@@ -35,7 +35,17 @@ export const fakeEngine: EngineClient = {
     const next: Report = structuredClone(r);
     for (const op of p.ops) {
       if (op.op === "addFinding") next.findings.push(op.finding);
-      if (op.op === "setAssumption") next.assumptions.forEach((a) => a.id === op.assumptionId && (a.status = op.status));
+      if (op.op === "setThesis") next.thesis = op.thesis;
+      if (op.op === "setAssumption") {
+        const existing = next.assumptions.find((a) => a.id === op.assumptionId);
+        if (existing) {
+          existing.status = op.status;
+          if (op.text !== undefined) existing.text = op.text;
+        } else {
+          if (op.text === undefined) throw new EngineError("validation", `setAssumption ${op.assumptionId}: text required to create`);
+          next.assumptions.push({ id: op.assumptionId, text: op.text, status: op.status });
+        }
+      }
       if (op.op === "adjustScore") next.dimensions.forEach((d) => d.key === op.dimension && (d.score += op.delta));
     }
     const changed = next.dimensions.filter((d, i) => d.score !== r.dimensions[i]?.score).map((d) => d.key);

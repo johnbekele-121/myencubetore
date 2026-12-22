@@ -5,7 +5,7 @@
 
 use std::collections::BTreeSet;
 
-use contracts_types::{Dimension, Grounding, Op, Report, ReportPatch};
+use contracts_types::{Assumption, Dimension, Grounding, Op, Report, ReportPatch};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -56,6 +56,8 @@ pub struct Diff {
     pub removed_findings: Vec<String>,
 }
 
+const MIN_THESIS: usize = 10;
+
 #[derive(Debug, Error, PartialEq)]
 pub enum PatchError {
     #[error("patch targets idea {got}, report is {expected}")]
@@ -80,6 +82,8 @@ pub enum PatchError {
     UnknownFinding(String),
     #[error("unknown assumption {0}")]
     UnknownAssumption(String),
+    #[error("thesis must be at least {MIN_THESIS} characters")]
+    ThesisTooShort,
 }
 
 impl PatchError {
@@ -93,6 +97,7 @@ impl PatchError {
             Self::MissingEvidence | Self::Ungrounded(..) | Self::UnknownSource(..) => "ungrounded",
             Self::Duplicate(_) => "duplicate",
             Self::UnknownFinding(_) | Self::UnknownAssumption(_) => "unknown_target",
+            Self::ThesisTooShort => "invalid",
         }
     }
 }
@@ -176,13 +181,31 @@ pub fn apply_patch(report: &Report, patch: &ReportPatch) -> Result<(Report, Diff
             Op::SetAssumption {
                 assumption_id,
                 status,
+                text,
             } => {
-                let a = r
-                    .assumptions
-                    .iter_mut()
-                    .find(|a| &a.id == assumption_id)
-                    .ok_or_else(|| PatchError::UnknownAssumption(assumption_id.clone()))?;
-                a.status = *status;
+                if let Some(a) = r.assumptions.iter_mut().find(|a| &a.id == assumption_id) {
+                    a.status = *status;
+                    if let Some(t) = text {
+                        a.text = t.clone();
+                    }
+                } else {
+                    // Creating needs text; reported as an unknown target.
+                    let t = text
+                        .clone()
+                        .ok_or_else(|| PatchError::UnknownAssumption(assumption_id.clone()))?;
+                    r.assumptions.push(Assumption {
+                        id: assumption_id.clone(),
+                        text: t,
+                        status: *status,
+                        tested_by: Vec::new(),
+                    });
+                }
+            }
+            Op::SetThesis { thesis } => {
+                if thesis.trim().chars().count() < MIN_THESIS {
+                    return Err(PatchError::ThesisTooShort);
+                }
+                r.thesis = thesis.clone();
             }
             Op::SetScore {
                 dimension,
@@ -358,6 +381,46 @@ mod tests {
         let mut stale = patch(json!([{"op":"setAssumption","assumptionId":"A4","status":"pass"}]));
         stale.base_version = 0;
         assert_eq!(apply_patch(&base, &stale).unwrap_err().code(), "stale");
+    }
+
+    #[test]
+    fn assumption_create_update_and_thesis() {
+        let base = shiftplate();
+        let (r, d) = apply_patch(
+            &base,
+            &patch(json!([
+                {"op":"setAssumption","assumptionId":"A4","status":"pass","text":"Reworded"},
+                {"op":"setAssumption","assumptionId":"A5","status":"open","text":"New one"},
+                {"op":"setThesis","thesis":"A brand new thesis."}
+            ])),
+        )
+        .unwrap();
+        assert_eq!(r.assumptions.len(), base.assumptions.len() + 1);
+        assert_eq!(r.assumptions[0].text, "Reworded");
+        assert_eq!(r.assumptions[0].status, AssumptionStatus::Pass);
+        assert_eq!(r.assumptions.last().unwrap().id, "A5");
+        assert_eq!(r.thesis, "A brand new thesis.");
+        assert!(d.changed_dims.is_empty());
+        assert_eq!(d.overall_before, d.overall_after);
+
+        // status-only update keeps text
+        let (r, _) = apply_patch(
+            &base,
+            &patch(json!([{"op":"setAssumption","assumptionId":"A4","status":"fail"}])),
+        )
+        .unwrap();
+        assert_eq!(r.assumptions[0].text, base.assumptions[0].text);
+
+        let e = apply_patch(
+            &base,
+            &patch(json!([{"op":"setAssumption","assumptionId":"A5","status":"open"}])),
+        )
+        .unwrap_err();
+        assert_eq!(e.code(), "unknown_target");
+        let e =
+            apply_patch(&base, &patch(json!([{"op":"setThesis","thesis":"short"}]))).unwrap_err();
+        assert_eq!(e, PatchError::ThesisTooShort);
+        assert_eq!(e.code(), "invalid");
     }
 
     /// Property: adjustScore never leaves 0..=10 and overall stays inside the min/max dimension score.

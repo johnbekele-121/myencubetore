@@ -2,69 +2,99 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+import asyncio
+from collections.abc import AsyncIterator
 from typing import Any
 
+from .llm.types import (
+    ChatRequest,
+    ChatResponse,
+    Done,
+    StreamEvent,
+    TextBlock,
+    TextDelta,
+    ToolCall,
+    ToolCallReady,
+    Usage,
+)
+from .personas import load_all
 
-@dataclass
-class Block:
-    type: str
-    text: str = ""
-    id: str = ""
-    name: str = ""
-    input: dict[str, Any] = field(default_factory=dict)
-
-
-@dataclass
-class FakeUsage:
-    input_tokens: int = 100
-    output_tokens: int = 50
-
-
-@dataclass
-class FakeResponse:
-    content: list[Block]
-    stop_reason: str
-    usage: FakeUsage = field(default_factory=FakeUsage)
+Step = dict[str, Any]
 
 
-class ScriptedModel:
-    """Replays a script: each step is {"tool_use": {name, input}} | {"tools": [...]} | {"text": "..."}."""
+class FakeProvider:
+    """Provider-neutral scripted model. Stateless: the step is the count of assistant messages so far."""
 
-    def __init__(self, script: list[dict[str, Any]]) -> None:
-        self.script, self.i, self.requests = script, 0, []
-        self.messages = self
+    def __init__(self, scripts: dict[str, list[Step]] | None = None, default: list[Step] | None = None, *,
+                 id: str = "fake", latency_s: float = 0.0, chunk_chars: int = 40) -> None:
+        self.id = id
+        self.scripts = scripts or {}
+        self.default = default or [{"text": "ok"}]
+        self.latency_s = latency_s
+        self.chunk_chars = max(1, chunk_chars)
+        self.requests: list[ChatRequest] = []
 
-    def create(self, **kwargs: Any) -> FakeResponse:
-        self.requests.append(kwargs)
-        step = self.script[min(self.i, len(self.script) - 1)]
-        self.i += 1
-        uses = step.get("tools") or ([step["tool_use"]] if "tool_use" in step else [])
-        if uses:
-            blocks = [Block("tool_use", id=f"tu_{self.i}_{n}", name=u["name"], input=u.get("input", {}))
-                      for n, u in enumerate(uses)]
-            if step.get("text"):
-                blocks.insert(0, Block("text", text=step["text"]))
-            return FakeResponse(blocks, "tool_use")
-        return FakeResponse([Block("text", text=step.get("text", ""))], "end_turn")
+    async def stream(self, req: ChatRequest, model: str) -> AsyncIterator[StreamEvent]:
+        self.requests.append(req)
+        persona = req.tags.get("persona", "")
+        script = self.scripts.get(persona) or self.default
+        idx = sum(1 for m in req.messages if m.role == "assistant")
+        idx = min(idx, len(script) - 1)
+        step = script[idx]
+        if self.latency_s:
+            await asyncio.sleep(self.latency_s)
+        text = step.get("text", "")
+        for k in range(0, len(text), self.chunk_chars):
+            yield TextDelta(text[k:k + self.chunk_chars])
+        calls = [ToolCall(f"fake_{persona}_{idx}_{n}", c["name"], dict(c.get("input", {})))
+                 for n, c in enumerate(step.get("tool_calls", []))]
+        for call in calls:
+            yield ToolCallReady(call)
+        content: list[TextBlock | ToolCall] = ([TextBlock(text)] if text else []) + calls
+        yield Done(ChatResponse(content, "tool_use" if calls else "end_turn",
+                                Usage(input_tokens=100, output_tokens=50), model))
+
+    async def list_models(self) -> list[str]:
+        return ["fake-model"]
 
 
-class FakeFactory:
-    def __init__(self, model: Any) -> None:
-        self.model = model
-
-    def anthropic(self, api_key: str | None) -> Any:
-        return self.model
-
-    def bedrock(self, region: str) -> Any:
-        return self.model
+def offline_scripts() -> dict[str, list[Step]]:
+    """Deterministic 3-step script per persona: read the report, propose a valid patch, summarise."""
+    out: dict[str, list[Step]] = {}
+    for pid, persona in load_all().items():
+        spec = persona.spec
+        steps: list[Step] = []
+        if "report_read" in spec.tools:
+            steps.append({"tool_calls": [{"name": "report_read", "input": {"section": "all"}}]})
+        if "propose_patch" in spec.tools:
+            if pid == "intake":
+                ops: list[dict[str, Any]] = [
+                    {"op": "setThesis", "thesis": "A synthetic offline thesis for a generic example idea."}]
+                ops += [{"op": "setAssumption", "assumptionId": f"A{n}", "status": "open",
+                         "text": f"Synthetic offline assumption {n}."} for n in (1, 2, 3)]
+            else:
+                dims: list[str | None] = list(spec.owns) or [None]
+                ops = []
+                for d in dims:
+                    finding: dict[str, Any] = {
+                        "id": f"f-{pid}-{d}" if d else f"f-{pid}", "persona": pid,
+                        "text": f"Synthetic offline finding from {spec.name}.",
+                        "grounding": {"kind": "estimate", "method": "offline fake"}}
+                    if d:
+                        finding["dimension"] = d
+                    ops.append({"op": "addFinding", "finding": finding})
+            steps.append({"tool_calls": [{"name": "propose_patch", "input": {
+                "reason": "offline fake run", "ops": ops}}]})
+        steps.append({"text": f"{spec.name} summary: offline fake run."})
+        out[pid] = steps
+    return out
 
 
 class FakeSearch:
     def __init__(self, results: dict[str, list[dict[str, str]]] | None = None) -> None:
         self.results = results or {}
 
-    def search(self, query: str, max_results: int) -> list[dict[str, str]]:
+    async def search(self, query: str, max_results: int) -> list[dict[str, str]]:
         for k, v in self.results.items():
             if k.lower() in query.lower():
                 return v[:max_results]
@@ -75,7 +105,7 @@ class FakeFetcher:
     def __init__(self, pages: dict[str, dict[str, str]] | None = None) -> None:
         self.pages = pages or {}
 
-    def fetch(self, url: str) -> dict[str, str]:
+    async def fetch(self, url: str) -> dict[str, str]:
         page = self.pages.get(url)
         if page is None:
             raise RuntimeError(f"offline fetcher has no page for {url}")

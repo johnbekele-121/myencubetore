@@ -28,6 +28,8 @@ export type RunEvent = {
       type: "agent.done";
       agentId: string;
       durationMs: number;
+      ok?: boolean;
+      error?: string;
       [k: string]: unknown | undefined;
     }
   | {
@@ -76,6 +78,14 @@ export type RunEvent = {
       tokensIn: number;
       tokensOut: number;
       costUsd: number;
+      /**
+       * Persona ids that failed
+       */
+      failed?: string[];
+      /**
+       * False when any model used has no price
+       */
+      costKnown?: boolean;
       [k: string]: unknown | undefined;
     }
   | {
@@ -154,6 +164,11 @@ export interface ReportPatch {
           op: "setAssumption";
           assumptionId: string;
           status: "open" | "pass" | "fail";
+          text?: string;
+        }
+      | {
+          op: "setThesis";
+          thesis: string;
         }
       | {
           op: "setScore";
@@ -189,6 +204,11 @@ export interface ReportPatch {
           op: "setAssumption";
           assumptionId: string;
           status: "open" | "pass" | "fail";
+          text?: string;
+        }
+      | {
+          op: "setThesis";
+          thesis: string;
         }
       | {
           op: "setScore";

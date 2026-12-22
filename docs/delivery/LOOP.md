@@ -100,6 +100,8 @@ Acceptance: <bullet list copied from the phase doc>
 Tests that must pass: <exact commands>
 Constraints: no vendor SDKs, no AWS/cloud imports, no arithmetic outside engines,
   no secrets in logs/fixtures, async I/O, keep memory bounded (stream, don't buffer).
+  Test credentials must be obviously fake and low-entropy (e.g. sk-test-0000000000,
+  fake-proxy-credential-0000); random-looking strings trip secret scanners.
 Report back: files changed, tests run with results, anything you could not do and why.
 Do not commit.
 ```

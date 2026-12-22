@@ -85,6 +85,8 @@ export function createApp(deps: ApiDeps) {
   app.post("/reports/:ideaId/patches", async (c) => {
     const idea = await ideaOr404(c.get("userId"), c.req.param("ideaId"));
     const patch = await c.req.json<ReportPatch>();
+    const shape = patchShapeViolations(patch);
+    if (shape.length) throw new HTTPException(400, { message: `invalid patch: ${shape.join("; ")}` });
     const result = await applyPatch(idea, patch);
     return c.json(result, 201);
   });
@@ -158,6 +160,18 @@ export function createApp(deps: ApiDeps) {
   }
 
   return app;
+}
+
+/** Edge checks for the text-carrying ops (mirrors patch.schema.json). Create-needs-text is enforced by the engine. */
+function patchShapeViolations(patch: ReportPatch): string[] {
+  const out: string[] = [];
+  for (const op of patch.ops ?? []) {
+    if (op.op === "setThesis" && (typeof op.thesis !== "string" || op.thesis.length < 10)) out.push("setThesis: thesis must be at least 10 characters");
+    if (op.op === "setAssumption" && op.text !== undefined && (typeof op.text !== "string" || op.text.length < 3)) {
+      out.push(`setAssumption ${op.assumptionId}: text must be at least 3 characters`);
+    }
+  }
+  return out;
 }
 
 async function engineOr502<T>(fn: () => Promise<T>): Promise<T> {

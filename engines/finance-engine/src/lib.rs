@@ -34,7 +34,7 @@ fn default_pilot_fee() -> i64 {
     1200
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Path {
     pub name: &'static str,
@@ -43,7 +43,7 @@ pub struct Path {
     pub months: Option<i64>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FinancePlan {
     pub expenses_pln: i64,
