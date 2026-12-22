@@ -329,3 +329,40 @@ def test_run_error_cancelled_validates():
                    error={"code": "cancelled", "message": "cancelled"})
     assert def_errors("RunStatus", st.dump()) == []
     assert schemas.errors("events", dict(bus.events[0], code="nope"))
+
+
+def test_settings_review_hardening_agrees_and_never_leaks_keys():
+    from mye_kit.contracts import Limits, Provider, ProviderWrite
+    from pydantic import ValidationError
+
+    fake = "sk-test-0000000000000000"
+    _agree("ProviderWrite", ProviderWrite, [
+        _w(baseUrl="https://user:pw@example.com/v1"),       # credentials in the authority
+        _w(baseUrl="https://evil.com@good.com"),
+        _w(baseUrl="http://[::1]:8080/v1"),                  # loopback v6 allowed
+        _w(baseUrl="http://localhost@evil.com"),
+        _w(baseUrl="https://example.com"),
+        _w(headers={"X-Org": "line\r\nInjected: 1"}),        # CR/LF
+        _w(headers={"X-Org": ""}),
+        _w(headers={"X-Org": "acme"}),
+    ])
+    _agree("Provider", Provider, [_provider(baseUrl="https://u:p@example.com"), _provider()])
+    _agree("Limits", Limits, [{}, {"maxConcurrency": 3}, {"maxConcurrency": 0}])
+    assert Limits.model_validate({}).max_concurrency == 5
+
+    # duplicate header names (case-insensitive) are refused
+    try:
+        ProviderWrite.model_validate(_w(headers={"X-Org": "a", "x-org": "b"}))
+        raise AssertionError("duplicate header names accepted")
+    except ValidationError:
+        pass
+
+    # validation errors never carry the rejected input
+    for bad in (_w(apiKey="qzqzq"), _w(apiKey=fake, baseUrl="ftp://x"), {**_w(), "apikey": fake}):
+        try:
+            ProviderWrite.model_validate(bad)
+            raise AssertionError("invalid payload accepted")
+        except ValidationError as e:
+            # str() hides inputs; errors() and json() need include_input=False
+            for text in (str(e), repr(e.errors(include_input=False)), e.json(include_input=False)):
+                assert fake not in text and "qzqzq" not in text

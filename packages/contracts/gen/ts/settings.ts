@@ -119,6 +119,8 @@ export interface TierMap {
   deep: TierRoute;
 }
 /**
+ * Missing fields take their defaults.
+ *
  * This interface was referenced by `Settings`'s JSON-Schema
  * via the `definition` "Limits".
  *
@@ -126,12 +128,12 @@ export interface TierMap {
  * via the `definition` "LimitsWrite".
  */
 export interface Limits {
-  maxConcurrency: number;
+  maxConcurrency?: number;
   /**
    * Tokens per day; 0 = unlimited
    */
-  dailyTokenBudget: number;
-  maxRuns: number;
+  dailyTokenBudget?: number;
+  maxRuns?: number;
 }
 /**
  * Read payload. Never contains a key.
@@ -186,9 +188,18 @@ export interface ProviderWrite {
   id: string;
   name: string;
   protocol: Protocol;
+  /**
+   * https, or http only for localhost, 127.0.0.1 or [::1]. No credentials in the URL.
+   */
   baseUrl: string;
+  /**
+   * Write-only. Omit to keep the stored key.
+   */
   apiKey?: string;
   headers?: {
+    /**
+     * Stored as secrets; printable ASCII only (no CR/LF).
+     */
     [k: string]: string | undefined;
   };
   /**
@@ -203,6 +214,9 @@ export interface ProviderWrite {
  */
 export interface SearchWrite {
   backend: SearchBackend;
+  /**
+   * Write-only. Omit to keep the stored key.
+   */
   apiKey?: string;
 }
 /**

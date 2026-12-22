@@ -24,7 +24,9 @@ def utcnow() -> str:
 
 
 class Model(BaseModel):
-    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True, extra="forbid")
+    model_config = ConfigDict(
+        alias_generator=to_camel, populate_by_name=True, extra="forbid", hide_input_in_errors=True
+    )
 
     def dump(self) -> dict[str, Any]:
         return self.model_dump(mode="json", by_alias=True, exclude_none=True)
@@ -361,13 +363,16 @@ class ProviderStatus(Model):
     error: Annotated[str, Field(max_length=300)] | None = None
 
 
+BASE_URL_PATTERN = r"^(https://[^\s/?#@]+([/?#][^\s]*)?|http://(localhost|127\.0\.0\.1|\[::1\])(:[0-9]{1,5})?([/?#][^\s]*)?)$"
+
+
 class Provider(Model):
     """Read model: no key field. Header names only."""
 
     id: ProviderId
     name: Annotated[str, Field(min_length=1, max_length=80)]
     protocol: Protocol
-    base_url: Annotated[str, Field(max_length=300)]
+    base_url: Annotated[str, Field(max_length=300, pattern=BASE_URL_PATTERN)]
     has_key: bool
     key_last4: Annotated[str, Field(min_length=1, max_length=4)] | None = None
     headers: Annotated[list[HeaderName], Field(max_length=10)] | None = None
@@ -443,7 +448,7 @@ class ProviderWrite(_WriteWithKey):
         str,
         Field(
             max_length=300,
-            pattern=r"^(https://[^\s/?#]+[^\s]*|http://(localhost|127\.0\.0\.1)(:[0-9]{1,5})?([/?#][^\s]*)?)$",
+            pattern=BASE_URL_PATTERN,
         ),
     ]
     headers: (
@@ -451,6 +456,20 @@ class ProviderWrite(_WriteWithKey):
     ) = None
     models: Annotated[list[ModelInfo], Field(max_length=500)] | None = None
     tool_mode: ToolMode | None = None
+
+    @field_validator("headers")
+    @classmethod
+    def _printable_header_values(cls, v: dict[str, SecretStr] | None) -> dict[str, SecretStr] | None:
+        if v is None:
+            return v
+        lowered = [k.lower() for k in v]
+        if len(set(lowered)) != len(lowered):
+            raise ValueError("duplicate header names (case-insensitive)")
+        for value in v.values():
+            raw = value.get_secret_value()
+            if not raw or any(not (0x20 <= ord(ch) <= 0x7E) for ch in raw):
+                raise ValueError("header values must be non-empty printable ASCII")
+        return v
 
     def dump(self, reveal_key: bool = False) -> dict[str, Any]:  # type: ignore[override]
         out = super().dump(reveal_key)
