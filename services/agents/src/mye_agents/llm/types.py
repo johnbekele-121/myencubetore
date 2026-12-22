@@ -78,6 +78,9 @@ class ChatRequest:
     # Hint: the system prompt and tool list are a stable prefix shared across agents. Adapters that
     # support explicit prompt caching (Anthropic cache_control) mark it; others ignore the hint.
     cache_prefix: bool = True
+    # Opaque caller tags (e.g. {"persona": "market", "run": "r_1"}) for logs, metrics and fakes.
+    # Adapters never send them to the provider.
+    tags: dict[str, str] = field(default_factory=dict)
 
 
 # ---------- responses ----------
