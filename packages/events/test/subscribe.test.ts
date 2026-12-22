@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { RunEvent } from "@mye/contracts";
 import { Sequencer } from "../src/publisher.js";
-import { subscribeRun } from "../src/subscribe.js";
-import { validateRunEvent, validateRunStart } from "../src/validate.js";
+import { API_SEQ_BASE, subscribeRun } from "../src/subscribe.js";
+import * as index from "../src/index.js";
+import { validateRunEvent, validateRunStart } from "@mye/events/validate";
 
 const ev = (seq: number, type = "text.delta"): RunEvent =>
   (type === "run.done"
@@ -58,6 +59,94 @@ describe("subscribeRun", () => {
     }) as unknown as typeof fetch;
     await subscribeRun("http://x", "r1", { fetch: f, afterSeq: 7, signal: ac.signal, onEvent: () => {} });
     expect(seen).toEqual(["7"]);
+  });
+});
+
+const verEv = (v: number) =>
+  ({ runId: "r1", seq: API_SEQ_BASE + v, ts: "2026-12-22T00:00:00Z", type: "report.version.created", agentId: "api", text: "v" }) as unknown as RunEvent;
+
+describe("gaps and lanes", () => {
+  it("gap at 5 then terminal at 8: delivers all, terminal last, finishes without reconnect", async () => {
+    let calls = 0;
+    const f = (async () => (calls++, streamOf([[0, 1, 2, 3, 4, 6, 7].map((n) => frame(ev(n))).join("") + frame(ev(8, "run.done"))]))) as typeof fetch;
+    const got: number[] = [];
+    await subscribeRun("http://x", "r1", { fetch: f, retryMinMs: 1, onEvent: (e) => got.push(e.seq) });
+    expect(got).toEqual([0, 1, 2, 3, 4, 6, 7, 8]);
+    expect(calls).toBe(1);
+  });
+
+  it("skips a head gap after the timeout", async () => {
+    const f = (async (_u: string, init?: RequestInit) => {
+      const enc = new TextEncoder();
+      let sent = false;
+      return new Response(
+        new ReadableStream<Uint8Array>({
+          pull(c) {
+            if (!sent) {
+              sent = true;
+              c.enqueue(enc.encode(frame(ev(0)) + frame(ev(2))));
+            } else
+              return new Promise<void>((res) => {
+                init?.signal?.addEventListener("abort", () => (c.close(), res()), { once: true });
+              });
+          },
+        }),
+      );
+    }) as unknown as typeof fetch;
+    const ac = new AbortController();
+    const got: number[] = [];
+    await subscribeRun("http://x", "r1", {
+      fetch: f,
+      gapTimeoutMs: 20,
+      signal: ac.signal,
+      onEvent: (e) => {
+        got.push(e.seq);
+        if (e.seq === 2) ac.abort();
+      },
+    });
+    expect(got).toEqual([0, 2]);
+  });
+
+  it("delivers api-lane events immediately and deduped", async () => {
+    const f = (async () => streamOf([frame(ev(0)) + frame(verEv(1)) + frame(verEv(1)) + frame(ev(2)) + frame(ev(3, "run.done"))])) as typeof fetch;
+    const got: number[] = [];
+    await subscribeRun("http://x", "r1", { fetch: f, onEvent: (e) => got.push(e.seq) });
+    expect(got).toEqual([0, API_SEQ_BASE + 1, 2, 3]);
+  });
+
+  it("api-lane event arriving while run lane has a gap is not held", async () => {
+    const f = (async () => streamOf([frame(ev(0)) + frame(ev(2)) + frame(verEv(1)) + frame(ev(3, "run.done"))])) as typeof fetch;
+    const got: number[] = [];
+    await subscribeRun("http://x", "r1", { fetch: f, onEvent: (e) => got.push(e.seq) });
+    expect(got).toEqual([0, API_SEQ_BASE + 1, 2, 3]);
+  });
+
+  it("replay chunk with run.done followed by a version event delivers both", async () => {
+    const f = (async () => streamOf([frame(ev(0)) + frame(ev(1, "run.done")) + frame(verEv(1))])) as typeof fetch;
+    const got: number[] = [];
+    await subscribeRun("http://x", "r1", { fetch: f, onEvent: (e) => got.push(e.seq) });
+    expect(got).toEqual([0, 1, API_SEQ_BASE + 1]);
+  });
+
+  it("resumes from the highest delivered run-lane seq, ignoring api lane", async () => {
+    const seen: (string | undefined)[] = [];
+    let n = 0;
+    const f = (async (_u: string, init?: RequestInit) => {
+      seen.push((init?.headers as Record<string, string>)["last-event-id"]);
+      return n++ === 0
+        ? streamOf([frame(ev(0)) + frame(ev(1)) + frame(verEv(1)) + frame(ev(3))], "error")
+        : streamOf([frame(ev(3)) + frame(ev(4, "run.done"))]);
+    }) as unknown as typeof fetch;
+    const got: number[] = [];
+    await subscribeRun("http://x", "r1", { fetch: f, retryMinMs: 1, gapTimeoutMs: 5, onEvent: (e) => got.push(e.seq) });
+    expect(seen[0]).toBeUndefined();
+    expect(seen[1]).toBe("1");
+    expect(got).toEqual([0, 1, API_SEQ_BASE + 1, 3, 4]);
+  });
+
+  it("index no longer exports validators", () => {
+    expect("validateRunEvent" in index).toBe(false);
+    expect(typeof index.API_SEQ_BASE).toBe("number");
   });
 });
 

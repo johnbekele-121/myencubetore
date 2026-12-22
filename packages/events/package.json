@@ -8,6 +8,11 @@
       "types": "./src/index.ts",
       "source": "./src/index.ts",
       "default": "./dist/src/index.js"
+    },
+    "./validate": {
+      "types": "./src/validate.ts",
+      "source": "./src/validate.ts",
+      "default": "./dist/src/validate.js"
     }
   },
   "scripts": {

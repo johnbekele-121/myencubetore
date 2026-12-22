@@ -12,7 +12,12 @@ await subscribeRun("http://127.0.0.1:4500", runId, {
 });
 ```
 
-`subscribeRun` uses `fetch` plus a small SSE parser (Node >= 22 and browsers). It reconnects with `Last-Event-ID` set to the last contiguously delivered seq, and resolves after `run.done` / `run.error` has been delivered. A persistent gap is skipped after 64 buffered events or at the end of the run (`ReorderBuffer`). Unknown event types go to `onUnknown`, never to `onEvent`.
+`subscribeRun` uses `fetch` plus a small SSE parser (Node >= 22 and browsers). Two lanes:
+
+- Run lane (`seq < API_SEQ_BASE`): reordered by `ReorderBuffer`, duplicates dropped. A gap at the head is skipped after `gapTimeoutMs` (default 2000 ms), after `maxBuffered` events, or when `run.done` / `run.error` arrives (the buffer is flushed in seq order, gaps skipped, terminal last). Permanent gaps are normal (the Python publisher may drop `text.delta` after assigning a seq).
+- API lane (`seq >= API_SEQ_BASE = 1_000_000`, e.g. `report.version.created` from the api): delivered immediately in arrival order, deduped by seq, never counted for contiguity or used for resume.
+
+It reconnects with `Last-Event-ID` set to the highest delivered run-lane seq and resolves after `run.done` / `run.error` has been delivered. A received chunk is always processed in full, so API-lane events that follow the terminal event in a replay are delivered. Unknown event types go to `onUnknown`, never to `onEvent`.
 
 ## Exports
 
@@ -21,8 +26,12 @@ await subscribeRun("http://127.0.0.1:4500", runId, {
 | `subscribeRun(baseUrl, runId, opts)` | SSE client with reconnect and seq reordering |
 | `SseParser` | incremental SSE parser |
 | `ReorderBuffer` | in-order delivery, duplicate drop, gap skipping |
+| `API_SEQ_BASE` | seq offset of api-emitted events (separate lane) |
 | `Sequencer`, `Publisher` | stamp `seq` / `ts`; the interface the api uses to emit its own events (in-process relay) |
-| `validateRunEvent`, `validateRunStart`, `validateEventBatchShape` | Ajv validators for the generated schemas, compiled once |
+
+## Validators (Node only)
+
+`import { validateRunEvent, validateRunStart, validateEventBatchShape } from "@mye/events/validate"`. Ajv validators for the generated schemas, compiled once. They are a separate subpath so browser bundles importing `@mye/events` do not pull in ajv and every schema.
 
 ## SSE protocol (served by `services/api`)
 
