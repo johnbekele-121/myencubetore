@@ -27,11 +27,23 @@ _SECRETS: set[str] = set()
 _SECRETS_LOCK = threading.Lock()
 
 
-def register_secret(value: str) -> None:
-    """Make redact()/redact_obj() mask exact occurrences of a configured secret (ignored if < 8 chars)."""
-    if isinstance(value, str) and len(value) >= 8:
+def register_secret(value: str, *, min_len: int = 8) -> None:
+    """Make redact()/redact_obj() mask exact occurrences of a configured secret.
+
+    Values shorter than `min_len` (default 8) are ignored: masking very short strings would mangle
+    ordinary text. Callers with short but sensitive values (e.g. custom header values) may lower it,
+    but never below 4.
+    """
+    if isinstance(value, str) and len(value) >= max(min_len, 4):
         with _SECRETS_LOCK:
             _SECRETS.add(value)
+
+
+def unregister_secret(value: str) -> None:
+    """Stop masking an exact value (e.g. after the secret was deleted). Unknown values are ignored."""
+    if isinstance(value, str):
+        with _SECRETS_LOCK:
+            _SECRETS.discard(value)
 
 
 def redact(text: str) -> str:
