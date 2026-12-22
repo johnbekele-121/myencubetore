@@ -77,8 +77,10 @@ export async function startPlatform(opts = {}) {
   fs.mkdirSync(path.join(root, ".mye-local"), { recursive: true });
   ensureWasm();
 
+  // opts.baseEnv replaces process.env as the starting point, so callers can strip variables
+  // (e.g. provider keys); opts.env can only add or override.
   const env = {
-    ...process.env,
+    ...(opts.baseEnv ?? process.env),
     ...opts.env,
     MYE_ENV: "local",
     MYE_INTERNAL_TOKEN: crypto.randomBytes(32).toString("hex"),
