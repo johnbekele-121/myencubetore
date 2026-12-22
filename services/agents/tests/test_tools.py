@@ -21,7 +21,7 @@ def bus(tmp_path):
 def ctx(bus):
     return ToolContext(
         run_id="r_1", idea_id="idea-one", user_id="u_example", persona_id="market", base_version=1,
-        publisher=bus, engine=EngineClient(LocalTransport(fake_engine())),
+        owns=("market",), publisher=bus, engine=EngineClient(LocalTransport(fake_engine())),
         search=FakeSearch({"fox": [{"title": "t", "url": "https://x.test/a", "snippet": "s"}]}),
         fetcher=FakeFetcher({"https://x.test/a": PAGE}),
         reports=FakeReports({"sources": []}), graph=FakeGraph())
@@ -64,6 +64,7 @@ async def test_cite_requires_fetch_and_verbatim_quote(ctx):
 
 
 async def test_propose_patch_emits_event_and_accepts_new_ops(ctx, bus):
+    ctx.persona_id, ctx.owns = "intake", ()
     ops = [{"op": "setThesis", "thesis": "A generic synthetic thesis."},
            {"op": "setAssumption", "assumptionId": "A1", "status": "open", "text": "Synthetic assumption."}]
     res = await run_tool("propose_patch", ctx, {"reason": "test", "ops": ops}, ALL)
@@ -94,3 +95,145 @@ def test_tool_specs_neutral():
     specs = tool_specs(get("intake").spec)
     assert all(isinstance(s, ToolSpec) for s in specs)
     assert [s.name for s in specs] == get("intake").spec.tools
+
+
+FINDING = {"id": "f1", "persona": "intake", "text": "A synthetic finding.", "dimension": "market",
+           "grounding": {"kind": "estimate", "method": "synthetic"}}
+
+
+async def propose(ctx, ops):
+    return await run_tool("propose_patch", ctx, {"reason": "test", "ops": ops}, ALL)
+
+
+async def test_cite_whitespace_normalised_and_partial_rejected(ctx):
+    await run_tool("fetch_source", ctx, {"url": "https://x.test/a"}, ALL)
+    base = {"url": "https://x.test/a", "title": "T", "publisher": "P", "kind": "docs"}
+    ok = await run_tool("cite", ctx, {**base, "quote": "The  QUICK\nbrown   fox jumps"}, ALL)
+    assert ok == {"sourceId": 1}
+    # long quote whose first 60 chars match but whose tail does not
+    bad = "The quick brown fox jumps over the lazy dog. And then something invented"
+    with pytest.raises(ToolError, match="verbatim"):
+        await run_tool("cite", ctx, {**base, "quote": bad}, ALL)
+    with pytest.raises(ToolError, match="quote"):
+        await run_tool("cite", ctx, {**base, "quote": "short"}, ALL)
+    with pytest.raises(ToolError, match="quote"):
+        await run_tool("cite", ctx, {**base, "quote": "x" * 1001}, ALL)
+
+
+async def test_url_pattern_and_limits(ctx):
+    with pytest.raises(ToolError, match="url"):
+        await run_tool("fetch_source", ctx, {"url": "file:///etc/passwd"}, ALL)
+    with pytest.raises(ToolError, match="url"):
+        await run_tool("fetch_source", ctx, {"url": "https://x.test/" + "a" * 2048}, ALL)
+    with pytest.raises(ToolError, match="query"):
+        await run_tool("web_search", ctx, {"query": "q" * 301}, ALL)
+    with pytest.raises(ToolError, match="reason"):
+        await run_tool("propose_patch", ctx, {"reason": "r" * 301, "ops": [{"op": "setThesis"}]}, ALL)
+    with pytest.raises(ToolError, match="rubric"):
+        await run_tool("ask_founder", ctx, {"question": "q", "why": "w", "dimension": "d",
+                                            "rubric": ["a", "b", "c", "x" * 201]}, ALL)
+    with pytest.raises(ToolError, match="question"):
+        await run_tool("ask_founder", ctx, {"question": "q" * 601, "why": "w", "dimension": "d",
+                                            "rubric": ["a", "b", "c", "d"]}, ALL)
+
+
+async def test_engine_runs_in_thread(ctx):
+    import threading
+
+    seen = []
+    orig = ctx.engine.call
+
+    def spy(op, payload):
+        seen.append(threading.current_thread())
+        return orig(op, payload)
+
+    ctx.engine.call = spy
+    await run_tool("engine_finance", ctx, {"inputs": {}}, ["engine_finance"])
+    assert seen and seen[0] is not threading.main_thread()
+
+
+async def test_add_finding_forces_persona_and_checks_dimension(ctx):
+    await propose(ctx, [{"op": "addFinding", "finding": FINDING}])
+    assert ctx.patches[0].ops[0].finding.persona == "market"
+    with pytest.raises(ToolError, match="addFinding"):
+        await propose(ctx, [{"op": "addFinding", "finding": {**FINDING, "dimension": "finance"}}])
+    no_dim = {k: v for k, v in FINDING.items() if k != "dimension"}
+    await propose(ctx, [{"op": "addFinding", "finding": no_dim}])
+
+
+async def test_empty_owns_rejects_dimension_bound_ops(ctx):
+    ctx.owns = ()
+    with pytest.raises(ToolError, match="addFinding"):
+        await propose(ctx, [{"op": "addFinding", "finding": FINDING}])
+    with pytest.raises(ToolError, match="setScore"):
+        await propose(ctx, [{"op": "setScore", "dimension": "market", "score": 5}])
+    no_dim = {k: v for k, v in FINDING.items() if k != "dimension"}
+    await propose(ctx, [{"op": "addFinding", "finding": no_dim}])
+
+
+async def test_score_ops_need_owned_dimension(ctx):
+    await propose(ctx, [{"op": "setScore", "dimension": "market", "score": 5},
+                        {"op": "adjustScore", "dimension": "market", "delta": 1, "evidence": "synthetic"}])
+    with pytest.raises(ToolError, match="setScore"):
+        await propose(ctx, [{"op": "setScore", "dimension": "finance", "score": 5}])
+    with pytest.raises(ToolError, match="adjustScore"):
+        await propose(ctx, [{"op": "adjustScore", "dimension": "finance", "delta": 1,
+                             "evidence": "synthetic"}])
+
+
+async def test_remove_finding_only_own(ctx):
+    ctx.reports = FakeReports({"sources": [], "findings": [{"id": "old-mine", "persona": "market"},
+                                                           {"id": "old-other", "persona": "finance"}]})
+    await propose(ctx, [{"op": "removeFinding", "findingId": "old-mine"}])
+    with pytest.raises(ToolError, match="removeFinding"):
+        await propose(ctx, [{"op": "removeFinding", "findingId": "old-other"}])
+    with pytest.raises(ToolError, match="removeFinding"):
+        await propose(ctx, [{"op": "removeFinding", "findingId": "missing"}])
+    # a finding added earlier in the same patch counts as own
+    await propose(ctx, [{"op": "addFinding", "finding": FINDING}, {"op": "removeFinding", "findingId": "f1"}])
+
+
+async def test_thesis_and_assumption_text_intake_only(ctx):
+    with pytest.raises(ToolError, match="setThesis"):
+        await propose(ctx, [{"op": "setThesis", "thesis": "A synthetic thesis text."}])
+    with pytest.raises(ToolError, match="setAssumption"):
+        await propose(ctx, [{"op": "setAssumption", "assumptionId": "A1", "status": "open",
+                             "text": "Synthetic."}])
+    await propose(ctx, [{"op": "setAssumption", "assumptionId": "A1", "status": "pass"}])
+    ctx.persona_id = "intake"
+    ctx.owns = ()
+    await propose(ctx, [{"op": "setThesis", "thesis": "A synthetic thesis text."},
+                        {"op": "setAssumption", "assumptionId": "A1", "status": "open",
+                         "text": "Synthetic."}])
+
+
+async def test_set_scenario_rejected(ctx):
+    scenario = {"market": "PL", "funding": "bootstrapped"}
+    with pytest.raises(ToolError, match="setScenario"):
+        await propose(ctx, [{"op": "setScenario", "scenario": scenario}])
+
+
+async def test_too_many_ops_rejected(ctx):
+    ops = [{"op": "setAssumption", "assumptionId": "A1", "status": "pass"}] * 51
+    with pytest.raises(ToolError, match=r"too many ops \(max 50\)"):
+        await propose(ctx, ops)
+    await propose(ctx, ops[:50])
+
+
+async def test_auto_sources_come_first(ctx):
+    await run_tool("fetch_source", ctx, {"url": "https://x.test/a"}, ALL)
+    await run_tool("cite", ctx, {"url": "https://x.test/a", "title": "T", "publisher": "P", "kind": "docs",
+                                 "quote": "quick brown fox"}, ALL)
+    cited = {**FINDING, "grounding": {"kind": "cited", "sourceIds": [1]}}
+    res = await propose(ctx, [{"op": "addFinding", "finding": cited}])
+    assert res["ops"] == 2
+    assert [o.op for o in ctx.patches[0].ops] == ["addSource", "addFinding"]
+
+
+async def test_patch_event_failure_is_swallowed(ctx):
+    class Broken:
+        def publish(self, *a, **k):
+            raise ConnectionError("down")
+
+    ctx.publisher = Broken()
+    assert (await propose(ctx, [{"op": "setAssumption", "assumptionId": "A1", "status": "pass"}]))["accepted"]

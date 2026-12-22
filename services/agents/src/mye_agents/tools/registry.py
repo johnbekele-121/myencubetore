@@ -58,6 +58,7 @@ class ToolContext:
     patches: list[ReportPatch] = field(default_factory=list)
     questions: list[dict[str, Any]] = field(default_factory=list)
     calls: list[str] = field(default_factory=list)
+    owns: tuple[str, ...] = ()  # dimensions this persona owns (from its spec)
 
 
 Handler = Callable[[ToolContext, dict[str, Any]], Awaitable[dict[str, Any]]]
@@ -106,7 +107,8 @@ async def run_tool(name: str, ctx: ToolContext, args: dict[str, Any], allowed: l
     if "__invalid_json__" in args:
         raise ToolError("arguments were not valid JSON; call the tool again with a JSON object")
     t = REGISTRY[name]
-    validator = jsonschema.Draft202012Validator(t.input_schema)
+    validator = jsonschema.Draft202012Validator(
+        t.input_schema, format_checker=jsonschema.Draft202012Validator.FORMAT_CHECKER)
     if err := next(iter(sorted(validator.iter_errors(args), key=lambda e: list(e.absolute_path))), None):
         where = "/".join(str(p) for p in err.absolute_path) or "(root)"
         raise ToolError(f"invalid arguments at {where}: {err.message[:200]}")
