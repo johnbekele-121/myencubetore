@@ -29,7 +29,24 @@
             "passed": { "type": "boolean" },
             "reasons": { "type": "array", "maxItems": 10, "items": { "type": "string", "maxLength": 300 } }
           }
+        },
+        "artifacts": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": { "prototype": { "$ref": "#/$defs/ArtifactInfo" }, "plan": { "$ref": "#/$defs/ArtifactInfo" } }
         }
+      }
+    },
+    "ArtifactInfo": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["version", "stale"],
+      "description": "Latest saved artefact of a kind and what it was generated from. stale: a newer prototype or report exists than the one it was built on.",
+      "properties": {
+        "version": { "type": "integer", "minimum": 1 },
+        "basedOnPrototype": { "type": "integer", "minimum": 1 },
+        "basedOnReport": { "type": "integer", "minimum": 1 },
+        "stale": { "type": "boolean" }
       }
     },
     "PrototypeSpec": {

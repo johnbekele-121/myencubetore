@@ -8,7 +8,7 @@ type Kind = UiAction["kind"];
 const VIEW_AREAS: ReadonlySet<AnchorArea> = new Set<AnchorArea>(["stage", "tab", "persona", "dim", "kpi", "finding", "flag", "source", "assumption", "graph-node", "coverage", "qa", "qa-input", "verdict", "alt", "feat"]);
 
 /** Buttons that only open, close or preview. */
-const READ_ONLY_BTN = [/^new-idea$/, /^show-change$/, /^edit-score-[A-Za-z0-9_.-]+$/, /^merge-facts$/, /^open-chat$/, /^close-chat$/];
+const READ_ONLY_BTN = [/^new-idea$/, /^show-change$/, /^edit-score-[A-Za-z0-9_.-]+$/, /^merge-facts$/, /^edit-(prototype|plan)$/, /^open-chat$/, /^close-chat$/];
 
 /** Chat's own controls: the executor never acts on them (it must not allow itself, or send a message for you). */
 const REFUSED = new Set(["btn:chat-allow", "btn:chat-skip", "btn:chat-stop-steps", "btn:chat-input", "btn:send-chat", "btn:cancel-chat"]);
@@ -31,6 +31,13 @@ const BTN_LABELS: Record<string, string> = {
   "test-connection": "Test a provider connection",
   "cancel-run": "Cancel the running run",
   "show-change": "Show a diff",
+  "generate-prototype": "Generate the prototype spec (model call)",
+  "generate-plan": "Generate the build plan (model call)",
+  "save-prototype": "Save the prototype spec",
+  "save-plan": "Save the build plan",
+  "move-stage": "Move the idea to the next stage",
+  "export-zip": "Download the launch bundle (zip)",
+  "export-markdown": "Download the launch bundle (markdown)",
   "new-idea": "Open the new-idea form",
 };
 

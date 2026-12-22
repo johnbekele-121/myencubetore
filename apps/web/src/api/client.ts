@@ -13,6 +13,9 @@ import type {
   GraphNode as ContractGraphNode,
   ProfileAgentContext,
   StageState,
+  PrototypeSpec,
+  BuildPlan,
+  LaunchBundle,
   ProfileCoverage,
   ProfileFact,
   ProfileFacts,
@@ -38,7 +41,7 @@ import type {
   TierMap,
 } from "@mye/contracts";
 
-export type { ReportDiff, CoverageRow };
+export type { ReportDiff, CoverageRow, PrototypeSpec, BuildPlan, LaunchBundle, StageState };
 
 /** POST /v1/ideas/:id/answers response. */
 export interface AnswerResult {
@@ -218,6 +221,7 @@ export function createApi(opts: ApiOptions = {}) {
   }
 
   const e = encodeURIComponent;
+  const optional = <T,>(p: Promise<T>): Promise<T | null> => p.catch((err: unknown) => (err instanceof ApiError && err.status === 404 ? null : Promise.reject(err)));
   type Sig = { signal?: AbortSignal };
 
   return {
@@ -228,6 +232,39 @@ export function createApi(opts: ApiOptions = {}) {
       create: (body: { raw: string; id?: string }) => request<Idea>("POST", "/v1/ideas", { body }),
       /** Move to the next stage. Rejects with ApiError 409 (body has overall/gate) when below the gate. */
       setStage: (id: string, to: Stage) => request<StageResult>("POST", `/v1/ideas/${e(id)}/stage`, { body: { to } }),
+    },
+    stages: {
+      /** Current stage and the gate for the next move. */
+      state: (ideaId: string, o: Sig = {}) => request<StageState>("GET", `/v1/ideas/${e(ideaId)}/stage`, o),
+      /** null when nothing is saved yet (404). */
+      prototype: (ideaId: string, o: Sig = {}) => optional(request<PrototypeSpec>("GET", `/v1/ideas/${e(ideaId)}/prototype`, o)),
+      generatePrototype: (ideaId: string) => request<PrototypeSpec>("POST", `/v1/ideas/${e(ideaId)}/prototype`, { body: {} }),
+      savePrototype: (ideaId: string, spec: PrototypeSpec) => request<PrototypeSpec>("PUT", `/v1/ideas/${e(ideaId)}/prototype`, { body: spec }),
+      plan: (ideaId: string, o: Sig = {}) => optional(request<BuildPlan>("GET", `/v1/ideas/${e(ideaId)}/plan`, o)),
+      generatePlan: (ideaId: string) => request<BuildPlan>("POST", `/v1/ideas/${e(ideaId)}/plan`, { body: {} }),
+      savePlan: (ideaId: string, plan: BuildPlan) => request<BuildPlan>("PUT", `/v1/ideas/${e(ideaId)}/plan`, { body: plan }),
+      launch: (ideaId: string, format: LaunchBundle["format"], o: Sig = {}) => request<LaunchBundle>("GET", `/v1/ideas/${e(ideaId)}/launch`, { ...o, query: { format } }),
+      /** The bundle as a Blob plus the server's filename (Content-Disposition), if any. */
+      download: async (ideaId: string, format: LaunchBundle["format"]): Promise<{ blob: Blob; filename?: string }> => {
+        let res: Response;
+        try {
+          res = await doFetch(`${base}/v1/ideas/${e(ideaId)}/launch/export?format=${format}`, { method: "GET" });
+        } catch {
+          throw new ApiError(0, "network error", ["could not reach the server"]);
+        }
+        if (!res.ok) {
+          let parsed: unknown;
+          try {
+            parsed = JSON.parse(await res.text());
+          } catch {
+            parsed = undefined;
+          }
+          throw parseErrorBody(res.status, parsed);
+        }
+        const cd = res.headers.get("content-disposition") ?? "";
+        const m = /filename="?([^";]+)"?/i.exec(cd);
+        return { blob: await res.blob(), ...(m?.[1] ? { filename: m[1] } : {}) };
+      },
     },
     reports: {
       versions: (ideaId: string, o: Sig = {}) => request<VersionSummary[]>("GET", `/v1/reports/${e(ideaId)}/versions`, o),

@@ -280,6 +280,21 @@ describe("plan artefact", () => {
     expect((await json<BuildPlan>(await call("/ideas/shiftplate/plan"))).version).toBe(2);
   });
 
+  it("stage state reports artefact versions, their basis and staleness", async () => {
+    expect((await json<StageState>(await call("/ideas/shiftplate/stage"))).artifacts).toBeUndefined();
+    await post("/ideas/shiftplate/prototype");
+    await post("/ideas/shiftplate/plan");
+    let st = await json<StageState>(await call("/ideas/shiftplate/stage"));
+    expect(st.artifacts).toEqual({
+      prototype: { version: 1, basedOnReport: 1, stale: false },
+      plan: { version: 1, basedOnPrototype: 1, basedOnReport: 1, stale: false },
+    });
+    await post("/ideas/shiftplate/prototype"); // a newer prototype makes the plan stale
+    st = await json<StageState>(await call("/ideas/shiftplate/stage"));
+    expect(st.artifacts?.prototype).toEqual({ version: 2, basedOnReport: 1, stale: false });
+    expect(st.artifacts?.plan?.stale).toBe(true);
+  });
+
   it("PUT keeps the engine's finance block: edits cannot change it", async () => {
     await put("/ideas/shiftplate/prototype", proto());
     await post("/ideas/shiftplate/plan");

@@ -4,7 +4,7 @@ import { anchor, ANCHOR_AREAS, type Anchor, type AnchorArea } from "@mye/contrac
 
 export interface AnchorEntry {
   /** Where it appears (feature or "shell"). */
-  owner: "shell" | "chat" | "workspace" | "desk" | "report" | "versions" | "qa" | "settings" | "profile";
+  owner: "shell" | "chat" | "workspace" | "desk" | "report" | "versions" | "qa" | "stages" | "settings" | "profile";
   /** id (and sub) grammar for humans. */
   shape: string;
   note: string;
@@ -28,6 +28,10 @@ export const ANCHOR_REGISTRY: Partial<Record<AnchorArea, AnchorEntry[]>> = {
     { owner: "report", shape: "btn:edit-score-<key>", note: "try a new score for a dimension (engine preview)" },
     { owner: "profile", shape: "btn:import-profile | btn:merge-facts | btn:merge-submit", note: "import pasted text; open and submit the merge box" },
     { owner: "profile", shape: "btn:confirm-fact:<id> | btn:remove-fact:<id>", note: "fact ids are <prefix>_<hex>; other characters map to -" },
+    { owner: "stages", shape: "btn:generate-prototype | btn:edit-prototype | btn:save-prototype", note: "prototype screen: generate or regenerate (model call), edit mode, save (PUT)" },
+    { owner: "stages", shape: "btn:generate-plan | btn:edit-plan | btn:save-plan", note: "build plan screen: generate or regenerate (model call), edit mode, save (PUT)" },
+    { owner: "stages", shape: "btn:move-stage", note: "move to the next stage (all three stage screens)" },
+    { owner: "stages", shape: "btn:export-zip | btn:export-markdown", note: "download the launch bundle" },
     { owner: "settings", shape: "btn:test-connection:<providerId> | btn:save-settings", note: "settings actions" },
   ],
   qa: [{ owner: "qa", shape: "qa:<questionId>", note: "question card (':' in ids becomes '_')" }],

@@ -51,6 +51,22 @@ export interface StageState {
       | [string, string, string, string, string, string, string, string, string]
       | [string, string, string, string, string, string, string, string, string, string];
   };
+  artifacts?: {
+    prototype?: ArtifactInfo;
+    plan?: ArtifactInfo;
+  };
+}
+/**
+ * Latest saved artefact of a kind and what it was generated from. stale: a newer prototype or report exists than the one it was built on.
+ *
+ * This interface was referenced by `Stages`'s JSON-Schema
+ * via the `definition` "ArtifactInfo".
+ */
+export interface ArtifactInfo {
+  version: number;
+  basedOnPrototype?: number;
+  basedOnReport?: number;
+  stale: boolean;
 }
 /**
  * This interface was referenced by `Stages`'s JSON-Schema

@@ -376,6 +376,13 @@ def test_plan_actions_caps_the_number_of_steps():
         ("btn:remove-fact:f_1a2b3c4d", True, True),
         ("btn:merge-facts", True, False),
         ("btn:merge-submit", True, True),
+        ("btn:generate-prototype", True, True),
+        ("btn:edit-prototype", True, False),
+        ("btn:save-plan", True, True),
+        ("btn:edit-plan", True, False),
+        ("btn:move-stage", True, True),
+        ("btn:export-zip", True, True),
+        ("btn:export-markdown", True, True),
         ("panel:x", False, False),
     ],
 )

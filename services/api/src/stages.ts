@@ -169,7 +169,33 @@ export function registerStageRoutes(app: Hono<StageEnv, any, any>, ctx: StageCtx
         threshold = report.gate ?? DEFAULT_GATE;
       }
     }
-    return { ideaId: idea.id, stage: idea.stage, gate: { ...(overall !== undefined ? { overall } : {}), ...(threshold !== undefined ? { threshold } : {}), passed: b.reasons.length === 0, reasons: b.reasons } } as StageState;
+    const artifacts = artifactInfo(idea);
+    return {
+      ideaId: idea.id,
+      stage: idea.stage,
+      gate: { ...(overall !== undefined ? { overall } : {}), ...(threshold !== undefined ? { threshold } : {}), passed: b.reasons.length === 0, reasons: b.reasons },
+      ...(artifacts ? { artifacts } : {}),
+    } as StageState;
+  }
+
+  /** Latest artefacts and what they were built from; stale when a newer prototype or report exists. */
+  function artifactInfo(idea: Idea): StageState["artifacts"] | undefined {
+    const proto = saved(idea, "prototype");
+    const plan = saved(idea, "plan");
+    if (!proto && !plan) return undefined;
+    const report = idea.currentVersion || undefined;
+    const info = (a: NonNullable<typeof proto>, protoNow?: number) => ({
+      version: a.version,
+      ...(a.basis.prototypeVersion !== undefined ? { basedOnPrototype: a.basis.prototypeVersion } : {}),
+      ...(a.basis.reportVersion !== undefined ? { basedOnReport: a.basis.reportVersion } : {}),
+      stale:
+        (report !== undefined && a.basis.reportVersion !== undefined && a.basis.reportVersion < report) ||
+        (protoNow !== undefined && a.basis.prototypeVersion !== undefined && a.basis.prototypeVersion < protoNow),
+    });
+    return {
+      ...(proto ? { prototype: info(proto) } : {}),
+      ...(plan ? { plan: info(plan, proto?.version) } : {}),
+    };
   }
 
   app.get("/ideas/:id/stage", async (c) => c.json(await stageState(await ctx.ideaOr404(c.get("userId"), c.req.param("id")))));
