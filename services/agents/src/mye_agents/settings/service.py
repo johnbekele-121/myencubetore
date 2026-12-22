@@ -109,6 +109,11 @@ class SettingsService:
         self._lock = threading.RLock()
 
     # ---------- SettingsStore ----------
+    @property
+    def db(self) -> AgentsDb:
+        """The shared AgentsDb (budget and run usage use the same connection)."""
+        return self._db
+
     def subscribe(self, fn: Callable[[str], None]) -> Callable[[], None]:
         """fn(user_id) runs synchronously after a committed change, on the saving thread.
         Returns an unsubscribe function."""

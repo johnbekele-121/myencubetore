@@ -44,6 +44,9 @@ class NoProviderAvailable(RuntimeError):
 class TokenBudget(Protocol):
     def used(self, user_id: str) -> int: ...
     def add(self, user_id: str, tokens: int) -> None: ...
+    def reserve(self, user_id: str, tokens: int, limit: int) -> bool:
+        """Atomically add `tokens` iff the new total stays <= limit."""
+        ...
 
 
 class InMemoryBudget:
@@ -68,7 +71,13 @@ class InMemoryBudget:
     def add(self, user_id: str, tokens: int) -> None:
         today = self._day()
         self._prune(today)
-        self._used[(user_id, today)] += tokens
+        self._used[(user_id, today)] = max(self._used[(user_id, today)] + tokens, 0)
+
+    def reserve(self, user_id: str, tokens: int, limit: int) -> bool:
+        if self.used(user_id) + tokens > limit:  # no await between check and add: atomic on the loop
+            return False
+        self.add(user_id, tokens)
+        return True
 
 
 @dataclass
@@ -215,15 +224,29 @@ class Router:
     ) -> AsyncIterator[StreamEvent]:
         snap = self._snap  # one snapshot for the whole call
         limit = snap.limit
-        if limit > 0 and self._budget.used(user_id) >= limit:
-            raise BudgetExceeded(f"daily token budget of {limit} reached")
         cands = self._candidates(snap, tier)
         if not cands:
             raise NoProviderAvailable(NO_PROVIDER_HINT)
         cap = self._tier_max(tier)
         if cap is not None and req.max_tokens > cap:
             req = dataclasses.replace(req, max_tokens=cap)
+        # Reserve the call's max output tokens atomically (limit 0 = unlimited); reconciled in _record.
+        held = req.max_tokens if limit > 0 else 0
+        if held and not self._budget.reserve(user_id, held, limit):
+            raise BudgetExceeded(f"daily token budget of {limit} reached")
+        try:
+            async for ev in self._attempts(snap, tier, req, cands, user_id, run_id, agent_id, held):
+                if isinstance(ev, Done):
+                    held = 0  # _record settled the reservation
+                yield ev
+        finally:
+            if held:  # call failed or was closed before Done: give the reservation back
+                self._budget.add(user_id, -held)
 
+    async def _attempts(
+        self, snap: _Snapshot, tier: Tier, req: ChatRequest, cands: list[tuple[ProviderConfig, str]],
+        user_id: str, run_id: str, agent_id: str, held: int,
+    ) -> AsyncIterator[StreamEvent]:
         t0 = self._clock()
         last: Exception | None = None
         for cfg, model in cands:
@@ -238,7 +261,7 @@ class Router:
                         if self._clock() - t0 > self._deadline_s:
                             raise ProviderUnavailable("call deadline exceeded")
                         if isinstance(ev, Done):
-                            self._record(snap, cfg, model, ev.response, user_id, run_id, agent_id)
+                            self._record(snap, cfg, model, ev.response, user_id, run_id, agent_id, held)
                         yield ev
                     return
                 except AuthError as e:
@@ -277,7 +300,7 @@ class Router:
 
     def _record(
         self, snap: _Snapshot, cfg: ProviderConfig, model: str, resp: ChatResponse, user_id: str, run_id: str,
-        agent_id: str,
+        agent_id: str, reserved: int = 0,
     ) -> None:
         u = resp.usage
         price = self._price(snap, cfg, model)
@@ -286,7 +309,7 @@ class Router:
             # Upper bound: input_tokens is total prompt tokens, billed here at the full input price even
             # though cached tokens usually cost less.
             cost = (u.input_tokens * price.input + u.output_tokens * price.output) / 1_000_000
-        self._budget.add(user_id, u.total)
+        self._budget.add(user_id, u.total - reserved)
         if run_id not in self._calls:
             while len(self._calls) >= MAX_TRACKED_RUNS:
                 del self._calls[next(iter(self._calls))]  # drop the oldest run
@@ -298,7 +321,7 @@ class Router:
         return RunUsage(
             tokens_in=sum(c.tokens_in for c in calls),
             tokens_out=sum(c.tokens_out for c in calls),
-            cost_usd=round(sum(known), 6),
+            cost_usd=float(round(sum(known), 6)),
             cost_known=len(known) == len(calls),
             calls=calls,
         )

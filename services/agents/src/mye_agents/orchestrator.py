@@ -72,7 +72,8 @@ class _Stop(Exception):
 class Pipeline:
     def __init__(self, *, router: Any, publisher: Any, sink: Any, tools: ToolDeps, max_concurrency: int = 5,
                  loop_factory: Callable[..., Any] | None = None,
-                 personas: dict[str, Persona] | None = None) -> None:
+                 personas: dict[str, Persona] | None = None, usage_store: Any = None) -> None:
+        self.usage_store = usage_store  # budget.RunUsageStore or None; persists per-persona usage at run end
         self.router = router
         self.publisher = publisher
         self.sink = sink
@@ -117,6 +118,10 @@ class Pipeline:
                 pub.publish(req.run_id, "run.error", code="internal", message=message)
             raise
         finally:
+            run_usage = getattr(self.router, "run_usage", None)
+            if self.usage_store is not None and run_usage is not None:
+                with contextlib.suppress(Exception):  # accounting must not fail the run
+                    self.usage_store.record(req.run_id, run_usage(req.run_id))
             forget = getattr(self.router, "forget", None)
             if forget is not None:
                 forget(req.run_id)
