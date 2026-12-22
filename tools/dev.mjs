@@ -74,7 +74,12 @@ export async function startPlatform(opts = {}) {
   const agentsUrl = `http://127.0.0.1:${agentsPort}`;
   const webUrl = `http://127.0.0.1:${ports.web ?? 5173}`;
 
-  fs.mkdirSync(path.join(root, ".mye-local"), { recursive: true });
+  const localDir = path.join(root, ".mye-local");
+  fs.mkdirSync(localDir, { recursive: true, mode: 0o700 });
+  try {
+    const st = fs.statSync(localDir);
+    if (st.uid === process.getuid?.() && (st.mode & 0o077) !== 0) fs.chmodSync(localDir, 0o700);
+  } catch { /* best effort */ }
   ensureWasm();
 
   // opts.baseEnv replaces process.env as the starting point, so callers can strip variables
@@ -93,10 +98,17 @@ export async function startPlatform(opts = {}) {
     ...(opts.dbPath ? { MYE_DB_PATH: opts.dbPath } : {}),
   };
 
+  // The Vite dev server only serves the SPA: it gets a minimal env, never provider keys or the internal token.
+  const webEnv = {};
+  for (const k of ["PATH", "HOME", "NODE_ENV", "TMPDIR", "USER", "SHELL", "LANG", "LC_ALL", "TERM", "CI", "PNPM_HOME", "COREPACK_HOME", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "NODE_OPTIONS"]) {
+    const v = (opts.baseEnv ?? process.env)[k];
+    if (v !== undefined) webEnv[k] = v;
+  }
+
   const specs = [];
   // Vite dev server only in watch mode; `start`/smoke serve the built apps/web/dist from Node.
   if (watch && fs.existsSync(path.join(root, "apps/web/package.json"))) {
-    specs.push({ name: "web", cmd: "pnpm", args: ["--filter", "@mye/web", "dev"], health: webUrl });
+    specs.push({ name: "web", cmd: "pnpm", args: ["--filter", "@mye/web", "dev"], health: webUrl, env: webEnv });
   }
   specs.push({ name: "node", cmd: "pnpm", args: ["--filter", "@mye/api", watch ? "dev" : "start"], health: `${nodeUrl}/v1/chat/health` });
   specs.push({ name: "python", cmd: "uv", args: ["run", "--package", "mye-agents", "python", "-m", "mye_agents.local"], health: `${agentsUrl}/health` });
@@ -116,7 +128,7 @@ export async function startPlatform(opts = {}) {
 
   specs.forEach((s, i) => {
     // detached = own process group, so pnpm/uv grandchildren (tsx, python) die with the group.
-    const proc = spawn(s.cmd, s.args, { cwd: root, env, stdio: ["ignore", "pipe", "pipe"], detached: true });
+    const proc = spawn(s.cmd, s.args, { cwd: root, env: s.env ?? env, stdio: ["ignore", "pipe", "pipe"], detached: true });
     const tag = `\x1b[${COLORS[i % COLORS.length]}m[${s.name}]\x1b[0m `;
     const pipe = (st) => st.on("data", (d) => { if (!quiet) String(d).split("\n").filter(Boolean).forEach((l) => console.log(tag + l)); });
     pipe(proc.stdout);

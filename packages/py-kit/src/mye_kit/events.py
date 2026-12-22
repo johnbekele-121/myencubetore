@@ -18,6 +18,7 @@ from collections import defaultdict
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Protocol
+from urllib.parse import urlparse
 
 import httpx
 
@@ -89,12 +90,28 @@ _BATCH = 500
 _RETRIES = 3
 
 
+LOOPBACK_HOSTS = frozenset({"127.0.0.1", "::1", "localhost"})
+
+
+def loopback_client(timeout: float | httpx.Timeout = 5.0, **kw: Any) -> httpx.AsyncClient:
+    """Client for internal 127.0.0.1 traffic only: never reads HTTP(S)_PROXY / ALL_PROXY / NO_PROXY / netrc,
+    so the internal bearer token cannot be diverted to a proxy."""
+    return httpx.AsyncClient(timeout=timeout, trust_env=False, follow_redirects=False, **kw)
+
+
+def check_loopback_url(url: str) -> None:
+    parsed = urlparse(url)
+    if parsed.scheme != "http" or (parsed.hostname or "") not in LOOPBACK_HOSTS:
+        raise ValueError("internal API url must be http on a loopback host (127.0.0.1, ::1, localhost)")
+
+
 class NodeEventPublisher(_Sequenced):
     """Batches events to `{api_url}/internal/events`. publish() never blocks or raises."""
 
     def __init__(self, api_url: str, token: str, *, flush_interval: float = 0.05, max_queue: int = 5000,
                  client: httpx.AsyncClient | None = None) -> None:
         super().__init__()
+        check_loopback_url(api_url)
         self.url = f"{api_url.rstrip('/')}/internal/events"
         self._token = token
         self.flush_interval = flush_interval
@@ -156,7 +173,7 @@ class NodeEventPublisher(_Sequenced):
         self._flush_lock = asyncio.Lock()
         self._stopping = False
         if self._client is None:
-            self._client = httpx.AsyncClient(timeout=5.0)
+            self._client = loopback_client()
         self._task = asyncio.create_task(self._run())
 
     async def _run(self) -> None:
@@ -175,7 +192,7 @@ class NodeEventPublisher(_Sequenced):
         if self._flush_lock is None:
             self._flush_lock = asyncio.Lock()
         if self._client is None:
-            self._client = httpx.AsyncClient(timeout=5.0)
+            self._client = loopback_client()
         async with self._flush_lock:
             while True:
                 with self._qlock:

@@ -46,12 +46,32 @@ def shared_client() -> httpx.AsyncClient:
     return entry[1]
 
 
+_loopback: dict[int, tuple[asyncio.AbstractEventLoop, httpx.AsyncClient]] = {}
+
+
+def loopback_shared_client() -> httpx.AsyncClient:
+    """Pooled client for the internal API on 127.0.0.1 (trust_env=False: no proxy env, no netrc).
+    Provider traffic uses shared_client() instead."""
+    from mye_kit.events import loopback_client
+
+    key, loop = _loop_key()
+    for k in [k for k, (lp, _) in _loopback.items() if lp.is_closed() or (k == key and lp is not loop)]:
+        _loopback.pop(k, None)
+    entry = _loopback.get(key)
+    if entry is None or entry[1].is_closed:
+        client = loopback_client(httpx.Timeout(30.0))
+        _loopback[key] = (loop, client)
+        return client
+    return entry[1]
+
+
 async def aclose_shared() -> None:
-    """Close the current loop's shared client (CLI shutdown, tests)."""
+    """Close the current loop's shared clients (CLI shutdown, tests)."""
     key, _ = _loop_key()
-    entry = _clients.pop(key, None)
-    if entry is not None and not entry[1].is_closed:
-        await entry[1].aclose()
+    for pool in (_clients, _loopback):
+        entry = pool.pop(key, None)
+        if entry is not None and not entry[1].is_closed:
+            await entry[1].aclose()
 
 
 def _field(line: str) -> tuple[str, str]:

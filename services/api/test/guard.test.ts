@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createServer } from "../src/server.js";
 import { SqliteRepo } from "../src/repo-sqlite.js";
-import { dbPathFromEnv, hardenDbFiles } from "../src/config.js";
+import { agentsUrlFromEnv, dbPathFromEnv, hardenDbFiles } from "../src/config.js";
 import { fakeEngine } from "./fixtures.js";
 
 const TOKEN = "fake-token-0000000000000000000000000000";
@@ -185,6 +185,28 @@ describe("data files", () => {
     } finally {
       if (old === undefined) delete process.env.MYE_DB_PATH;
       else process.env.MYE_DB_PATH = old;
+    }
+  });
+});
+
+describe("MYE_AGENTS_URL", () => {
+  const prev = process.env.MYE_AGENTS_URL;
+  afterEach(() => {
+    if (prev === undefined) delete process.env.MYE_AGENTS_URL;
+    else process.env.MYE_AGENTS_URL = prev;
+  });
+  it("defaults to loopback and accepts loopback http hosts", () => {
+    delete process.env.MYE_AGENTS_URL;
+    expect(agentsUrlFromEnv()).toBe("http://127.0.0.1:4600");
+    for (const u of ["http://127.0.0.1:4601", "http://localhost:4600", "http://[::1]:4600"]) {
+      process.env.MYE_AGENTS_URL = u;
+      expect(agentsUrlFromEnv()).toBe(u);
+    }
+  });
+  it("refuses non-http, non-loopback, credentialed or malformed values", () => {
+    for (const u of ["https://127.0.0.1:4600", "http://example.com:4600", "http://10.0.0.5:4600", "http://user:pw@127.0.0.1:4600", "not a url", "http://127.0.0.1.evil.test"]) {
+      process.env.MYE_AGENTS_URL = u;
+      expect(() => agentsUrlFromEnv(), u).toThrow(/MYE_AGENTS_URL/);
     }
   });
 });

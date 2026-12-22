@@ -170,9 +170,9 @@ class HttpApiSink:
 
     def _http(self) -> httpx.AsyncClient:
         if self._client is None:
-            from mye_agents.llm.http import shared_client
+            from mye_agents.llm.http import loopback_shared_client
 
-            self._client = shared_client()
+            self._client = loopback_shared_client()
         return self._client
 
     async def _send(self, method: str, path: str, body: dict[str, Any] | None = None) -> httpx.Response:

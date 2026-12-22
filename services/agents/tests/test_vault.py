@@ -414,3 +414,16 @@ def test_delete_inside_an_open_transaction(vault, db):
         vault.delete("u1", "provider:p")
         vault.put("u1", "provider:q", "fake-secret-1111111111111111")
     assert vault.names("u1") == ["provider:q"]
+
+
+def test_saved_secrets_are_redacted_right_after_open_without_resolve(db, key_path):
+    from mye_kit.redact import unregister_secret
+
+    secret = "fake-key-0000-saved-secret"  # noqa: S105
+    v1 = Vault(db, MasterKeySource(backend="file", path=key_path)).open()
+    v1.put("u1", "provider:p9", secret)
+    unregister_secret(secret)  # simulate a fresh process: nothing registered yet
+    assert redact(f"x {secret}") == f"x {secret}"
+    Vault(db, MasterKeySource(backend="file", path=key_path)).open()
+    assert redact(f"x {secret}") == "x [REDACTED]"
+    unregister_secret(secret)

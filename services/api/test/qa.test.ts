@@ -105,6 +105,23 @@ describe("POST /v1/ideas/:id/answers", () => {
     expect(latest.report.assumptions[0]!.status).toBe("pass");
   });
 
+  it("rejects ops outside the allow-list (422) and keeps the question answerable", async () => {
+    evaluator.respond = (r) => ({
+      verdict: verdictOf("accepted", r.question.id),
+      patch: {
+        ideaId: "shiftplate",
+        baseVersion: 1,
+        author: { kind: "persona", id: "compliance" },
+        reason: "Founder answer",
+        ops: [{ op: "setThesis", thesis: "A thesis the model smuggled in." }],
+      },
+    });
+    const body = (await (await answer(qid)).json()) as { patchError?: string; version?: number; question: { status: string } };
+    expect(body.patchError).toContain("setThesis");
+    expect(body.version).toBeUndefined();
+    expect(body.question.status).toBe("answered");
+  });
+
   it("maps verdicts to statuses and lets a partial answer be improved", async () => {
     evaluator.respond = (r) => ({ verdict: verdictOf("partial", r.question.id) });
     expect(((await (await answer(qid)).json()) as { question: { status: string } }).question.status).toBe("answered");

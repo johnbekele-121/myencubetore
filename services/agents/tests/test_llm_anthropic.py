@@ -518,3 +518,17 @@ async def test_response_too_large() -> None:
     p, _ = make(ok(body))
     with pytest.raises(ProviderError, match="response too large"):
         await collect(p)
+
+
+async def test_provider_error_text_redacted_in_stream_and_throttle():
+    leak = "sk-ant-api03-ABCDEFGHIJKLMNOP"
+    body = sse(("error", {"type": "error", "error": {"type": "api_error", "message": f"key {leak} bad"}}))
+    p, _ = make(ok(body))
+    with pytest.raises(ProviderError) as ei:
+        await collect(p)
+    assert leak not in str(ei.value) and "[REDACTED]" in str(ei.value)
+    p, _ = make(lambda r: httpx.Response(
+        429, json={"type": "error", "error": {"type": "rate_limit_error", "message": f"slow {leak}"}}))
+    with pytest.raises(ThrottleError) as ei:
+        await collect(p)
+    assert leak not in str(ei.value)

@@ -390,3 +390,12 @@ async def test_response_too_large():
     body = sse(delta(tool_calls=[tc(0, "a", "f", args)]), delta(tool_calls=[tc(0, None, None, args)]))
     with pytest.raises(ProviderError, match="response too large"):
         await events(mk(ok(body)))
+
+
+@pytest.mark.parametrize("kind", ["rate_limit_error", "server_error"])
+async def test_in_stream_error_text_redacted(kind):
+    leak = "sk-proj-ABCDEFGHIJKLMNOPQRSTUV"
+    body = sse(delta("a"), {"error": {"message": f"bad key {leak}", "type": kind}})
+    with pytest.raises(ProviderError) as ei:
+        await events(mk(ok(body)))
+    assert leak not in str(ei.value) and "[REDACTED]" in str(ei.value)

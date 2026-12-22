@@ -70,7 +70,7 @@ CHAT_TOOL_DESCRIPTIONS = {
     "propose_patch": (
         "Suggest a report change to the founder. In chat nothing is applied: your suggestion is shown as "
         "text. ops follow patch.schema.json (addFinding, removeFinding, setAssumption, setThesis, "
-        "setScenario, addSource)."
+        "setScenario)."
     )
 }
 DEFAULT_AGENT = "market"
@@ -198,21 +198,34 @@ ANCHOR_SHAPES: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
     )
 )
 
-# Buttons that only move or preview; every other button, and every answer submit, writes or sends.
+# Mirrors apps/web/src/anchors/writes.ts (anchorWrites). Keep in step with that file.
+# Areas whose elements only show or reveal things; any other area is a write.
+VIEW_AREAS = frozenset({
+    "stage", "tab", "persona", "dim", "kpi", "finding", "flag", "source", "assumption", "graph-node",
+    "coverage", "qa", "qa-input", "verdict", "alt", "feat",
+})
+# Buttons that only open, close or preview (matched against the id segment; a sub segment makes it a write).
 _FREE_BTN = re.compile(
-    r"btn:(new-idea|show-change|merge-facts|open-chat|close-chat|edit-(prototype|plan)|edit-score-[A-Za-z0-9_.-]+)"
+    r"new-idea|show-change|merge-facts|open-chat|close-chat|edit-(prototype|plan)|edit-score-[A-Za-z0-9_.-]+"
 )
+_ANY_ANCHOR = re.compile(r"([a-z-]+):([A-Za-z0-9_.-]+)(?::([A-Za-z0-9_.-]+))?")
+_NAV_KINDS_WRITING = frozenset({"type", "select"})
 
 
 def anchor_in_registry(anchor: str) -> bool:
     return any(rx.fullmatch(anchor) for _label, rx in ANCHOR_SHAPES)
 
 
-def anchor_writes(anchor: str) -> bool:
-    """True when acting on this anchor writes state or sends something outward (needs confirmation)."""
-    if anchor.startswith("qa-submit:"):
+def anchor_writes(anchor: str, kind: str) -> bool:
+    """True when acting on this anchor writes state or sends something outward (needs confirmation).
+    Unknown or malformed anchors, type/select actions and areas outside VIEW_AREAS count as writes."""
+    m = _ANY_ANCHOR.fullmatch(anchor)
+    if m is None or kind in _NAV_KINDS_WRITING:
         return True
-    return anchor.startswith("btn:") and not _FREE_BTN.fullmatch(anchor)
+    area, ident, sub = m.groups()
+    if area == "btn":
+        return sub is not None or not _FREE_BTN.fullmatch(ident)
+    return area not in VIEW_AREAS
 
 
 def plan_actions(raw_steps: Any) -> list[dict[str, Any]]:
@@ -236,7 +249,7 @@ def plan_actions(raw_steps: Any) -> list[dict[str, Any]]:
             continue
         if action.kind == "select" and not action.value:
             continue
-        if anchor_writes(action.anchor):
+        if anchor_writes(action.anchor, action.kind):
             action.requires_confirm = True
         out.append(action.dump())
     return out
