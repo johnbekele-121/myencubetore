@@ -9,6 +9,7 @@ const Desk = lazy(() => import("../features/desk"));
 const Report = lazy(() => import("../features/report"));
 const Versions = lazy(() => import("../features/versions"));
 const Settings = lazy(() => import("../features/settings"));
+const Profile = lazy(() => import("../features/profile"));
 
 const Loading = () => (
   <div className="page-loading">
@@ -16,7 +17,7 @@ const Loading = () => (
   </div>
 );
 
-/** Routes: / · /ideas/:ideaId/{desk,report,versions} · /settings */
+/** Routes: / · /ideas/:ideaId/{desk,report,versions} · /profile · /settings */
 export function AppRoutes() {
   return (
     <Suspense fallback={<Loading />}>
@@ -29,6 +30,7 @@ export function AppRoutes() {
             <Route path="report" element={<Report />} />
             <Route path="versions" element={<Versions />} />
           </Route>
+          <Route path="profile" element={<Profile />} />
           <Route path="settings" element={<Settings />} />
           <Route path="*" element={<EmptyState title="Page not found" description="Use the navigation to pick a screen." />} />
         </Route>

@@ -10,6 +10,7 @@ import { internalTokenFromEnv } from "./auth.js";
 import { agentsUrlFromEnv, dbPathFromEnv, engineFromEnv, portFromEnv, repoFromEnv, webDistFromEnv } from "./config.js";
 import { personasProxy } from "./personas-proxy.js";
 import { settingsProxy } from "./settings-proxy.js";
+import { profileProxy } from "./profile-proxy.js";
 import { localGuard, v1BodyLimit } from "./guard.js";
 import { EventRelay, problem, relayPublisher, relayRoutes } from "./relay/index.js";
 import type { SqliteRepo } from "./repo-sqlite.js";
@@ -82,6 +83,14 @@ export function createServer(deps: ServerDeps) {
   app.route(
     "/",
     settingsProxy({
+      agentsUrl: deps.agentsUrl ?? "http://127.0.0.1:4600",
+      internalToken: deps.internalToken,
+      ...(deps.fetch ? { fetch: deps.fetch } : {}),
+    }),
+  );
+  app.route(
+    "/",
+    profileProxy({
       agentsUrl: deps.agentsUrl ?? "http://127.0.0.1:4600",
       internalToken: deps.internalToken,
       ...(deps.fetch ? { fetch: deps.fetch } : {}),

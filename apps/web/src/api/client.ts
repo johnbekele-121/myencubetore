@@ -90,6 +90,117 @@ export interface SettingsView {
   source: { providers: SettingSource; tiers: SettingSource; limits: SettingSource; search: SettingSource };
 }
 
+
+/* ---------- builder profile (local shapes: no contract schema for profile payloads yet; mirror services/profile) ---------- */
+
+export type ProfileTier = "profile" | "private" | "style";
+export type FactStatus = "pending" | "confirmed";
+
+/** A proposed or confirmed fact. `text` of private-tier facts is the owner's own; agents only get derived numbers. */
+export interface ProfileFact {
+  id: string;
+  text: string;
+  nodeType: string;
+  tier: ProfileTier;
+  confidence: "low" | "med" | "high";
+  status: FactStatus;
+  source: string;
+  level?: number;
+  props?: Record<string, string | number | boolean>;
+}
+
+/** Counts per sensitivity category. Dropped text is never returned. */
+export type DroppedCounts = Record<string, number>;
+
+export interface ProfileImportResult {
+  dropped: DroppedCounts;
+  facts: ProfileFact[];
+  invalid: number;
+}
+
+export interface ProfileImportLog {
+  source: string;
+  at: string;
+  chars: number;
+  kept: number;
+  dropped: DroppedCounts;
+  facts: number;
+}
+
+export interface ProfileFacts {
+  facts: ProfileFact[];
+  imports: ProfileImportLog[];
+}
+
+export interface GraphNode {
+  id: string;
+  type: string;
+  label: string;
+  tier: ProfileTier;
+  conf: string;
+  status: string;
+  src: string;
+  level?: number;
+  props?: Record<string, string | number | boolean>;
+}
+
+export interface GraphEdge {
+  s: string;
+  rel: string;
+  t: string;
+}
+
+export interface ProfileGraph {
+  userId: string;
+  version: number;
+  nodes: GraphNode[];
+  edges: GraphEdge[];
+}
+
+export interface CoverageRow {
+  capability: string;
+  need: number;
+  have: number;
+  /** The engine says `gap` for what the UI calls missing. */
+  status: "covered" | "partial" | "gap" | "unknown";
+  /** Graph node ids providing the evidence. */
+  via: string[];
+  plan?: "you" | "learn" | "outsource" | "advisor" | "partner" | "confirm";
+}
+
+/** The context agents receive from the graph engine (see engines/graph-engine AgentContext). */
+export interface CoverageAgentContext {
+  graphVersion: number;
+  covered: { capability: string; evidence: string[] }[];
+  gaps: { capability: string; status: string; plan?: string | null }[];
+  constraints: { id: string }[];
+  capacity: { hoursPerWeek: number; hoursConfirmed: boolean };
+  financeDerived: Record<string, number | boolean>;
+  planningStyle: string[];
+  neverUsed: string[];
+}
+
+export interface ProfileCoverage {
+  rows: CoverageRow[];
+  founderFit: number;
+  agentContext: CoverageAgentContext;
+}
+
+/** GET /v1/profile/agent-context: exactly what personas see. */
+export interface ProfileAgentContext {
+  graphVersion: number;
+  /** Profile-tier nodes only; props reduced to capabilities and blocking. */
+  nodes: GraphNode[];
+  edges: GraphEdge[];
+  financeDerived: Record<string, number | boolean>;
+  coverage?: CoverageAgentContext;
+}
+
+export interface ProfileScenario {
+  market: string;
+  funding: string;
+}
+
 /* ---------- errors ---------- */
 
 /** Error bodies are `{ error, messages? }` (also tolerates `violations` and problem+json `title`/`detail`). */
@@ -199,6 +310,16 @@ export function createApi(opts: ApiOptions = {}) {
     },
     personas: {
       list: (o: Sig = {}) => request<PersonaCard[]>("GET", "/v1/personas", o),
+    },
+    profile: {
+      import: (body: { text: string; source: string }, o: Sig = {}) => request<ProfileImportResult>("POST", "/v1/profile/import", { ...o, body }),
+      facts: (status?: FactStatus, o: Sig = {}) => request<ProfileFacts>("GET", "/v1/profile/facts", { ...o, query: { status } }),
+      confirm: (id: string) => request<ProfileFact>("POST", `/v1/profile/facts/${e(id)}/confirm`, { body: {} }),
+      remove: (id: string) => request<{ ok: boolean }>("DELETE", `/v1/profile/facts/${e(id)}`),
+      merge: (ids: string[], text: string) => request<ProfileFact>("POST", "/v1/profile/facts/merge", { body: { ids, text } }),
+      graph: (o: Sig = {}) => request<ProfileGraph>("GET", "/v1/profile/graph", o),
+      coverage: (ideaId: string, sc: ProfileScenario, o: Sig = {}) => request<ProfileCoverage>("GET", "/v1/profile/coverage", { ...o, query: { ideaId, ...sc } }),
+      agentContext: (ideaId: string | undefined, sc: ProfileScenario, o: Sig = {}) => request<ProfileAgentContext>("GET", "/v1/profile/agent-context", { ...o, query: { ideaId, ...sc } }),
     },
     settings: {
       get: (o: Sig = {}) => request<SettingsView>("GET", "/v1/settings", o),
