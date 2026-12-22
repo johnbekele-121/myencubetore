@@ -37,7 +37,7 @@ describe("anchors", () => {
     );
     await screen.findByRole("heading", { name: "Agent desk" });
     const found = anchorsIn(container);
-    expect(found.length).toBe(STAGE_NAV.length + TOP_NAV.length);
+    expect(found.length).toBe(STAGE_NAV.length + TOP_NAV.length + 1) // + btn:open-chat;
     for (const a of found) expect(a).toMatch(ANCHOR_RE);
     for (const item of [...STAGE_NAV, ...TOP_NAV]) {
       expect(found).toContain(`${item.area}:${item.id}`);

@@ -169,6 +169,7 @@ ANCHOR_SHAPES: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
             rf"btn:(new-idea|start-run|cancel-run|show-change|approve-prototype|save-settings|edit-score-{_SEG})",
         ),
         ("btn:test-connection:<providerId>", rf"btn:test-connection:{_SEG}"),
+        ("btn:open-chat | btn:close-chat", r"btn:(open-chat|close-chat)"),
         (
             "scn:market:<CC> | scn:market:other | scn:funding:<funding>",
             rf"scn:(market:([A-Za-z]{{2}}|other)|funding:{_SEG})",
@@ -192,7 +193,9 @@ ANCHOR_SHAPES: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
 )
 
 # Buttons that only move or preview; every other button, and every answer submit, writes or sends.
-_FREE_BTN = re.compile(r"btn:(new-idea|show-change|merge-facts|edit-score-[A-Za-z0-9_.-]+)")
+_FREE_BTN = re.compile(
+    r"btn:(new-idea|show-change|merge-facts|open-chat|close-chat|edit-score-[A-Za-z0-9_.-]+)"
+)
 
 
 def anchor_in_registry(anchor: str) -> bool:
