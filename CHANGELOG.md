@@ -10,12 +10,16 @@ All notable changes to this project are documented here. Format: [Keep a Changel
 - Phase 1 (fan-out core): model-agnostic provider layer (Anthropic Messages, OpenAI-compatible Chat Completions, JSON tool-calling fallback) with env autodetection for Anthropic, OpenAI or any proxy; async router with fallback, backoff, budget and cost; async agent loop; wave orchestrator with deterministic patch landing and failure policy; `mye-pipeline` CLI with an offline `--fake` mode.
 - Phase 2 (local-first platform): `pnpm dev` runs two processes on 127.0.0.1 with no Docker or cloud. Node (Hono) serves the api, a chat placeholder, an SSE run-event relay with Last-Event-ID replay and a runs proxy; Python (Starlette) runs due-diligence runs. SQLite storage, in-process Rust engines (WASM in Node via `@mye/engine`, PyO3 in Python via `mye_engine`), internal bearer token between the processes, persona ownership enforcement in the api, page cache, `pnpm smoke`, and a GitHub Actions CI workflow.
 - Contracts: `runs.schema.json` (run start, status, internal event batch) and `run.done.rejected`.
+- Phase 3 (settings, keys and search): `/v1/settings/*` for providers (any Anthropic or OpenAI-compatible URL and key), tier mapping, limits and search, served by Python and proxied by Node; Test connection lists models and detects tool support; encrypted key vault (AES-256-GCM, master key in the OS keychain or an owner-only file); real web search (Anthropic native, Brave or Tavily) and an SSRF-guarded page fetcher; persistent daily token budget and per-run usage; `pnpm smoke:settings` runs a pipeline end to end against a local mock model server.
+- Contracts: `settings.schema.json` (with `Provider.origin`), `run.error` code `cancelled`.
+- CI: parallel gates for contracts, TypeScript, Python, Rust and smoke, with coverage floors; security scans on every PR (gitleaks, osv-scanner, pnpm audit, cargo-deny, semgrep with repo rules, zizmor, actionlint).
 - Patch ops `setThesis` and `setAssumption.text`; `run.done.failed`/`costKnown`; `agent.done.ok`/`error`.
 
 ### Removed
 - All AWS code: CDK infra, engine-lambda, DynamoDB, AppSync, KMS, Lambda handlers and the AWS SDKs (see ADR-0001).
 
 ### Security
+- Fetched web content and search results are marked untrusted before reaching personas; saved keys are never sent to a changed endpoint.
 - Local server guarded against cross-site and DNS-rebinding requests; body limits and schema validation at the edge; private file modes for local data.
 
 ### Fixed

@@ -10,7 +10,7 @@ Read `docs/architecture.md` before changing any service boundary. Each directory
 | `apps/web` | TS, React + Vite | SPA, agent-cursor executor, anchors (`data-anchor`) |
 | `services/api` | TS, Hono | Ideas, reports, versions, patch apply (the only report writer) |
 | `services/chat` | TS, Hono | Chat turns (SSE), mode router: chat · agent · multi · nav · computer |
-| `services/agents` | Python | Persona specs, orchestrator, tools, model adapters, key vault (phase 3), evals |
+| `services/agents` | Python | Persona specs, orchestrator, tools, model adapters, settings, key vault, search, evals |
 | `services/profile` | Python | Builder graph CRUD, import and extraction, tiers (scaffold) |
 | `engines/*` | Rust | Pure engines (score, graph, finance, search, sensitivity), `engine-core` dispatch, `engine-wasm` (Node/browser), `engine-py` (PyO3 for Python) |
 | `packages/contracts` | JSON Schema | Source of truth for every cross-service payload. Generates TS, Python and Rust types |
