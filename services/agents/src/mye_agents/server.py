@@ -218,7 +218,7 @@ def _open_vault(db: Any) -> Any:
     """The one place the vault is constructed. Blocking (keychain / key file): call via asyncio.to_thread."""
     from .vault import Vault  # lazy: pulls in the crypto dependency only when settings are used
 
-    return Vault(db)
+    return Vault(db).open()
 
 
 def _default_settings_service() -> SettingsService:
