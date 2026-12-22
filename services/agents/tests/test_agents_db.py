@@ -48,7 +48,7 @@ def test_existing_wide_permissions_are_tightened(tmp_path):
     d.mkdir(mode=0o755)
     f = d / "agents.db"
     f.touch(mode=0o644)
-    os.chmod(d, 0o755)  # noqa: S103 -- deliberately wide, the db must tighten it
+    os.chmod(d, 0o755)  # noqa: S103  # nosemgrep: python.lang.security.audit.insecure-file-permissions.insecure-file-permissions -- deliberately wide, the db must tighten it
     os.chmod(f, 0o644)
     AgentsDb(f).close()
     assert stat.S_IMODE(os.stat(d).st_mode) == 0o700
@@ -110,3 +110,17 @@ def test_nested_failure_propagates_and_rolls_back_outer(tmp_path) -> None:
             inner("INSERT INTO t VALUES ('inner')")
             raise RuntimeError("boom")
     assert db.execute("SELECT v FROM t") == []
+
+
+def test_doubly_nested_savepoints(tmp_path) -> None:
+    db = AgentsDb(tmp_path / "agents.db")
+    db.execute("CREATE TABLE t (v TEXT)")
+    with db.transaction() as tx:
+        tx("INSERT INTO t VALUES ('a')")
+        with db.transaction() as mid:
+            mid("INSERT INTO t VALUES ('b')")
+            with pytest.raises(RuntimeError), db.transaction() as inner:
+                inner("INSERT INTO t VALUES ('c')")
+                raise RuntimeError("innermost fails")
+            mid("INSERT INTO t VALUES ('d')")
+    assert sorted(r[0] for r in db.execute("SELECT v FROM t")) == ["a", "b", "d"]
