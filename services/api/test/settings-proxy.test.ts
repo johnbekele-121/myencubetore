@@ -116,7 +116,7 @@ describe("settings proxy", () => {
     expect(await res.json()).toEqual({ error: "nope" });
   });
 
-  it("400 with violations for an invalid body, without forwarding", async () => {
+  it("422 with messages for an invalid body, without forwarding", async () => {
     const call = mk(await startPython());
     const cases: [string, unknown][] = [
       ["/v1/settings/providers", { ...provider, protocol: "grpc" }],
@@ -128,16 +128,22 @@ describe("settings proxy", () => {
     ];
     for (const [path, body] of cases) {
       const res = await call(path, { method: path === "/v1/settings/providers" ? "POST" : "PUT", body: JSON.stringify(body) });
-      expect(res.status).toBe(400);
-      const j = (await res.json()) as { violations: string[] };
-      expect(j.violations.length).toBeGreaterThan(0);
+      expect(res.status).toBe(422);
+      const j = (await res.json()) as { error: string; messages: string[] };
+      expect(j.error).toBe("invalid request");
+      expect(j.messages.length).toBeGreaterThan(0);
+      expect(j.messages.length).toBeLessThanOrEqual(10);
+      for (const m of j.messages) expect(m.length).toBeLessThanOrEqual(300);
       expect(JSON.stringify(j)).not.toContain(SECRET);
+      expect(JSON.stringify(j)).not.toContain("evil.example");
     }
-    expect((await call("/v1/settings/limits", { method: "PUT", body: "{" })).status).toBe(400);
+    const bad = await call("/v1/settings/limits", { method: "PUT", body: "{" });
+    expect(bad.status).toBe(400);
+    expect(await bad.json()).toEqual({ error: "invalid json" });
     expect(seen).toHaveLength(0);
   });
 
-  it("400 for a bad provider id on every id route, without forwarding", async () => {
+  it("422 for a bad provider id on every id route, without forwarding", async () => {
     const call = mk(await startPython());
     for (const [method, path] of [
       ["PUT", "/v1/settings/providers/BAD_ID"],
@@ -145,7 +151,8 @@ describe("settings proxy", () => {
       ["POST", "/v1/settings/providers/BAD_ID/test"],
     ] as const) {
       const res = await call(path, { method, ...(method === "PUT" ? { body: JSON.stringify(provider) } : {}) });
-      expect(res.status).toBe(400);
+      expect(res.status).toBe(422);
+      expect(await res.json()).toEqual({ error: "invalid request", messages: ["id: invalid provider id"] });
       expect(res.headers.get("cache-control")).toBe("no-store");
     }
     expect(seen).toHaveLength(0);
@@ -158,12 +165,12 @@ describe("settings proxy", () => {
     expect(seen).toHaveLength(0);
   });
 
-  it("503 agents_unavailable when Python is down", async () => {
+  it("503 agents unavailable when Python is down", async () => {
     const call = mk("http://127.0.0.1:1");
     for (const [method, path] of [["GET", "/v1/settings"], ["POST", "/v1/settings/providers/my-proxy/test"]] as const) {
       const res = await call(path, { method });
       expect(res.status).toBe(503);
-      expect(await res.json()).toEqual({ error: "agents_unavailable" });
+      expect(await res.json()).toEqual({ error: "agents unavailable" });
       expect(res.headers.get("cache-control")).toBe("no-store");
     }
   });
@@ -178,10 +185,47 @@ describe("settings proxy", () => {
     const app = new Hono().route("/", settingsProxy({ agentsUrl: url, internalToken: TOKEN, timeoutMs: 50, testTimeoutMs: 1000 }));
     const slow = await app.request("/v1/settings");
     expect(slow.status).toBe(504);
+    expect(await slow.json()).toEqual({ error: "agents timeout" });
     expect(slow.headers.get("cache-control")).toBe("no-store");
     const test = await app.request("/v1/settings/providers/my-proxy/test", { method: "POST" });
     expect(test.status).toBe(200); // 300 ms < 1000 ms test budget
     void call;
+  });
+
+  it("default timeouts: 10 s ordinary, 25 s for the test route", async () => {
+    const { SETTINGS_TIMEOUT_MS, SETTINGS_TEST_TIMEOUT_MS } = await import("../src/settings-proxy.js");
+    expect(SETTINGS_TIMEOUT_MS).toBe(10_000);
+    expect(SETTINGS_TEST_TIMEOUT_MS).toBe(25_000);
+  });
+
+  it("passes 409 and 503 bodies from Python through unchanged", async () => {
+    for (const [status, body] of [[409, { error: "conflict", detail: "x" }], [503, { error: "vault locked" }]] as const) {
+      const fetchMock = vi.fn(async () => new Response(JSON.stringify(body), { status, headers: { "content-type": "text/html" } }));
+      const call = mk("http://127.0.0.1:1", { fetch: fetchMock });
+      const res = await call("/v1/settings/providers/my-proxy", { method: "DELETE" });
+      expect(res.status).toBe(status);
+      expect(await res.json()).toEqual(body);
+      expect(res.headers.get("content-type")).toBe("application/json");
+    }
+  });
+
+  it("always answers application/json, never the upstream content-type", async () => {
+    const fetchMock = vi.fn(async () => new Response("{}", { status: 200, headers: { "content-type": "text/html" } }));
+    const res = await mk("http://127.0.0.1:1", { fetch: fetchMock })("/v1/settings");
+    expect(res.headers.get("content-type")).toBe("application/json");
+    expect(res.headers.get("cache-control")).toBe("no-store");
+  });
+
+  it("502 bad upstream response when the body exceeds 256 KB", async () => {
+    const big = JSON.stringify({ pad: "x".repeat(300 * 1024) });
+    const fetchMock = vi.fn(async () => new Response(big, { status: 200 }));
+    const res = await mk("http://127.0.0.1:1", { fetch: fetchMock })("/v1/settings");
+    expect(res.status).toBe(502);
+    expect(await res.json()).toEqual({ error: "bad upstream response" });
+    expect(res.headers.get("cache-control")).toBe("no-store");
+    const ok = JSON.stringify({ pad: "x".repeat(200 * 1024) });
+    const okRes = await mk("http://127.0.0.1:1", { fetch: vi.fn(async () => new Response(ok)) })("/v1/settings");
+    expect(okRes.status).toBe(200);
   });
 
   it("never logs request bodies (apiKey)", async () => {

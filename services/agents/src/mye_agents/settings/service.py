@@ -9,9 +9,12 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import ipaddress
 import json
 import logging
+import socket
 import threading
+import time
 from collections.abc import Callable, Mapping
 from typing import Any
 from urllib.parse import urlsplit
@@ -41,7 +44,7 @@ from ..llm.http import shared_client
 from ..llm.types import TIERS, Tier
 from ..seams import SEARCH_KEY_NAME, SecretVault, provider_header_name, provider_key_name
 from .lazy import LazyHeaders, VaultSecret
-from .probe import probe
+from .probe import map_error, probe
 
 log = logging.getLogger(__name__)
 
@@ -49,7 +52,18 @@ MAX_PROVIDERS = 10
 LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 FORBIDDEN_HEADERS = frozenset({"host", "content-length", "transfer-encoding", "connection"})
 _PRINTABLE = frozenset(chr(c) for c in range(0x20, 0x7F))
-PLACEHOLDER = "none"  # TierRoute needs a provider id and model even when nothing is configured
+PLACEHOLDER = "none"  # TierRoute needs a provider id and model even when nothing is configured; reserved id
+TEST_TOTAL_S = 18.0  # the whole test endpoint (probe + saving the result); the Node proxy allows 25 s
+RETARGET_MSG = "re-enter the API key when changing the URL or protocol"
+RETARGET_HEADERS_MSG = (
+    "re-enter the header values (or send headers: {} to drop them) when changing the URL or protocol"
+)
+# Never reachable from a provider baseUrl: link-local and cloud metadata endpoints. Localhost and private LAN
+# ranges stay allowed (local models, home proxies).
+_BLOCKED_NETS = tuple(ipaddress.ip_network(n) for n in (
+    "169.254.0.0/16", "fe80::/10", "100.100.100.200/32", "fd00:ec2::254/128"))
+_BLOCKED_NAMES = frozenset({"metadata.google.internal", "metadata", "instance-data"})
+_NON_CHAT = ("embed", "whisper", "tts", "dall-e", "moderation", "image")
 
 
 class SettingsError(Exception):
@@ -79,7 +93,33 @@ def validate_base_url(raw: str) -> str:
         raise SettingsError(422, "baseUrl: must not contain credentials")
     if parts.query or parts.fragment:
         raise SettingsError(422, "baseUrl: must not contain a query or fragment")
+    check_destination(url)
     return url.rstrip("/")
+
+
+def _host_ip(host: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        try:  # legacy forms such as 2852039166 or 0xa9fea9fe that resolvers still accept
+            ip = ipaddress.ip_address(socket.inet_aton(host))
+        except (OSError, ValueError):
+            return None
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        return ip.ipv4_mapped
+    return ip
+
+
+def check_destination(raw: str) -> None:
+    """422 for link-local and cloud-metadata destinations (literal hosts). Applied on save and before every
+    probe, so env-provided URLs are covered too."""
+    try:
+        host = (urlsplit(raw.strip()).hostname or "").lower().rstrip(".")
+    except ValueError:
+        raise SettingsError(422, "baseUrl: not a valid URL") from None
+    ip = _host_ip(host)
+    if host in _BLOCKED_NAMES or (ip is not None and any(ip in net for net in _BLOCKED_NETS)):
+        raise SettingsError(422, "baseUrl: link-local and metadata addresses are not allowed")
 
 
 def _price_map(models: list[ModelInfo]) -> dict[str, ModelPrice]:
@@ -128,21 +168,16 @@ class SettingsService:
                 log.exception("settings subscriber failed")
 
     def load(self, user_id: str) -> Settings:
-        saved = self._saved_providers(user_id)
-        env_cfgs = self._env_configs() if not saved else []
-        providers = (
-            [self._read_provider(user_id, e) for e in saved]
-            if saved
-            else [self._read_env_provider(c) for c in env_cfgs]
-        )
-        configs = self._saved_configs(user_id, saved) if saved else env_cfgs
+        saved, env_only = self._view(user_id)
+        providers = [self._read_provider(user_id, e) for e in saved] + [
+            self._read_env_provider(c) for c in env_only
+        ]
+        configs = self._saved_configs(user_id, saved) + env_only
         tiers_saved = self._load_tiers(user_id)
-        limits_saved = self._section(user_id, "limits")
-        search_saved = self._section(user_id, "search")
+        limits_saved = self._load_limits(user_id)
+        search_saved = self._load_search(user_id)
         env_limits = self._env_limits()
-        limits = (
-            Limits.model_validate(limits_saved) if limits_saved else (env_limits or self._default_limits())
-        )
+        limits = limits_saved or env_limits or self._default_limits()
         search = self._read_search(user_id, search_saved)
         return Settings(
             providers=providers,
@@ -150,7 +185,7 @@ class SettingsService:
             limits=limits,
             search=search,
             source=SettingsSource(
-                providers="saved" if saved else ("env" if env_cfgs else "default"),
+                providers="saved" if saved else ("env" if env_only else "default"),
                 tiers="saved" if tiers_saved else "default",
                 limits="saved" if limits_saved else ("env" if env_limits else "default"),
                 search="saved" if search_saved else "default",
@@ -163,23 +198,40 @@ class SettingsService:
         """The vault holding provider and search keys (shared with the search factory)."""
         return self._vault
 
-    def provider_configs(self, user_id: str) -> list[ProviderConfig]:
+    def _view(self, user_id: str) -> tuple[list[dict[str, Any]], list[ProviderConfig]]:
+        """(saved provider entries, env providers not shadowed by a saved one). Saved wins on an id clash."""
         saved = self._saved_providers(user_id)
-        return self._saved_configs(user_id, saved) if saved else self._env_configs()
+        ids = {e["id"] for e in saved}
+        return saved, [c for c in self._env_configs() if c.id not in ids]
+
+    def provider_configs(self, user_id: str) -> list[ProviderConfig]:
+        saved, env_only = self._view(user_id)
+        return self._saved_configs(user_id, saved) + env_only
 
     def router_config(self, user_id: str) -> tuple[list[ProviderConfig], TierMap | None, Limits | None]:
         """(providers, saved tier map or None, saved limits or None) for `Router.reconfigure`."""
-        limits = self._section(user_id, "limits")
-        return (
-            self.provider_configs(user_id),
-            self._load_tiers(user_id),
-            Limits.model_validate(limits) if limits else None,
-        )
+        return self.provider_configs(user_id), self._load_tiers(user_id), self._load_limits(user_id)
+
+    def configured_max_concurrency(self, user_id: str) -> int | None:
+        """Pipeline concurrency: saved limits > MYE_MAX_CONCURRENCY > None (the pipeline default)."""
+        saved = self._load_limits(user_id)
+        if saved is not None:
+            return saved.max_concurrency
+        env = self._env_limits()
+        if env is not None and "MYE_MAX_CONCURRENCY" in self._env:
+            return env.max_concurrency
+        return None
 
     # ---------- storage ----------
     def _section(self, user_id: str, section: str) -> Any:
         rows = self._db.execute("SELECT json FROM settings WHERE user_id=? AND section=?", (user_id, section))
-        return json.loads(str(rows[0][0])) if rows else None
+        if not rows:
+            return None
+        try:
+            return json.loads(str(rows[0][0]))
+        except ValueError:
+            log.warning("ignoring unreadable saved %s settings; using defaults", section)
+            return None
 
     def _save(self, user_id: str, section: str, value: Any) -> None:
         self._db.execute(
@@ -188,16 +240,52 @@ class SettingsService:
             (user_id, section, json.dumps(value, separators=(",", ":")), utcnow()),
         )
 
-    def _drop(self, user_id: str, section: str) -> None:
-        self._db.execute("DELETE FROM settings WHERE user_id=? AND section=?", (user_id, section))
-
     def _saved_providers(self, user_id: str) -> list[dict[str, Any]]:
         raw = self._section(user_id, "providers")
-        return list(raw) if raw else []
+        if not raw:
+            return []
+        try:
+            if not isinstance(raw, list):
+                raise TypeError("not a list")
+            for e in raw:
+                if not (isinstance(e, dict) and e["id"] and e["name"] and e["protocol"] and e["baseUrl"]):
+                    raise ValueError("incomplete entry")
+                [ModelInfo.model_validate(m) for m in e.get("models", [])]
+                if e.get("status"):
+                    ProviderStatus.model_validate(e["status"])
+        except (ValidationError, KeyError, TypeError, ValueError):
+            log.warning("ignoring invalid saved providers settings; using defaults")
+            return []
+        return list(raw)
 
     def _load_tiers(self, user_id: str) -> TierMap | None:
         raw = self._section(user_id, "tiers")
-        return TierMap.model_validate(raw) if raw else None
+        if not raw:
+            return None
+        try:
+            return TierMap.model_validate(raw)
+        except ValidationError:
+            log.warning("ignoring invalid saved tiers settings; using defaults")
+            return None
+
+    def _load_limits(self, user_id: str) -> Limits | None:
+        raw = self._section(user_id, "limits")
+        if not raw:
+            return None
+        try:
+            return Limits.model_validate(raw)
+        except ValidationError:
+            log.warning("ignoring invalid saved limits settings; using defaults")
+            return None
+
+    def _load_search(self, user_id: str) -> dict[str, Any] | None:
+        raw = self._section(user_id, "search")
+        if not raw:
+            return None
+        if isinstance(raw, dict) and raw.get("backend") in ("native", "brave", "tavily", "off"):
+            return raw
+        log.warning("ignoring invalid saved search settings; using defaults")
+        return None
 
     # ---------- env + defaults ----------
     def _env_configs(self) -> list[ProviderConfig]:
@@ -264,6 +352,7 @@ class SettingsService:
             key_last4=last4 or None,
             models=models,
             tool_mode=cfg.tool_mode,
+            origin="env",
         )
 
     def _read_provider(self, user_id: str, e: dict[str, Any]) -> Provider:
@@ -282,6 +371,7 @@ class SettingsService:
             models=self._with_default_prices(models),
             tool_mode=e.get("toolMode", "auto"),
             status=status,
+            origin="saved",
         )
 
     def _read_search(self, user_id: str, saved: Any) -> Search:
@@ -296,11 +386,15 @@ class SettingsService:
     # ---------- configs for saved providers ----------
     def _default_models(self, e: dict[str, Any]) -> dict[Tier, str]:
         """tier -> model for a saved provider with no saved tier map: routing.yaml defaults when the id and
-        protocol match one, else the first known model for every tier."""
+        protocol match one, else the best known model (tested chat model with tools, then any chat model)
+        for every tier."""
         d = (self.routing.get("defaults") or {}).get(e["id"])
         if d and d.get("protocol") == e["protocol"]:
             return {t: str((d.get("models") or {}).get(t, "")) for t in TIERS}
-        first = (e.get("models") or [{}])[0].get("id", "")
+        models = [m for m in e.get("models") or [] if m.get("id")]
+        chat = [m for m in models if not _non_chat(m["id"])] or models
+        best = next((m for m in chat if m.get("streaming") and m.get("tools") in ("native", "json")), None)
+        first = (best or (chat[0] if chat else {})).get("id", "")
         return {t: first for t in TIERS}
 
     def _saved_configs(self, user_id: str, saved: list[dict[str, Any]]) -> list[ProviderConfig]:
@@ -339,7 +433,11 @@ class SettingsService:
 
     # ---------- writes ----------
     def upsert_provider(self, user_id: str, body: ProviderWrite, *, create: bool | None = None) -> Settings:
-        """create=True: 409 if the id exists; False: 404 if it does not; None: upsert."""
+        """create=True: 409 if a saved provider with the id exists; False: 404 if neither a saved nor an env
+        provider has the id; None: upsert. Saving over an env id creates a saved override that does not
+        inherit the env key. Changing the URL or protocol requires the key (and secret headers) again."""
+        if body.id == PLACEHOLDER:
+            raise SettingsError(422, f"id: {PLACEHOLDER!r} is reserved")
         base_url = validate_base_url(body.base_url)
         header_names: list[str] | None = None
         if body.headers is not None:
@@ -354,96 +452,95 @@ class SettingsService:
                 v = hval.get_secret_value()
                 if not v or not set(v) <= _PRINTABLE:
                     raise SettingsError(422, f"headers.{hname}: must be non-empty printable ASCII")
+        key = body.reveal_key()
         with self._lock:
             saved = self._saved_providers(user_id)
             existing = next((e for e in saved if e["id"] == body.id), None)
             if existing is not None and create is True:
                 raise SettingsError(409, f"provider {body.id} already exists")
-            if existing is None and create is False:
+            if existing is None and create is False and body.id not in {c.id for c in self._env_configs()}:
                 raise SettingsError(404, f"provider {body.id} not found")
             if existing is None and len(saved) >= MAX_PROVIDERS:
                 raise SettingsError(422, f"at most {MAX_PROVIDERS} providers")
+            retargeted = existing is not None and (
+                existing.get("baseUrl") != base_url or existing.get("protocol") != body.protocol
+            )
+            if retargeted:  # stored credentials must never reach a different endpoint
+                if key is None and self._vault.has(user_id, provider_key_name(body.id)):
+                    raise SettingsError(422, RETARGET_MSG)
+                if body.headers is None and (existing or {}).get("headers"):
+                    raise SettingsError(422, RETARGET_HEADERS_MSG)
             entry: dict[str, Any] = dict(existing or {"models": [], "toolMode": "auto"})
             entry.update(id=body.id, name=body.name, protocol=body.protocol, baseUrl=base_url)
             if body.models is not None:
                 entry["models"] = [m.dump() for m in body.models]
             if body.tool_mode is not None:
                 entry["toolMode"] = body.tool_mode
-            if existing is not None and existing.get("baseUrl") != base_url:
+            if retargeted:
                 entry.pop("status", None)  # a previous test result no longer applies
-            key = body.reveal_key()
-            if key is not None:
-                self._vault.put(user_id, provider_key_name(body.id), key)
-            if header_names is not None:
-                old = list(entry.get("headers") or [])
-                for name in old:
-                    if name.lower() not in {h.lower() for h in header_names}:
-                        self._vault.delete(user_id, provider_header_name(body.id, name))
-                for name, value in (body.headers or {}).items():
-                    self._vault.put(user_id, provider_header_name(body.id, name), value.get_secret_value())
-                entry["headers"] = header_names
             saved = [entry if e["id"] == body.id else e for e in saved]
             if existing is None:
                 saved.append(entry)
-            self._save(user_id, "providers", saved)
+            kname = provider_key_name(body.id)
+            with self._db.transaction():  # row + vault together (the vault shares this connection)
+                if existing is None:  # never inherit secrets left behind by an earlier provider with this id
+                    self._vault.delete(user_id, kname)
+                    self._vault.delete_prefix(user_id, kname + ":")
+                if key is not None:
+                    self._vault.put(user_id, kname, key)
+                if header_names is not None:
+                    keep = {h.lower() for h in header_names}
+                    for name in list((existing or {}).get("headers") or []):
+                        if name.lower() not in keep:
+                            self._vault.delete(user_id, provider_header_name(body.id, name))
+                    for name, value in (body.headers or {}).items():
+                        hkey = provider_header_name(body.id, name)
+                        self._vault.put(user_id, hkey, value.get_secret_value())
+                    entry["headers"] = header_names
+                self._save(user_id, "providers", saved)
         self._notify(user_id)
         return self.load(user_id)
 
     def delete_provider(self, user_id: str, provider_id: str) -> Settings:
         with self._lock:
-            saved = self._saved_providers(user_id)
+            saved, env_only = self._view(user_id)
             existing = next((e for e in saved if e["id"] == provider_id), None)
             if existing is None:
+                if any(c.id == provider_id for c in env_only):
+                    raise SettingsError(409, "provider comes from the environment")
                 raise SettingsError(404, f"provider {provider_id} not found")
-            self._vault.delete(user_id, provider_key_name(provider_id))
-            self._vault.delete_prefix(user_id, provider_key_name(provider_id) + ":")  # header secrets
             rest = [e for e in saved if e["id"] != provider_id]
-            tiers = self._pruned_tiers(user_id, provider_id)
-            with self._db.transaction() as tx:  # providers and tiers change together or not at all
+            survives = provider_id in {c.id for c in self._env_configs()}  # the env provider shows again
+            tiers = self._load_tiers(user_id)
+            if tiers is not None and not survives:
+                used = [t for t in TIERS if provider_id in _chain_ids(getattr(tiers, t))]
+                if used:
+                    raise SettingsError(
+                        409, f"provider {provider_id} is used by tiers: {', '.join(used)}",
+                        "change those tiers first")
+            with self._db.transaction():
                 if rest:
-                    tx("INSERT INTO settings (user_id, section, json, updated_at) VALUES (?,?,?,?) "
-                       "ON CONFLICT(user_id, section) DO UPDATE SET json=excluded.json, "
-                       "updated_at=excluded.updated_at",
-                       (user_id, "providers", json.dumps(rest, separators=(",", ":")), utcnow()))
+                    self._save(user_id, "providers", rest)
                 else:
-                    tx("DELETE FROM settings WHERE user_id=? AND section=?", (user_id, "providers"))
-                if tiers == "keep":
-                    pass
-                elif tiers is None:
-                    tx("DELETE FROM settings WHERE user_id=? AND section=?", (user_id, "tiers"))
-                else:
-                    tx("INSERT INTO settings (user_id, section, json, updated_at) VALUES (?,?,?,?) "
-                       "ON CONFLICT(user_id, section) DO UPDATE SET json=excluded.json, "
-                       "updated_at=excluded.updated_at",
-                       (user_id, "tiers", json.dumps(tiers.dump(), separators=(",", ":")), utcnow()))
+                    self._db.execute(
+                        "DELETE FROM settings WHERE user_id=? AND section=?", (user_id, "providers"))
+            try:  # after the commit: an orphaned secret is harmless, a deleted key on a live provider is not
+                self._vault.delete(user_id, provider_key_name(provider_id))
+                self._vault.delete_prefix(user_id, provider_key_name(provider_id) + ":")  # header secrets
+            except Exception:
+                log.warning("could not delete the secrets of provider %s", provider_id)
         self._notify(user_id)
         return self.load(user_id)
-
-    def _pruned_tiers(self, user_id: str, provider_id: str) -> TierMap | str | None:
-        """Tier map after dropping references to a deleted provider: a lost primary is replaced by its first
-        fallback. "keep" = nothing saved; None = a tier is left with no route, so discard the saved map."""
-        tiers = self._load_tiers(user_id)
-        if tiers is None:
-            return "keep"
-        routes: dict[str, TierRoute] = {}
-        for tier in TIERS:
-            r = getattr(tiers, tier)
-            chain = [TierRef(provider_id=r.provider_id, model=r.model), *r.fallbacks]
-            chain = [c for c in chain if c.provider_id != provider_id]
-            if not chain:
-                return None
-            head, rest = chain[0], chain[1:]
-            routes[tier] = TierRoute(provider_id=head.provider_id, model=head.model, fallbacks=rest)
-        return TierMap(**routes)
 
     def set_tiers(self, user_id: str, tiers: TierMap) -> Settings:
         with self._lock:
             known = {c.id for c in self.provider_configs(user_id)}
             msgs = []
             for tier in TIERS:
-                r = getattr(tiers, tier)
-                for pid in [r.provider_id, *(f.provider_id for f in r.fallbacks)]:
-                    if pid not in known:
+                for pid in _chain_ids(getattr(tiers, tier)):
+                    if pid == PLACEHOLDER:
+                        msgs.append(f"tiers.{tier}: no provider is configured")
+                    elif pid not in known:
                         msgs.append(f"tiers.{tier}: unknown provider {pid!r}")
             if msgs:
                 raise SettingsError(422, *dict.fromkeys(msgs))
@@ -452,6 +549,7 @@ class SettingsService:
         return self.load(user_id)
 
     def set_limits(self, user_id: str, limits: Limits) -> Settings:
+        """Replaces the whole limits object: fields the caller left out take their defaults."""
         with self._lock:
             self._save(user_id, "limits", limits.dump())
         self._notify(user_id)
@@ -476,10 +574,10 @@ class SettingsService:
     async def test_provider(self, user_id: str, provider_id: str) -> ProviderTestResult:
         saved = self._saved_providers(user_id)
         entry = next((e for e in saved if e["id"] == provider_id), None)
-        configs = self._saved_configs(user_id, saved) if saved else self._env_configs()
-        cfg = next((c for c in configs if c.id == provider_id), None)
+        cfg = next((c for c in self.provider_configs(user_id) if c.id == provider_id), None)
         if cfg is None:
             raise SettingsError(404, f"provider {provider_id} not found")
+        check_destination(cfg.base_url)
         preferred: list[str] = []
         tiers = self._load_tiers(user_id)
         if tiers is not None:
@@ -487,12 +585,21 @@ class SettingsService:
                 if r.provider_id == provider_id:
                     preferred.append(r.model)
         preferred += [m for t in ("standard", "fast", "deep") if (m := cfg.model_for(t))]  # type: ignore[arg-type]
+        preferred += [m["id"] for m in (entry or {}).get("models", []) if m.get("id")]
+        preferred = list(dict.fromkeys(preferred))
         client = self._http
         if client is None:
             client = shared_client()
-        result = await asyncio.wait_for(probe(cfg, preferred=preferred, client=client), timeout=40)
+        t0 = time.monotonic()
+        try:
+            async with asyncio.timeout(TEST_TOTAL_S):
+                result = await probe(cfg, preferred=preferred, client=client)
+                if entry is not None:
+                    await asyncio.to_thread(self._save_probe, user_id, provider_id, result)
+        except TimeoutError as e:
+            result = ProviderTestResult(
+                ok=False, models=[], latency_ms=int((time.monotonic() - t0) * 1000), error=map_error(e))
         if entry is not None:
-            await asyncio.to_thread(self._save_probe, user_id, provider_id, result)
             self._notify(user_id)
         return result
 
@@ -503,10 +610,10 @@ class SettingsService:
                 if e["id"] != provider_id:
                     continue
                 if result.ok:
-                    keep = {m["id"]: m for m in e.get("models", [])}
+                    old_models = {m["id"]: m for m in e.get("models", [])}
                     merged = []
                     for m in result.models:
-                        old = keep.get(m.id) or {}
+                        old = old_models.get(m.id) or {}
                         merged.append(
                             m.model_copy(
                                 update={
@@ -516,6 +623,8 @@ class SettingsService:
                                 }
                             ).dump()
                         )
+                    seen = {m["id"] for m in merged}
+                    merged += [m for i, m in old_models.items() if i not in seen]  # user-entered models stay
                     e["models"] = merged[:500]
                     e["status"] = ProviderStatus(ok=True, checked_at=utcnow()).dump()
                 else:
@@ -523,3 +632,12 @@ class SettingsService:
                     e["status"] = ProviderStatus(ok=False, checked_at=utcnow(), error=msg).dump()
                 self._save(user_id, "providers", saved)
                 return
+
+
+def _chain_ids(route: TierRoute) -> list[str]:
+    return [route.provider_id, *(f.provider_id for f in route.fallbacks)]
+
+
+def _non_chat(model_id: str) -> bool:
+    low = model_id.lower()
+    return any(w in low for w in _NON_CHAT)

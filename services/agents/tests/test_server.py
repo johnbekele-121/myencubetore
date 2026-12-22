@@ -292,3 +292,34 @@ async def test_cancel_before_task_starts_finishes_record_and_publishes():
     assert r.json()["error"] == {"code": "internal", "message": "cancelled"}
     assert state.active_count() == 0
     assert [(i, t) for i, t, _ in pub.events if t == "run.error"] == [("run-pending", "run.error")]
+
+
+def _real_mode_app(monkeypatch, settings_service=None):
+    import mye_agents.server as server_mod
+
+    def no_vault():
+        raise RuntimeError("vault unavailable in this test")
+
+    monkeypatch.setattr(server_mod, "_default_settings_service", no_vault)
+    pub = RecordingPublisher()
+    app = create_app(
+        settings=ServerSettings(internal_token=TOKEN, max_runs=2, fake_llm=False),
+        provider_factory=fake_router, publisher=pub, sink_factory=BundleSink,
+        engine_factory=lambda: EngineClient(LocalTransport(fake_engine())),
+        settings_service=settings_service)
+    return app, pub
+
+
+@pytest.mark.parametrize("with_service", [False, True])
+def test_real_mode_run_builds_search_tools(monkeypatch, with_service):
+    """Real (non-fake) runs build search tools from the settings service, or fall back to search off
+    when the vault could not open; neither path may crash the run."""
+    from settings_fakes import make_service
+
+    app, pub = _real_mode_app(monkeypatch, make_service() if with_service else None)
+    with TestClient(app, base_url=BASE) as client:
+        r = client.post("/v1/runs", json=BODY, headers=AUTH)
+        assert r.status_code == 202, r.text
+        run_id = r.json()["runId"]
+        assert wait_state(client, run_id, {"done", "error"})["state"] == "done"
+    assert not any(t == "run.error" for _, t, _ in pub.events)
