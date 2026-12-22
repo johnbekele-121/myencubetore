@@ -1,0 +1,22 @@
+.settings { display: grid; gap: var(--space-4); max-width: 920px; }
+.settings .row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); min-width: 0; }
+.settings .row.between { justify-content: space-between; }
+.settings .muted { color: var(--muted); font-size: 13px; }
+.settings .mono { font-family: var(--mono); font-size: 13px; overflow-wrap: anywhere; }
+.settings .prov { display: grid; gap: var(--space-2); padding: var(--space-3) 0; border-top: 1px solid var(--line); min-width: 0; }
+.settings .prov:first-child { border-top: 0; }
+.settings .prov h4 { margin: 0; font: 600 15px/1.3 var(--display); overflow-wrap: anywhere; }
+.settings .result { background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius-sm); padding: var(--space-3); display: grid; gap: var(--space-1); }
+.settings ul.plain { margin: 0; padding-left: var(--space-4); }
+.field { display: grid; gap: var(--space-1); min-width: 0; margin-bottom: var(--space-3); }
+.field > label, .field > .lbl { font: 600 13px/1.3 var(--body); }
+.field input, .field select, .field textarea { min-height: 36px; width: 100%; min-width: 0; padding: 0 var(--space-2); border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--panel); color: var(--ink); font: 400 14px/1.3 var(--body); }
+.field .hint { color: var(--muted); font-size: 12px; }
+.field .err { color: var(--crit); font-size: 13px; margin: 0; }
+.grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: var(--space-2); }
+.subrow { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)) auto; gap: var(--space-2); align-items: center; margin-bottom: var(--space-2); }
+.tier { border-top: 1px solid var(--line); padding-top: var(--space-3); margin-top: var(--space-3); }
+.tier:first-of-type { border-top: 0; margin-top: 0; padding-top: 0; }
+.tier h4 { margin: 0 0 var(--space-2); font: 600 15px/1.3 var(--display); text-transform: capitalize; }
+.errors { color: var(--crit); margin: 0 0 var(--space-3); padding-left: var(--space-4); }
+.dialog-scroll { max-height: 60vh; overflow: auto; padding: var(--space-1); }
