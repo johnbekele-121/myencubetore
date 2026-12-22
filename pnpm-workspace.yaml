@@ -3,4 +3,3 @@ packages:
   - services/api
   - services/chat
   - packages/*
-  - infra
