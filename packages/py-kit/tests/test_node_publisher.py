@@ -5,7 +5,7 @@ import httpx
 from mye_kit.events import NodeEventPublisher
 
 TOKEN = "fake-token-0000000000000000000000000000"  # noqa: S105
-URL = "http://node.test"
+URL = "http://127.0.0.1:4500"
 
 
 class Server:
@@ -280,3 +280,27 @@ async def test_localbus_files_private(tmp_path):
     d = tmp_path / "root" / "events"
     assert stat.S_IMODE(os.stat(d).st_mode) == 0o700
     assert stat.S_IMODE(os.stat(d / "r1.jsonl").st_mode) == 0o600
+
+
+def test_rejects_non_loopback_or_non_http_api_url():
+    import pytest
+
+    for bad in ("http://node.test", "https://127.0.0.1:4500", "http://169.254.169.254", "ftp://localhost"):
+        with pytest.raises(ValueError):
+            NodeEventPublisher(bad, TOKEN)
+    NodeEventPublisher("http://localhost:4500", TOKEN)
+
+
+async def test_default_client_ignores_proxy_env(monkeypatch):
+    monkeypatch.setenv("HTTP_PROXY", "http://127.0.0.1:9")
+    monkeypatch.setenv("ALL_PROXY", "http://127.0.0.1:9")
+    pub = NodeEventPublisher(URL, TOKEN)
+    await pub.start()
+    try:
+        client = pub._client
+        assert client is not None
+        proxied = [m for m in client._mounts.values() if m is not None]
+        assert proxied == []
+        assert client._trust_env is False
+    finally:
+        await pub.aclose()

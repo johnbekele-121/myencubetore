@@ -115,3 +115,48 @@ def test_put_page_oversize_text_still_valid_json(tmp_path):
     c.put_page(URL, final_url=URL, content_type="text/plain", title="t", text="é" * 5000)
     doc = c.get_page(URL)
     assert doc is not None and doc["truncated"] is True and 0 < len(str(doc["text"])) < 5000
+
+
+def _age(c, key, seconds):
+    p = c.root / f"{key}.txt.gz"
+    t = time.time() - seconds
+    os.utime(p, (t, t))
+
+
+def test_sweep_deletes_expired_and_stale_temp_files(tmp_path):
+    c = PageCache(tmp_path / "s", ttl_s=100)
+    old, new = c.put("https://a.test/1", "old"), c.put("https://a.test/2", "new")
+    _age(c, old, 500)
+    part = c.root / ".tmp-abc.part"
+    part.write_bytes(b"x")
+    os.utime(part, (time.time() - 7200, time.time() - 7200))
+    (c.root / "keep.me").write_text("not ours")
+    assert c.sweep() == 2
+    assert c.get("https://a.test/2") == "new" and c.get("https://a.test/1") is None
+    assert not part.exists() and (c.root / "keep.me").exists()
+    assert new in {p.name.split(".")[0] for p in c.root.iterdir()}
+
+
+def test_sweep_caps_file_count_oldest_first(tmp_path):
+    c = PageCache(tmp_path / "s")
+    keys = [c.put(f"https://a.test/{i}", f"page {i}") for i in range(6)]
+    for i, k in enumerate(keys):
+        _age(c, k, 1000 - i * 100)  # keys[0] oldest
+    assert c.sweep(max_files=3) == 3
+    left = {p.name.removesuffix(".txt.gz") for p in c.root.iterdir()}
+    assert left == set(keys[3:])
+
+
+def test_sweep_caps_total_bytes_oldest_first(tmp_path):
+    c = PageCache(tmp_path / "s")
+    keys = [c.put(f"https://a.test/{i}", os.urandom(2000).hex()) for i in range(4)]
+    for i, k in enumerate(keys):
+        _age(c, k, 1000 - i * 100)
+    size = (c.root / f"{keys[0]}.txt.gz").stat().st_size
+    c.sweep(max_bytes=size * 2 + 10)
+    left = {p.name.removesuffix(".txt.gz") for p in c.root.iterdir()}
+    assert left == set(keys[2:])
+
+
+def test_sweep_on_missing_dir_is_a_noop(tmp_path):
+    assert PageCache(tmp_path / "nope").sweep() == 0

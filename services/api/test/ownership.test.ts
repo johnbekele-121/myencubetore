@@ -97,6 +97,29 @@ describe("patch authorisation over HTTP", () => {
   it("system patches need the token too", async () => {
     expect((await send("/reports/shiftplate/patches", as("pipeline", [{ op: "addSource", source: { ...report1.sources[0]!, id: 9 } }], "system"), json)).status).toBe(403);
   });
+  const src = (extra: object = {}) => ({ id: 9, title: "Pilot data", publisher: "Example Org", kind: "research" as const, url: "https://example.org/a", quote: "a quote", ...extra });
+  const cite = (...ids: [number, ...number[]]) => ({ op: "addFinding" as const, finding: { id: "finding:compliance:1", persona: "compliance" as const, text: "claim", grounding: { kind: "cited" as const, sourceIds: ids } } });
+  it("persona addSource without fetch evidence is 422 naming the op, and cannot be cited", async () => {
+    const res = await send("/reports/shiftplate/patches", as("compliance", [{ op: "addSource", source: src() }, cite(9)]), internal);
+    expect(res.status).toBe(422);
+    const body = (await res.json()) as { violations: string[] };
+    expect(body.violations[0]).toContain("addSource 9");
+    expect(body.violations.some((v) => v.includes("cites unknown source"))).toBe(true);
+  });
+  it("persona addSource with a cacheKey lands and can be cited", async () => {
+    const res = await send("/reports/shiftplate/patches", as("compliance", [{ op: "addSource", source: src({ cacheKey: "sources/abc123.html" }) }, cite(9)]), internal);
+    expect(res.status).toBe(201);
+  });
+  it("system addSource needs no cacheKey", async () => {
+    expect((await send("/reports/shiftplate/patches", as("pipeline", [{ op: "addSource", source: src() }], "system"), internal)).status).toBe(201);
+  });
+  it("persona graph grounding needs well-formed node ids", async () => {
+    const g = (...nodeIds: [string, ...string[]]) => ({ op: "addFinding" as const, finding: { id: "finding:compliance:2", persona: "compliance" as const, text: "claim", grounding: { kind: "graph" as const, nodeIds } } });
+    const bad = await send("/reports/shiftplate/patches", as("compliance", [g("Not A Node!")]), internal);
+    expect(bad.status).toBe(422);
+    expect(((await bad.json()) as { violations: string[] }).violations[0]).toContain("malformed node id");
+    expect((await send("/reports/shiftplate/patches", as("compliance", [g("skill_ops_2")]), internal)).status).toBe(201);
+  });
   it("browsers cannot post whole versions", async () => {
     expect((await send("/reports/shiftplate/versions", { ...report1, version: 1 }, json)).status).toBe(403);
   });

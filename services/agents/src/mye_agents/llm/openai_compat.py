@@ -53,7 +53,8 @@ class _PendingCall:
 
 
 def _trunc(s: str, n: int = 300) -> str:
-    return s if len(s) <= n else s[:n]
+    """Provider-supplied text is redacted (before cutting, so a secret is never split) then clipped."""
+    return redact(s)[:n]
 
 
 def _build_messages(req: ChatRequest) -> list[dict[str, Any]]:

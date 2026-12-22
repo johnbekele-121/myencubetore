@@ -42,7 +42,8 @@ MAX_TOOL_ARG_CHARS = 200_000
 
 
 def _trunc(s: str, n: int = 300) -> str:
-    return s[:n]
+    """Provider-supplied text is redacted (before cutting, so a secret is never split) then clipped."""
+    return redact(s)[:n]
 
 
 def _map_message(m: Message) -> dict[str, Any]:

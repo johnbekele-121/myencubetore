@@ -302,3 +302,20 @@ async def test_http_ensure_idea_treats_concurrent_create_as_success():
 
     await make(handler).ensure_idea("idea-abc", "Surplus restaurant meals for night-shift workers")
     assert calls == [("GET", "/v1/ideas/idea-abc"), ("POST", "/v1/ideas")]
+
+
+async def test_default_sink_client_ignores_proxy_env(monkeypatch):
+    from mye_agents.llm.http import aclose_shared, loopback_shared_client, shared_client
+
+    monkeypatch.setenv("HTTP_PROXY", "http://127.0.0.1:9")
+    monkeypatch.setenv("ALL_PROXY", "http://127.0.0.1:9")
+    try:
+        sink = HttpApiSink("http://127.0.0.1:4500", token="fake-token-0000")  # noqa: S106
+        internal = sink._http()
+        assert internal._trust_env is False
+        assert not [m for m in internal._mounts.values() if m is not None]
+        assert internal is not shared_client()
+        assert shared_client()._trust_env is True
+        assert loopback_shared_client() is internal
+    finally:
+        await aclose_shared()

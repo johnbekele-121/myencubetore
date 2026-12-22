@@ -21,7 +21,6 @@ _DESCRIPTIONS = {
     "setScore": "set a dimension score 0-10 you own",
     "adjustScore": "nudge a dimension score you own by delta (-2..2) with evidence",
     "setScenario": "not available to personas",
-    "addSource": "register a cited source (normally automatic via cite)",
 }
 
 
@@ -50,6 +49,7 @@ def _inline(node: Any, docs: dict[str, Any], current: str) -> Any:
 def build_ops_item_schema() -> dict[str, Any]:
     docs: dict[str, Any] = {}
     ops = _inline(copy.deepcopy(load_schema("patch")["$defs"]["Op"]["oneOf"]), docs, "patch")
+    ops = [v for v in ops if v["properties"]["op"]["const"] != "addSource"]  # only `cite` registers sources
     for variant in ops:
         name = variant["properties"]["op"]["const"]
         if name in _DESCRIPTIONS:

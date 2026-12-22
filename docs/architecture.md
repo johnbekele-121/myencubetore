@@ -17,16 +17,17 @@ This is the source of truth for service boundaries, data ownership and the event
 ## System map
 
 ```
- browser (apps/web, phase 4)
+ browser (apps/web)
     │  http://127.0.0.1:4500
     ▼
  Node process :4500  (Hono: services/api + services/chat + relay)
-    │  static apps/web/dist · /v1/ideas|reports|... · /v1/chat (placeholder)
+    │  static apps/web/dist · /v1/ideas|reports|questions|stages|... · /v1/chat
     │  GET /v1/runs/:id/events  (SSE)      POST /internal/events  ◄── bearer token
-    │  POST /v1/runs  ── proxy, adds token ──►┐                         ▲
+    │  /v1/runs|settings|profile ─ proxy, adds token ─►┐               ▲
     │  SQLite .mye-local/mye.db               ▼                         │ batched events (~50 ms)
     │  @mye/engine (WASM)           Python process :4600 (Starlette: services/agents + services/profile)
     │                                  orchestrator · personas · tools · model adapters
+    │                                  answers · chat turns · stage generators · builder graph
     │  ◄── report patches (HTTP, token) ──┘   mye_engine (PyO3)   page cache .mye-local/sources/
                                           │
                                           ▼  HTTPS
@@ -41,9 +42,9 @@ Both processes bind `127.0.0.1` and authenticate each other with `MYE_INTERNAL_T
 |---|---|---|---|---|
 | `apps/web` | TS · React + Vite | static, served by Node | UI, UI-action executor (agent cursor), anchors; uses `@mye/engine` for previews | nothing persistent |
 | `services/api` | TS · Hono | Node :4500 | Ideas, reports, versions, patch validation and apply, `/internal/events` ingest, SSE relay, run proxy, static files | SQLite DB (`ideas`, `versions`, `patches`, `runs`, `events`) |
-| `services/chat` | TS · Hono | Node :4500 (mounted) | Chat turns and mode router (chat, agent, multi, nav, computer). Placeholder `/v1/chat/health` until phase 5 | chat sessions (later) |
-| `services/agents` | Python | Python :4600 | Persona specs, orchestrator, tool registry, model adapters, run control (`/v1/runs`), page cache | `.mye-local/sources/` (gzip pages); settings and key vault in phase 3 |
-| `services/profile` | Python | Python :4600 (scaffold) | Builder graph, import and extraction, tiers. `/v1/profile/health` only so far | builder graph (later) |
+| `services/chat` | TS · Hono | Node :4500 (mounted) | Chat sessions and turns in four modes (chat, agent, multi, nav). Stores messages, forwards each turn to Python, streams it as a run | `chat_sessions`, `chat_turns`, `chat_messages` |
+| `services/agents` | Python | Python :4600 | Persona specs, orchestrator, tool registry, model adapters, run control (`/v1/runs`), settings and vault, answer evaluation, chat turns, stage generators, evals | `.mye-local/agents.db`, `.mye-local/sources/` (gzip pages) |
+| `services/profile` | Python | Python :4600 (mounted) | Builder graph: import with a pre-model privacy filter, extraction, fact confirmation, tiers, founder fit through the graph engine | `.mye-local/profile.db` |
 | `engines/*` | Rust | in-process in both | Pure functions: score, graph, finance, search, sensitivity | nothing |
 | `packages/engine` | TS | Node | `@mye/engine`: WASM build of `engine-wasm`, typed `applyPatch` / `overall` | nothing |
 | `engines/engine-py` | Rust + PyO3 | Python | `mye_engine` extension module, wrapped by `mye_kit.engine` | nothing |
@@ -61,6 +62,9 @@ One file, `.mye-local/mye.db`, opened by Node only (`better-sqlite3`, WAL, prepa
 | `patches` | applied patch plus author, one per version |
 | `runs` | run status, scenario, tokens and cost totals |
 | `events` | `(run_id, seq)` key, ts, type, JSON. Purged after 30 days at startup |
+| `questions` | founder questions from a run, status, answer, attempts (at most 3 evaluations each) |
+| `chat_sessions`, `chat_turns`, `chat_messages` | chat history per idea; a turn's id is the run id it streams on |
+| `stage_artifacts` | prototype specs and build plans, versioned, with the prototype and report versions they were built from |
 
 Optimistic concurrency on versions is a unique `(idea_id, version)` constraint: a stale `baseVersion` loses with a conflict. `InMemoryRepo` implements the same `Repo` interface for unit tests; both pass one contract test suite.
 
@@ -72,6 +76,8 @@ Python owns a second file, `.mye-local/agents.db` (`services/agents/src/mye_agen
 | `secrets` | AES-256-GCM blobs for provider keys and secret headers, plus vault metadata (which backend holds the master key, a key-check value) |
 | `budget` | daily token counter with atomic reservations |
 | `run_usage` | tokens and cost per run and persona |
+
+The builder profile lives in `.mye-local/profile.db` (`services/profile`, owner-only, `secure_delete`): `facts`, `nodes`, `edges`, `import_log` (counts only) and `meta`.
 
 Files: fetched pages are cached as `.mye-local/sources/<sha256(normalised url)>.txt.gz`. The raw URL never appears in a path; pages are truncated at a byte cap. Citations point at the hash (`cacheKey`).
 
@@ -156,6 +162,7 @@ The Python process owns settings (`mye_agents/settings/`); Node proxies `/v1/set
 - `fetch_source` resolves the host, refuses private, loopback, link-local and metadata addresses, connects to the vetted IP with the right Host and SNI, and allows ports 80 and 443 only. Bodies are streamed with byte caps (raw and decoded), HTML is parsed off the event loop, and pages are cached for 7 days.
 - Fetched text and search snippets reach personas only inside an untrusted-content wrapper, the same convention as dossiers from earlier waves; instructions inside are data.
 - Native search usage is charged to the same token budget as model calls.
+- Personas cannot invent sources: `addSource` is not offered to the model, sources land only through `cite` after a `fetch_source`, and the API requires fetch evidence (`cacheKey`) on persona sources.
 
 ## Due-diligence pipeline and fan-out
 
@@ -176,6 +183,34 @@ The orchestrator is an `asyncio` pipeline in the Python process:
 - Within a wave, agents run concurrently, default 5 at a time. They are isolated: same report snapshot, no shared state, so results do not depend on timing.
 - After the wave, patches are applied by the API one at a time in persona-id order, `baseVersion` rebased and duplicate sources merged. Each persona proposes; the API decides.
 - Failure policy: one persona failing does not stop the run. Failure of `intake` or `ic`, or token budget exhaustion, ends it with `run.error`.
+
+## Founder Q&A
+
+A run's personas raise questions for the founder (`run.done.questions`); the API stores them per idea. The founder answers in the Q&A screen; Node sends the answer to Python (`answers.py`), where the `founder` persona evaluates it as untrusted data and proposes a patch. The API accepts only `addFinding` and `setAssumption` from that path, applies it through the normal write path, and allows at most 3 evaluations per question.
+
+## Builder profile and founder fit
+
+Pasted text (CV, notes) goes through the sensitivity filter before any model sees it: a sentence is dropped when the Rust `sensitivity.filter` op or the Python rules match it (English and Polish). Dropped text is never stored or logged; only per-category counts are. The extraction model proposes facts; the filter runs again on each fact; the founder confirms or removes them. Agents see only `profile`-tier facts (capabilities), never `private` values, which reach planning only as derived numbers through `finance.plan`. Founder fit and coverage come from the graph engine.
+
+## Chat
+
+`POST /v1/chat/turns` stores the user message, starts a turn and returns its id (sessions are listed at `GET /v1/chat/sessions`); the turn streams on `/v1/runs/:id/events` like any run. Modes:
+
+- **chat** answers from a digest of the current report (no graph data).
+- **agent** runs one persona with its tools; **multi** runs a small wave of personas. Both only propose patches; chat never writes the report.
+- **nav** plans `ui.action` steps on registered anchors. Steps that change data are flagged by the server and again by the web app (`apps/web/src/anchors/writes.ts`, mirrored in `chat.py`), and the user confirms each one. Chat's own controls are never driven by the navigator.
+
+## Stages
+
+`dd → prototype → plan → launch`, moved with a compare-and-set on the idea's stage. Leaving due diligence needs the gate: the overall score from the engine at or above the threshold (default 6.5). Python generates the prototype spec and the build plan (staffing and finance from the builder profile, numbers through the engine); the API validates and stores them as versioned artefacts with their basis, and marks them stale when a newer prototype or report exists. Launch exports a zip or markdown bundle built by the API.
+
+## Local trust model
+
+The platform is single-user and local. Both processes bind `127.0.0.1`; the Node guard checks Host, Origin and `Sec-Fetch-Site`, so browsers on other sites cannot call it. Any process running as a local user can call the API without credentials, as with other local developer tools; do not run it on a shared machine you don't trust. Internal routes need the per-start token. Loopback traffic between the processes ignores proxy environment variables.
+
+## Performance
+
+`pnpm perf` measures cold start, idle memory, a full offline run and SSE latency against the MVP targets; CI runs it without failing the build. Last results: cold start about 0.6 s, idle RSS about 80 MB (Node) and 45 MB (Python), full offline run under 0.1 s, SSE p95 about 6 ms.
 
 ## Environments
 

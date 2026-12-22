@@ -364,8 +364,8 @@ def test_plan_actions_caps_the_number_of_steps():
         ("qa-input:q1", True, False),
         ("kpi:overall", True, False),
         ("kpi:other", False, False),
-        ("scn:market:other", True, False),
-        ("scn:funding:seed", True, False),
+        ("scn:market:other", True, True),
+        ("scn:funding:seed", True, True),
         ("source:3", True, False),
         ("finding:market:2", True, False),
         ("btn:unknown-new-thing", False, True),
@@ -383,12 +383,31 @@ def test_plan_actions_caps_the_number_of_steps():
         ("btn:move-stage", True, True),
         ("btn:export-zip", True, True),
         ("btn:export-markdown", True, True),
-        ("panel:x", False, False),
+        ("panel:x", False, True),
     ],
 )
 def test_anchor_registry_and_write_classification(anchor, known, writes):
     assert anchor_in_registry(anchor) is known
-    assert anchor_writes(anchor) is writes
+    assert anchor_writes(anchor, "click") is writes
+
+
+@pytest.mark.parametrize("kind", ["type", "select"])
+@pytest.mark.parametrize("anchor", ["qa-input:q1", "stage:report", "btn:new-idea", "tab:settings"])
+def test_type_and_select_always_write(anchor, kind):
+    assert anchor_writes(anchor, kind) is True
+
+
+@pytest.mark.parametrize("anchor", ["", "nonsense", "panel:x", "btn:", "btn:new-idea:extra", "stage:a:b:c",
+                                    "profile:x", "qa-submit:q1", "scn:market:PL"])
+def test_unknown_invalid_and_non_view_anchors_write(anchor):
+    assert anchor_writes(anchor, "click") is True
+
+
+def test_plan_actions_forces_confirm_for_type_and_select():
+    steps = [{"kind": "type", "anchor": "qa-input:q1", "label": "answer", "text": "hello"},
+             {"kind": "click", "anchor": "stage:report", "label": "report"}]
+    out = plan_actions(steps)
+    assert [a["requiresConfirm"] for a in out] == [True, False]
 
 
 def test_parse_nav_reply_variants():

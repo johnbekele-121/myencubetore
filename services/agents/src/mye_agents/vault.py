@@ -247,12 +247,21 @@ class Vault:
         if aead is not None:
             return aead
         with self._open_lock:
-            if self._aead is None:
+            fresh = self._aead is None
+            if fresh:
                 self._load()
             aead = self._aead
         if aead is None:  # _load either sets it or raises
             raise VaultError("vault is not open")
+        if fresh:
+            self._register_saved()
         return aead
+
+    def _register_saved(self) -> None:
+        """Make every saved secret redactable from the moment the vault opens, not only after its first
+        resolve(): an error path may echo a key before anything resolved it."""
+        for user_id, name in self._db.execute("SELECT user_id, name FROM secrets"):
+            self._peek(str(user_id), str(name))
 
     def _meta_get(self, key: str) -> str | None:
         rows = self._db.execute("SELECT value FROM vault_meta WHERE key=?", (key,))
