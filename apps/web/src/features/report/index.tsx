@@ -261,16 +261,6 @@ function ReportView({ ideaId, idea, stored }: { ideaId: string; idea: Idea | und
         <EmptyState title="No assumptions" />
       ),
     },
-    {
-      id: "qa",
-      label: (
-        <>
-          Q&A <small>(coming in phase 5)</small>
-        </>
-      ),
-      disabled: true,
-      tabProps: anchorProps("tab", "qa"),
-    },
   ];
 
   return (

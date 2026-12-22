@@ -4,7 +4,7 @@ import { anchor, ANCHOR_AREAS, type Anchor, type AnchorArea } from "@mye/contrac
 
 export interface AnchorEntry {
   /** Where it appears (feature or "shell"). */
-  owner: "shell" | "workspace" | "desk" | "report" | "versions" | "settings";
+  owner: "shell" | "workspace" | "desk" | "report" | "versions" | "qa" | "settings";
   /** id (and sub) grammar for humans. */
   shape: string;
   note: string;
@@ -25,6 +25,9 @@ export const ANCHOR_REGISTRY: Partial<Record<AnchorArea, AnchorEntry[]>> = {
     { owner: "report", shape: "btn:edit-score-<key>", note: "try a new score for a dimension (engine preview)" },
     { owner: "settings", shape: "btn:test-connection:<providerId> | btn:save-settings", note: "settings actions" },
   ],
+  qa: [{ owner: "qa", shape: "qa:<questionId>", note: "question card (':' in ids becomes '_')" }],
+  "qa-input": [{ owner: "qa", shape: "qa-input:<questionId>", note: "answer textarea" }],
+  "qa-submit": [{ owner: "qa", shape: "qa-submit:<questionId>", note: "submit the answer" }],
   scn: [{ owner: "workspace", shape: "scn:market:<CC> | scn:market:other | scn:funding:<f>", note: "scenario chips" }],
   persona: [{ owner: "desk", shape: "persona:<id>", note: "agent desk card" }],
   dim: [{ owner: "report", shape: "dim:<key>", note: "dimension card" }],

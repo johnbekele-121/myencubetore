@@ -1,11 +1,14 @@
 // Typed fetch client for the Node API (same origin; Vite proxies /v1 in dev). One function per endpoint.
 // Never logs request bodies or headers: settings calls carry API keys.
 import type {
+  AnswerVerdict,
   Limits,
   PersonaId,
   Provider,
   ProviderTestResult,
   ProviderWrite,
+  Question,
+  QuestionList,
   Report,
   ReportDiff,
   ReportPatch,
@@ -19,6 +22,14 @@ import type {
 } from "@mye/contracts";
 
 export type { ReportDiff };
+
+/** POST /v1/ideas/:id/answers response. */
+export interface AnswerResult {
+  verdict: AnswerVerdict;
+  question: Question;
+  version?: number;
+  patchError?: string;
+}
 
 /* ---------- shapes the API returns that contracts do not (yet) generate ---------- */
 
@@ -196,6 +207,10 @@ export function createApi(opts: ApiOptions = {}) {
       status: (runId: string, o: Sig = {}) => request<RunStatus>("GET", `/v1/runs/${e(runId)}`, o),
       cancel: (runId: string) => request<unknown>("POST", `/v1/runs/${e(runId)}/cancel`, { body: {} }),
       list: (ideaId: string, o: Sig = {}) => request<RunStatus[]>("GET", "/v1/runs", { ...o, query: { ideaId } }),
+    },
+    qa: {
+      questions: (ideaId: string, o: Sig = {}) => request<QuestionList>("GET", `/v1/ideas/${e(ideaId)}/questions`, o),
+      answer: (ideaId: string, body: { questionId: string; answer: string }) => request<AnswerResult>("POST", `/v1/ideas/${e(ideaId)}/answers`, { body }),
     },
     personas: {
       list: (o: Sig = {}) => request<PersonaCard[]>("GET", "/v1/personas", o),
