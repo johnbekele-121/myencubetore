@@ -128,7 +128,7 @@ describe("stage state and transitions", () => {
 
     expect((await put("/ideas/shiftplate/plan", plan())).status).toBe(200);
     const r3 = await post("/ideas/shiftplate/stage", { to: "launch" });
-    expect(await json<StageState>(r3)).toMatchObject({ stage: "launch", gate: { passed: true, reasons: [] } });
+    expect(await json<StageState>(r3)).toMatchObject({ stage: "launch", gate: { passed: false, reasons: ["final stage"] } });
     expect((await call("/ideas/shiftplate")).status).toBe(200);
   });
 
@@ -149,7 +149,7 @@ describe("stage state and transitions", () => {
   it("the last stage has no next transition", async () => {
     await moveTo("launch");
     const s = await json<StageState>(await call("/ideas/shiftplate/stage"));
-    expect(s.gate).toMatchObject({ passed: true, reasons: [] });
+    expect(s.gate).toMatchObject({ passed: false, reasons: ["final stage"], overall: 9, threshold: 6.5 });
     expect((await post("/ideas/shiftplate/stage", { to: "launch" })).status).toBe(409);
   });
 });
@@ -632,5 +632,112 @@ describe("stage repo and wiring", () => {
     expect((await call2("GET", "/v1/ideas/shiftplate/launch/export")).status).toBe(200);
     server.relay.close();
     repo.close();
+  });
+});
+
+describe("finance and provenance of edited plans", () => {
+  async function planReady() {
+    await moveTo("plan");
+    await put("/ideas/shiftplate/prototype", proto());
+    expect((await post("/ideas/shiftplate/plan")).status).toBe(201);
+  }
+
+  it("PUT keeps finance only while phases and staffing are unchanged", async () => {
+    await planReady();
+    const same = await put("/ideas/shiftplate/plan", plan({ stack: [{ layer: "web", choice: "Vue", why: "Edited" }], finance: { surplusPln: 1 } }));
+    expect((await json<BuildPlan>(same)).finance).toEqual({ surplusPln: 3000 });
+    const phases = await put("/ideas/shiftplate/plan", plan({ phases: [{ id: "P1", name: "Pilot", goal: "One hospital", weeks: 7, deliverables: ["MVP"] }] }));
+    expect((await json<BuildPlan>(phases)).finance).toBeUndefined();
+    // once dropped it does not come back
+    const later = await put("/ideas/shiftplate/plan", plan({ phases: [{ id: "P1", name: "Pilot", goal: "One hospital", weeks: 7, deliverables: ["MVP"] }] }));
+    expect((await json<BuildPlan>(later)).finance).toBeUndefined();
+  });
+
+  it("PUT drops finance when the staffing changes", async () => {
+    await planReady();
+    const res = await put("/ideas/shiftplate/plan", plan({ staffing: [{ role: "Founder", count: 2, source: "founder" }] }));
+    expect((await json<BuildPlan>(res)).finance).toBeUndefined();
+  });
+
+  it("records the prototype and report versions a plan was generated from", async () => {
+    await planReady();
+    expect(stages.latest("shiftplate", "prototype")!.basis).toEqual({ reportVersion: 1 });
+    expect(stages.latest("shiftplate", "plan")!.basis).toEqual({ prototypeVersion: 1, reportVersion: 1 });
+    await put("/ideas/shiftplate/plan", plan({ summary: undefined } as never));
+    expect(stages.latest("shiftplate", "plan")!.basis).toEqual({ prototypeVersion: 1, reportVersion: 1 });
+  });
+
+  const exportMd = async () => (await call("/ideas/shiftplate/launch/export?format=markdown")).text();
+
+  it("the export names the versions and the finance caption", async () => {
+    await planReady();
+    const md = await exportMd();
+    expect(md).toContain("Plan generated from prototype v1 / report v1.");
+    expect(md).toContain("Prototype generated from report v1.");
+    expect(md).toContain("Finance engine output for the generated plan.");
+    expect(md).not.toContain("Warning");
+  });
+
+  it("the export warns when the prototype or the report moved on", async () => {
+    await planReady();
+    await put("/ideas/shiftplate/prototype", proto({ summary: "Edited later" }));
+    stages.append("shiftplate", "prototype", TS, (v) => ({ ...proto(), version: v }), { reportVersion: 1 });
+    const res = await post("/reports/shiftplate/patches", {
+      ideaId: "shiftplate",
+      baseVersion: 1,
+      author: { kind: "founder", id: "me" },
+      reason: "edit",
+      ops: [{ op: "setThesis", thesis: "A new thesis for the idea." }],
+    });
+    expect(res.status).toBe(201);
+    const md = await exportMd();
+    expect(md).toContain("Warning: the latest prototype is v3, newer than the one this was generated from.");
+    expect(md).toContain("Warning: the latest report is v2, newer than the one this was generated from.");
+  });
+
+  it("omits the finance section when the plan has none", async () => {
+    await planReady();
+    await put("/ideas/shiftplate/plan", plan({ staffing: [{ role: "Founder", count: 3, source: "hire" }] }));
+    const md = await exportMd();
+    expect(md).not.toContain("## Finance");
+    expect(md).not.toContain("Finance engine output");
+  });
+});
+
+describe("setStage compare-and-set", () => {
+  it("only moves from the expected stage", async () => {
+    const mem = new InMemoryRepo();
+    const sqlite = new SqliteRepo(":memory:");
+    for (const r of [mem, sqlite]) {
+      await r.createIdea({ id: "i-1", userId: "u1", raw: "an idea long enough", stage: "dd", currentVersion: 0, createdAt: TS });
+      expect(await r.setStage("u1", "i-1", "prototype", "plan")).toBe(false);
+      expect((await r.getIdea("u1", "i-1"))!.stage).toBe("dd");
+      expect(await r.setStage("u1", "i-1", "prototype", "dd")).toBe(true);
+      expect(await r.setStage("u1", "i-1", "plan")).toBe(true);
+      expect(await r.setStage("u1", "missing-idea", "plan")).toBe(false);
+    }
+  });
+
+  it("a concurrent change makes the transition a 409", async () => {
+    const real = repo.setStage.bind(repo);
+    repo.setStage = async (u, i, to, expected) => {
+      await real(u, i, "prototype"); // someone else got there first
+      return real(u, i, to, expected);
+    };
+    const res = await post("/ideas/shiftplate/stage", { to: "prototype" });
+    expect(res.status).toBe(409);
+    expect((await json<{ error: string }>(res)).error).toMatch(/changed concurrently/);
+  });
+});
+
+describe("autolinks", () => {
+  it("esc breaks http, https, www and e-mail autolinks", () => {
+    const out = esc("see http://evil.example/x https://evil.example www.evil.example mail me@evil.example");
+    expect(out).not.toMatch(/https?:\/\/[a-z]/);
+    expect(out).not.toMatch(/www\.[a-z]/i);
+    expect(out).not.toMatch(/[a-z]@[a-z]/);
+    expect(out).toContain("http://\u200bevil.example");
+    expect(out).toContain("www\u200b.evil.example");
+    expect(out).toContain("me\u200b@evil.example");
   });
 });

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import type { Dimension, Report, ReportPatch } from "@mye/contracts";
 import { Badge, Button, Card, EmptyState, ErrorState, Kpi, ScoreBar, Spinner, Tabs, type TabItem } from "@mye/ui";
-import { api, ApiError, type Idea, type StoredVersion } from "../../api/client";
+import { api, ApiError, type Idea, type StageRefusal, type StoredVersion } from "../../api/client";
 import { anchorProps } from "../../anchors";
 import { useIdeaId } from "../../app/useIdeaId";
 import { invalidate, invalidatePrefix, useQuery } from "../../state/useQuery";
@@ -32,7 +32,7 @@ const verdictText = (e: Engine): string => (e.state === "loading" ? "Checking ga
 
 function errorLines(e: unknown): string[] {
   if (e instanceof ApiError) {
-    const b = e.body as { overall?: number; gate?: number; reason?: string } | undefined;
+    const b = e.body as StageRefusal | undefined;
     const extra = b && typeof b.overall === "number" ? [`overall ${fmt(b.overall)} vs gate ${fmt(b.gate)}${b.reason ? `: ${b.reason}` : ""}`] : [];
     return [e.error, ...e.messages, ...extra];
   }

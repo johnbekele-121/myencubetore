@@ -339,21 +339,34 @@ _PLAN_TOOL = ToolSpec(
 
 
 def staffing_from_coverage(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """One staffing row per coverage row that has a plan mode (count 1), source by STAFFING_SOURCE."""
+    """One staffing row per coverage row that has a plan mode (count 1), source by STAFFING_SOURCE.
+    A capability the founder's graph already covers is the founder's, whatever the playbook mode says."""
     out: list[dict[str, Any]] = []
     for row in rows:
         mode, cap = row.get("plan"), row.get("capability")
         if mode in STAFFING_SOURCE and isinstance(cap, str) and cap:
-            out.append({"role": cap.replace("_", " ")[:80], "count": 1, "source": STAFFING_SOURCE[mode]})
+            source = "founder" if row.get("status") == "covered" else STAFFING_SOURCE[mode]
+            out.append({"role": cap.replace("_", " ")[:80], "count": 1, "source": source})
         if len(out) >= MAX_STAFFING:
             break
     return out
 
 
-def _coverage_rows(engine: Any, req: PlanRequest) -> list[dict[str, Any]]:
+def _rows_of(out: Any) -> list[dict[str, Any]]:
+    rows = out.get("rows") if isinstance(out, dict) else None
+    return [r for r in rows if isinstance(r, dict)] if isinstance(rows, list) else []
+
+
+def _coverage_rows(engine: Any, req: PlanRequest, profile: Any = None) -> list[dict[str, Any]]:
+    """Caller rows, else the profile service's coverage, else the engine with an empty graph."""
     if req.coverage is not None:
         return req.coverage
     scenario = req.report.scenario.dump()
+    if profile is not None:
+        try:
+            return _rows_of(profile.coverage(req.idea_id, scenario["market"], scenario["funding"]))
+        except (RuntimeError, KeyError, ValueError, TypeError) as e:
+            log.warning("profile coverage unavailable: %s", type(e).__name__)
     for idea in (req.idea_id, FALLBACK_IDEA):
         try:
             out = engine.call("graph.coverage", {"graph": EMPTY_GRAPH, "idea": idea, "scenario": scenario})
@@ -364,9 +377,18 @@ def _coverage_rows(engine: Any, req: PlanRequest) -> list[dict[str, Any]]:
     return []
 
 
-def _finance(engine: Any, fin: FinanceInputIn | None) -> dict[str, Any] | None:
+def _finance(engine: Any, fin: FinanceInputIn | None, profile: Any = None, scenario: Any = None
+             ) -> dict[str, Any] | None:
+    """Request input goes to finance.plan as is; else the profile's engine-derived numbers (never raw)."""
     if fin is None:
-        return None
+        if profile is None:
+            return None
+        try:
+            derived = profile.agent_context(None, scenario.market, scenario.funding).get("financeDerived")
+        except (RuntimeError, KeyError, ValueError, TypeError) as e:
+            log.warning("derived finance unavailable: %s", type(e).__name__)
+            return None
+        return derived if isinstance(derived, dict) and derived else None
     try:
         out = engine.call("finance.plan", fin.dump())
     except EngineError as e:
@@ -421,6 +443,9 @@ def _build_plan(
     }
     if finance is not None:
         plan["finance"] = finance
+    for p in phases:  # a model may send 3.0 for 3: integral floats are accepted
+        if isinstance(p["weeks"], float) and p["weeks"].is_integer():
+            p["weeks"] = int(p["weeks"])
     bad_weeks = any(isinstance(p["weeks"], bool) or not isinstance(p["weeks"], int) for p in phases)
     if (
         bad_weeks
@@ -435,17 +460,19 @@ def _build_plan(
 
 
 async def generate_plan(
-    router: Any, engine: Any, req: PlanRequest, *, user_id: str, timeout_s: float = STAGE_TIMEOUT_S
+    router: Any, engine: Any, req: PlanRequest, *, user_id: str, timeout_s: float = STAGE_TIMEOUT_S,
+    profile: Any = None,
 ) -> dict[str, Any]:
     """Returns a BuildPlan (version 1; the API assigns the stored version)."""
     if req.report.idea_id != req.idea_id:
         raise StageError(422, "report belongs to another idea")
     if req.prototype.get("ideaId") != req.idea_id or prototype_errors(req.prototype):
         raise StageError(422, "prototype is not a valid PrototypeSpec for this idea")
-    staffing = staffing_from_coverage(_coverage_rows(engine, req))
+    rows = await asyncio.to_thread(_coverage_rows, engine, req, profile)
+    staffing = staffing_from_coverage(rows)
     if not staffing:
         staffing = [{"role": "Founder", "count": 1, "source": "founder"}]
-    finance = _finance(engine, req.finance)
+    finance = await asyncio.to_thread(_finance, engine, req.finance, profile, req.report.scenario)
     chat = ChatRequest(
         system=_PLAN_SYSTEM,
         messages=[Message.user(_plan_prompt(req, staffing))],
@@ -486,7 +513,10 @@ async def handle_stage_request(kind: str, request: Any, state: Any, user_id: str
         if isinstance(body, PrototypeRequest):
             out = await generate_prototype(state.get_router(), body, user_id=user_id)
         else:
-            out = await generate_plan(state.get_router(), state.get_engine(), body, user_id=user_id)
+            profile = None if fake_llm else state.profile  # offline runs never open the profile store
+            out = await generate_plan(
+                state.get_router(), state.get_engine(), body, user_id=user_id, profile=profile
+            )
     except StageError as e:
         return _json(e.status, {"error": str(e)})
     except BudgetExceeded:

@@ -8,7 +8,8 @@ import { buildBundleFiles, concatMarkdown, manifest } from "./export.js";
 import type { QaRepo } from "./qa-repo.js";
 import type { Repo } from "./repo.js";
 import type { ArtifactKind, StageRepo } from "./stage-repo.js";
-import { STAGES, type Idea, type Stage } from "./types.js";
+import { DEFAULT_GATE, STAGES, type Idea, type Stage } from "./types.js";
+import type { ArtifactBasis } from "./stage-repo.js";
 import { zip } from "./zip.js";
 
 /* ---------- generator (Node side of POST /internal/stages/*) ---------- */
@@ -125,7 +126,14 @@ export interface StageCtx {
   engineOr502: <T>(fn: () => Promise<T>, storedInput?: boolean) => Promise<T>;
 }
 
-const DEFAULT_GATE = 6.5;
+export { DEFAULT_GATE };
+
+/** JSON with sorted keys, for comparing documents regardless of key order. */
+function canonical(x: unknown): string {
+  if (Array.isArray(x)) return `[${x.map(canonical).join(",")}]`;
+  if (x && typeof x === "object") return `{${Object.keys(x).sort().map((k) => `${JSON.stringify(k)}:${canonical((x as Record<string, unknown>)[k])}`).join(",")}}`;
+  return JSON.stringify(x);
+}
 const atLeast = (stage: Stage, min: Stage) => STAGES.indexOf(stage) >= STAGES.indexOf(min);
 
 export function registerStageRoutes(app: Hono<StageEnv, any, any>, ctx: StageCtx): void {
@@ -152,7 +160,7 @@ export function registerStageRoutes(app: Hono<StageEnv, any, any>, ctx: StageCtx
   /** `gate`: whether the next transition is open. overall/threshold always describe the latest report. */
   async function stageState(idea: Idea): Promise<StageState> {
     const next = STAGES[STAGES.indexOf(idea.stage) + 1];
-    const b = next ? await blockers(idea, next) : { reasons: [] as string[] };
+    const b = next ? await blockers(idea, next) : { reasons: ["final stage"] };
     let { overall, threshold } = b;
     if (overall === undefined) {
       const report = await latestReport(idea);
@@ -180,7 +188,7 @@ export function registerStageRoutes(app: Hono<StageEnv, any, any>, ctx: StageCtx
       const gateFields = to === "prototype" && b.overall !== undefined ? { ok: false, overall: b.overall, gate: b.threshold, reason: "below gate" } : {};
       return c.json({ error: b.reasons[0], violations: b.reasons, ...gateFields }, 409);
     }
-    await repo.setStage(idea.userId, idea.id, to);
+    if (!(await repo.setStage(idea.userId, idea.id, to, idea.stage))) throw new HTTPException(409, { message: "the stage changed concurrently; reload and retry" });
     return c.json(await stageState({ ...idea, stage: to }));
   });
 
@@ -196,10 +204,10 @@ export function registerStageRoutes(app: Hono<StageEnv, any, any>, ctx: StageCtx
   const requireStage = (idea: Idea, min: Stage) => {
     if (!atLeast(idea.stage, min)) fail(409, `stage must be ${min} or later (currently ${idea.stage})`, [`move the idea to ${min} first`]);
   };
-  const needPrototype = (idea: Idea): PrototypeSpec => {
+  const needPrototype = (idea: Idea): { spec: PrototypeSpec; version: number } => {
     const p = saved(idea, "prototype");
     if (!p) fail(409, "no saved prototype spec", ["generate or save a prototype first"]);
-    return p!.json as unknown as PrototypeSpec;
+    return { spec: p!.json as unknown as PrototypeSpec, version: p!.version };
   };
 
   const guarded = async <T>(key: string, fn: () => Promise<T>): Promise<T> => {
@@ -220,8 +228,8 @@ export function registerStageRoutes(app: Hono<StageEnv, any, any>, ctx: StageCtx
     }
   };
 
-  const store = (idea: Idea, kind: ArtifactKind, doc: Record<string, unknown>) => {
-    const row = needStages().append(idea.id, kind, ctx.now().toISOString(), (version) => ({ ...doc, ideaId: idea.id, version }));
+  const store = (idea: Idea, kind: ArtifactKind, doc: Record<string, unknown>, basis: ArtifactBasis) => {
+    const row = needStages().append(idea.id, kind, ctx.now().toISOString(), (version) => ({ ...doc, ideaId: idea.id, version }), basis);
     if (!row) fail(409, "too many versions stored for this idea");
     return row!.json;
   };
@@ -245,7 +253,7 @@ export function registerStageRoutes(app: Hono<StageEnv, any, any>, ctx: StageCtx
       const out = (await generated(() => gen.prototype({ ideaId: idea.id, report: report! }))) as Record<string, unknown>;
       const checked = checkPrototype({ ...out, ideaId: idea.id, version: 1 });
       if (!checked.ok) fail(502, "generator returned an invalid prototype", checked.violations);
-      return c.json(store(idea, "prototype", out), 201);
+      return c.json(store(idea, "prototype", out, { reportVersion: report!.version }), 201);
     });
   });
 
@@ -260,7 +268,8 @@ export function registerStageRoutes(app: Hono<StageEnv, any, any>, ctx: StageCtx
     if (spec.ideaId !== idea.id) fail(422, "ideaId does not match the idea", ["ideaId does not match the idea"]);
     const dups = [...duplicateIds("feature", spec.features.map((f) => f.id)), ...duplicateIds("screen", spec.screens.map((s) => s.id))];
     if (dups.length) fail(422, "duplicate ids", dups);
-    return c.json(store(idea, "prototype", spec as unknown as Record<string, unknown>), 200);
+    const basis = saved(idea, "prototype")?.basis ?? (idea.currentVersion ? { reportVersion: idea.currentVersion } : {});
+    return c.json(store(idea, "prototype", spec as unknown as Record<string, unknown>, basis), 200);
   });
 
   /* plan */
@@ -276,14 +285,14 @@ export function registerStageRoutes(app: Hono<StageEnv, any, any>, ctx: StageCtx
     needStages();
     const gen = needGenerator();
     requireStage(idea, "plan");
-    const prototype = needPrototype(idea);
+    const proto = needPrototype(idea);
     const report = await latestReport(idea);
     if (!report) fail(409, "no report yet");
     return guarded(`${idea.id}/plan`, async () => {
-      const out = (await generated(() => gen.plan({ ideaId: idea.id, report: report!, prototype }))) as Record<string, unknown>;
+      const out = (await generated(() => gen.plan({ ideaId: idea.id, report: report!, prototype: proto.spec }))) as Record<string, unknown>;
       const checked = checkPlan({ ...out, ideaId: idea.id, version: 1 });
       if (!checked.ok) fail(502, "generator returned an invalid build plan", checked.violations);
-      return c.json(store(idea, "plan", out), 201);
+      return c.json(store(idea, "plan", out, { prototypeVersion: proto.version, reportVersion: report!.version }), 201);
     });
   });
 
@@ -291,7 +300,7 @@ export function registerStageRoutes(app: Hono<StageEnv, any, any>, ctx: StageCtx
     const idea = await ctx.ideaOr404(c.get("userId"), c.req.param("id"));
     needStages();
     requireStage(idea, "plan");
-    needPrototype(idea);
+    const proto = needPrototype(idea);
     const body = await ctx.readBody(c);
     const checked = checkPlan(body);
     if (!checked.ok) fail(400, "invalid build plan", checked.violations);
@@ -299,10 +308,15 @@ export function registerStageRoutes(app: Hono<StageEnv, any, any>, ctx: StageCtx
     if (plan.ideaId !== idea.id) fail(422, "ideaId does not match the idea", ["ideaId does not match the idea"]);
     const dups = duplicateIds("phase", plan.phases.map((p) => p.id));
     if (dups.length) fail(422, "duplicate ids", dups);
-    // `finance` is engine output: edits cannot change it, the stored one is carried over.
+    // `finance` is engine output for the generated plan: edits cannot change it, and it is dropped as soon as
+    // the phases or the staffing differ from the stored plan (it would describe a plan that no longer exists).
     const { finance: _ignored, ...rest } = plan as BuildPlan & { finance?: unknown };
-    const keep = saved(idea, "plan")?.json.finance;
-    return c.json(store(idea, "plan", { ...rest, ...(keep !== undefined ? { finance: keep } : {}) }), 200);
+    const prev = saved(idea, "plan");
+    const same = prev !== null && canonical(prev.json.phases) === canonical(plan.phases) && canonical(prev.json.staffing) === canonical(plan.staffing);
+    const keep = same ? prev.json.finance : undefined;
+    // the basis stays that of the generated plan: an edit does not make it newer than what it was built on
+    const basis = prev?.basis ?? { prototypeVersion: proto.version, ...(idea.currentVersion ? { reportVersion: idea.currentVersion } : {}) };
+    return c.json(store(idea, "plan", { ...rest, ...(keep !== undefined ? { finance: keep } : {}) }, basis), 200);
   });
 
   /* launch bundle */
@@ -328,6 +342,10 @@ export function registerStageRoutes(app: Hono<StageEnv, any, any>, ctx: StageCtx
       passesGate: o.passesGate,
       prototype: proto!.json as unknown as PrototypeSpec,
       plan: plan!.json as unknown as BuildPlan,
+      prototypeBasis: proto!.basis,
+      planBasis: plan!.basis,
+      latestPrototypeVersion: proto!.version,
+      latestReportVersion: report!.version,
       questions: ctx.qa?.listQuestions(idea.id) ?? [],
     });
     return files;

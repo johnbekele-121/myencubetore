@@ -451,3 +451,84 @@ def test_route_failure_mapping(exc, status):
     with client({}, "stage-prototype", provider_factory=Boom) as c:
         r = c.post("/internal/stages/prototype", json={"ideaId": IDEA, "report": report()}, headers=AUTH)
     assert r.status_code == status and "secret" not in r.text
+
+
+# ---------- founder profile: coverage and derived finance ----------
+def _profile(tmp_path, *facts):
+    from mye_kit.engine import InProcessTransport
+    from mye_profile.models import ExtractedFact
+    from mye_profile.service import ProfileService
+    from mye_profile.store import ProfileStore
+
+    store = ProfileStore(tmp_path / "p.db")
+    svc = ProfileService(engine=lambda: EngineClient(InProcessTransport()), store=store)
+    if facts:
+        added = store.add_extraction([ExtractedFact(**f) for f in facts], [], "test", 1, 1, {})
+        for a in added:
+            store.confirm(a["id"])
+    return svc
+
+
+SKILL = {"ref": "a", "text": "Python in production", "nodeType": "Skill", "level": 3, "confidence": "high",
+         "capabilities": ["product_eng"]}
+NET = {"ref": "d", "text": "Net monthly income", "nodeType": "Finance", "value": 8123,
+       "metric": "net_monthly", "confidence": "high"}
+RAW_PRIVATE = "8123"
+
+
+async def test_plan_uses_the_profile_graph_for_staffing(tmp_path):
+    router, _ = router_for("stage-plan", tool("submit_plan", plan_out()))
+    with_skill = _profile(tmp_path, SKILL)
+    plan = await generate_plan(router, engine(), plan_req(), user_id="u", profile=with_skill)
+    expected = staffing_from_coverage(with_skill.coverage(IDEA, "US", "bootstrapped")["rows"])
+    assert plan["staffing"] == expected and len(expected) > 1
+    assert {"role": "product eng", "count": 1, "source": "founder"} in plan["staffing"]
+    assert any(s["source"] != "founder" for s in plan["staffing"])
+    assert "finance" not in plan  # no private Finance fact
+
+
+async def test_covered_capability_is_the_founders_whatever_the_playbook_says():
+    rows = [{"capability": "design", "status": "covered", "plan": "outsource"},
+            {"capability": "legal", "status": "gap", "plan": "outsource"}]
+    assert [s["source"] for s in staffing_from_coverage(rows)] == ["founder", "contract"]
+
+
+async def test_plan_finance_is_engine_derived_and_never_raw(tmp_path):
+    router, provider = router_for("stage-plan", tool("submit_plan", plan_out()))
+    svc = _profile(tmp_path, SKILL, NET)
+    plan = await generate_plan(router, engine(), plan_req(), user_id="u", profile=svc)
+    from mye_kit.engine import InProcessTransport
+
+    out = EngineClient(InProcessTransport()).call(
+        "finance.plan", {"netMonthlyPln": 8123, "startupBudgetPln": 0, "reservePln": 0, "items": []})
+    assert plan["finance"] == {"ventureCashPerMonthPln": out["toVenturePln"],
+                               "expensesConfirmed": out["expensesConfirmed"]}
+    sent = str(provider.requests[0].messages) + provider.requests[0].system
+    assert RAW_PRIVATE not in sent and "Net monthly income" not in sent
+    assert RAW_PRIVATE not in str(plan["staffing"])
+
+
+async def test_plan_without_a_profile_has_no_finance():
+    router, _ = router_for("stage-plan", tool("submit_plan", plan_out()))
+    plan = await generate_plan(router, engine(ROWS), plan_req(), user_id="u", profile=None)
+    assert "finance" not in plan
+
+
+async def test_broken_profile_falls_back_to_the_engine_graph():
+    class Broken:
+        def coverage(self, *a, **k):
+            raise RuntimeError("db locked")
+
+        def agent_context(self, *a, **k):
+            raise RuntimeError("db locked")
+
+    router, _ = router_for("stage-plan", tool("submit_plan", plan_out()))
+    plan = await generate_plan(router, engine(ROWS), plan_req(), user_id="u", profile=Broken())
+    assert len(plan["staffing"]) == 6 and "finance" not in plan
+
+
+async def test_integral_float_weeks_are_accepted():
+    bad = plan_out(phases=[{"name": "P", "goal": "g", "weeks": 3.0, "deliverables": []}])
+    router, _ = router_for("stage-plan", tool("submit_plan", bad))
+    plan = await generate_plan(router, engine(ROWS), plan_req(), user_id="u")
+    assert plan["phases"][0]["weeks"] == 3 and isinstance(plan["phases"][0]["weeks"], int)

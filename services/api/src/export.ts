@@ -1,4 +1,6 @@
 import type { BuildPlan, LaunchBundle, PrototypeSpec, Question, Report } from "@mye/contracts";
+import type { ArtifactBasis } from "./stage-repo.js";
+import { DEFAULT_GATE } from "./types.js";
 import { assertBundlePath } from "./zip.js";
 
 /**
@@ -15,6 +17,11 @@ export interface BundleInput {
   passesGate: boolean;
   prototype: PrototypeSpec;
   plan: BuildPlan;
+  /** Versions the stored prototype and plan were generated from, and the latest versions now. */
+  prototypeBasis?: ArtifactBasis;
+  planBasis?: ArtifactBasis;
+  latestPrototypeVersion?: number;
+  latestReportVersion?: number;
   questions: readonly Question[];
 }
 
@@ -33,7 +40,11 @@ export function esc(text: unknown): string {
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
-    .replace(/[\\`*_[\]()#|!~{}]/g, (c) => `\\${c}`);
+    .replace(/[\\`*_[\]()#|!~{}]/g, (c) => `\\${c}`)
+    // GFM extended autolinks (http://, https://, www., user@host): a zero-width space stops them matching
+    .replace(/:\/\//g, "://\u200b")
+    .replace(/\bwww\./gi, (m) => `${m.slice(0, 3)}\u200b.`)
+    .replace(/@/g, "\u200b@");
   // a leading list/heading/setext marker would start a block: escape its first character
   return escaped.replace(/^([-+=]|\d+(?=[.)]))/, (m) => (/^\d/.test(m) ? `${m}\u200b` : `\\${m}`));
 }
@@ -69,7 +80,7 @@ function readme(i: BundleInput): string {
     "## Verdict",
     "",
     `- Overall score: ${esc(i.overall)}`,
-    `- Gate (${esc(i.report.gate ?? 6.5)}): ${i.passesGate ? "passed" : "not passed"}`,
+    `- Gate (${esc(i.report.gate ?? DEFAULT_GATE)}): ${i.passesGate ? "passed" : "not passed"}`,
     `- Report version: ${esc(i.report.version)}`,
     "",
     "## Contents",
@@ -104,7 +115,7 @@ function reportDoc(i: BundleInput): string {
   return [
     "# Due-diligence report",
     "",
-    `Overall score ${esc(i.overall)}; gate ${esc(r.gate ?? 6.5)} ${i.passesGate ? "passed" : "not passed"}.`,
+    `Overall score ${esc(i.overall)}; gate ${esc(r.gate ?? DEFAULT_GATE)} ${i.passesGate ? "passed" : "not passed"}.`,
     "",
     "## Dimensions",
     "",
@@ -123,9 +134,22 @@ function reportDoc(i: BundleInput): string {
   ].join("\n");
 }
 
-function prototypeDoc(p: PrototypeSpec): string {
+const ver = (n: number | undefined) => (n === undefined ? "unknown" : `v${n}`);
+
+/** "Generated from ..." line plus a warning for each input that has moved on since. Numbers are printed, never computed. */
+function provenance(label: string, basis: ArtifactBasis | undefined, latest: { prototype?: number | undefined; report?: number | undefined }, uses: { prototype: boolean }): string[] {
+  const parts = [...(uses.prototype ? [`prototype ${ver(basis?.prototypeVersion)}`] : []), `report ${ver(basis?.reportVersion)}`];
+  const lines = ["", `_${label} generated from ${parts.join(" / ")}._`];
+  const newer = (a: number | undefined, b: number | undefined) => a !== undefined && b !== undefined && a !== b;
+  if (uses.prototype && newer(latest.prototype, basis?.prototypeVersion)) lines.push("", `> Warning: the latest prototype is ${ver(latest.prototype)}, newer than the one this was generated from.`);
+  if (newer(latest.report, basis?.reportVersion)) lines.push("", `> Warning: the latest report is ${ver(latest.report)}, newer than the one this was generated from.`);
+  return lines;
+}
+
+function prototypeDoc(p: PrototypeSpec, i: BundleInput): string {
   return [
     "# Prototype",
+    ...provenance("Prototype", i.prototypeBasis, { report: i.latestReportVersion }, { prototype: false }),
     "",
     esc(p.summary),
     "",
@@ -139,10 +163,11 @@ function prototypeDoc(p: PrototypeSpec): string {
   ].join("\n");
 }
 
-function planDoc(p: BuildPlan): string {
-  const finance = p.finance ? ["", "## Finance", "", "Output of the finance engine, as stored.", "", "```json", JSON.stringify(p.finance, null, 2).replace(/```/g, "'''"), "```"] : [];
+function planDoc(p: BuildPlan, i: BundleInput): string {
+  const finance = p.finance ? ["", "## Finance", "", "Finance engine output for the generated plan.", "", "```json", JSON.stringify(p.finance, null, 2).replace(/```/g, "'''"), "```"] : [];
   return [
     "# Build plan",
+    ...provenance("Plan", i.planBasis, { prototype: i.latestPrototypeVersion, report: i.latestReportVersion }, { prototype: true }),
     "",
     "## Phases",
     "",
@@ -192,8 +217,8 @@ export function buildBundleFiles(i: BundleInput): BundleFile[] {
   const files: BundleFile[] = [
     { path: "README.md", content: readme(i) },
     { path: "docs/report.md", content: reportDoc(i) },
-    { path: "docs/prototype.md", content: prototypeDoc(i.prototype) },
-    { path: "docs/build-plan.md", content: planDoc(i.plan) },
+    { path: "docs/prototype.md", content: prototypeDoc(i.prototype, i) },
+    { path: "docs/build-plan.md", content: planDoc(i.plan, i) },
     { path: "docs/assumptions.md", content: assumptionsDoc(i.report) },
     { path: "docs/questions.md", content: questionsDoc(i.questions) },
     { path: ".gitignore", content: GITIGNORE },

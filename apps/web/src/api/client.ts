@@ -9,6 +9,7 @@ import type {
   GraphEdge as ContractGraphEdge,
   GraphNode as ContractGraphNode,
   ProfileAgentContext,
+  StageState,
   ProfileCoverage,
   ProfileFact,
   ProfileFacts,
@@ -80,10 +81,14 @@ export interface PatchResult {
   changed: string[];
 }
 
-export interface StageResult {
-  ok: boolean;
-  stage?: Stage;
-  /** Present on a 409 gate refusal (surfaced via ApiError.body). */
+/** POST /v1/ideas/:id/stage success: the new stage and the gate for the next move. */
+export type StageResult = StageState;
+
+/** POST /v1/ideas/:id/stage 409 body (surfaced via ApiError.body); the gate fields are present on a score-gate refusal. */
+export interface StageRefusal {
+  error: string;
+  violations?: string[];
+  ok?: false;
   overall?: number;
   gate?: number;
   reason?: string;

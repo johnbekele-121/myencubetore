@@ -101,6 +101,8 @@ export const MIGRATIONS: readonly string[] = [
      version INTEGER NOT NULL,
      json TEXT NOT NULL,
      created_at TEXT NOT NULL,
+     prototype_version INTEGER,
+     report_version INTEGER,
      PRIMARY KEY (idea_id, kind, version)
    );`,
 ];
