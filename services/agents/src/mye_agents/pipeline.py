@@ -233,6 +233,10 @@ def main(argv: list[str] | None = None, *, runner: Callable[[Any], Any] = asynci
     if a.concurrency < 1:
         _err("--concurrency must be >= 1")
         return 2
+    if len(a.idea.strip()) < 10:
+        _err('describe the idea in at least 10 characters, '
+             'e.g. "Surplus restaurant meals for night-shift workers"')
+        return 2
     try:
         from .personas import load_all
 

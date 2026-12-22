@@ -341,3 +341,17 @@ async def test_cancellation_publishes_run_error_and_reraises():
         await task
     e = bus.of_type("run.error")
     assert len(e) == 1 and e[0]["code"] == "internal" and e[0]["message"] == "cancelled"
+
+
+async def test_short_idea_rejected_before_run_started():
+    from mye_agents.orchestrator import Pipeline, RunRequest, ToolDeps
+    from mye_kit.events import LocalBus
+
+    bus = LocalBus()
+    pipe = Pipeline(router=object(), publisher=bus, sink=object(), tools=ToolDeps(None, None, None, None))
+    req = RunRequest(run_id="r1", idea_id="idea-1", user_id="u", raw_idea="too short", scenario={})
+    import pytest
+
+    with pytest.raises(ValueError, match="too short"):
+        await pipe.run(req)
+    assert bus.events == []

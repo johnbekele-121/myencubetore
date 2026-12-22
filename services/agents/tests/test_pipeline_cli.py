@@ -40,7 +40,7 @@ def test_bad_funding_is_usage_error():
 
 
 def test_missing_provider_exit_2(capsys):
-    assert main(["idea", "--quiet"]) == 2
+    assert main(["A valid idea for testing", "--quiet"]) == 2
     err = capsys.readouterr().err
     assert "ANTHROPIC_API_KEY" in err and "OPENAI_API_KEY" in err and "MYE_LLM_BASE_URL" in err
     assert "Traceback" not in err
@@ -158,3 +158,12 @@ def test_summary_prints_rejected_and_redacts(monkeypatch, capsys):
 def test_api_plain_http_non_loopback_refused(capsys):
     assert main(["idea about pets", "--fake", "--quiet", "--api", "http://api.example.com"]) == 2
     assert "non-https" in capsys.readouterr().err
+
+
+def test_short_idea_is_a_usage_error(capsys):
+    from mye_agents.pipeline import main
+
+    assert main(["too short", "--fake", "--quiet"]) == 2
+    err = capsys.readouterr().err
+    assert "at least 10 characters" in err
+    assert "Traceback" not in err

@@ -93,12 +93,13 @@ class Pipeline:
 
     async def run(self, req: RunRequest) -> RunResult:
         plan = self._plan(req)  # ValueError before anything is published
+        skeleton = build_skeleton(req.idea_id, req.raw_idea, req.scenario)  # likewise (e.g. idea too short)
         pub = self.publisher
         pub.publish(req.run_id, "run.started", mode="pipeline", agents=[p for w in plan for p in w])
         result = RunResult(run_id=req.run_id, ok=True, version=0)
         try:
             try:
-                await self._execute(req, plan, result)
+                await self._execute(req, plan, skeleton, result)
             except _Stop as stop:
                 result.ok = False
                 result.error, result.error_code = stop.message, stop.code
@@ -132,12 +133,14 @@ class Pipeline:
                 output_tokens=sum(r.usage.output_tokens for r in result.results.values()),
             )
 
-    async def _execute(self, req: RunRequest, plan: list[list[str]], result: RunResult) -> None:
+    async def _execute(
+        self, req: RunRequest, plan: list[list[str]], skeleton: dict[str, Any], result: RunResult
+    ) -> None:
         sink = self.sink
         ensure_idea = getattr(sink, "ensure_idea", None)
         if ensure_idea is not None:
             await ensure_idea(req.idea_id, req.raw_idea)
-        await sink.init_report(build_skeleton(req.idea_id, req.raw_idea, req.scenario))
+        await sink.init_report(skeleton)
         view = ReportView(await sink.read(req.idea_id))
         result.version = view.version
         sem = asyncio.Semaphore(self.max_concurrency)
