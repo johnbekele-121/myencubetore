@@ -95,7 +95,7 @@ export function SourceRow({ source, anchored = true }: { source: Source; anchore
       {source.quote ? <blockquote className="rp-quote">{source.quote}</blockquote> : null}
       <p className="rp-meta">
         {href ? (
-          <a href={href} target="_blank" rel="noopener noreferrer">
+          <a href={href} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">
             {source.url}
           </a>
         ) : (
