@@ -4,7 +4,6 @@ import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { MIGRATIONS } from "../src/db/migrations.js";
 import { ConflictError, InMemoryRepo, type Repo } from "../src/repo.js";
-import { MIGRATIONS } from "../src/db/migrations.js";
 import { SqliteRepo, type StoredEvent } from "../src/repo-sqlite.js";
 import type { Idea, StoredVersion } from "../src/types.js";
 import { patch, report1 } from "./fixtures.js";
