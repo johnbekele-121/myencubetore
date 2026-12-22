@@ -379,6 +379,7 @@ class Provider(Model):
     models: Annotated[list[ModelInfo], Field(max_length=500)]
     tool_mode: ToolMode
     status: ProviderStatus | None = None
+    origin: Literal["saved", "env"] | None = None
 
 
 class TierRef(Model):
