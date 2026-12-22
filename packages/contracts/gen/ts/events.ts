@@ -86,6 +86,24 @@ export type RunEvent = {
        * False when any model used has no price
        */
       costKnown?: boolean;
+      /**
+       * Patches the API rejected (same shape as runs.schema.json RejectedPatch)
+       */
+      rejected?: {
+        persona:
+          | "intake"
+          | "market"
+          | "customer"
+          | "intel"
+          | "compliance"
+          | "tech"
+          | "bizdev"
+          | "cfo"
+          | "redteam"
+          | "founder"
+          | "ic";
+        error: string;
+      }[];
       [k: string]: unknown | undefined;
     }
   | {

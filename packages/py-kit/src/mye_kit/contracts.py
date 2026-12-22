@@ -281,3 +281,49 @@ EventType = Literal[
     "report.patch.proposed", "report.version.created", "run.done", "run.error",
 ]
 EVENT_TYPES: tuple[str, ...] = EventType.__args__  # type: ignore[attr-defined]
+
+
+# ---------- runs (Node <-> Python localhost HTTP) ----------
+RunErrorCode = Literal["budget", "provider", "timeout", "validation", "internal"]
+
+
+class RunStartRequest(Model):
+    idea_id: Annotated[str, Field(pattern=r"^[a-z0-9-]{3,64}$")]
+    raw: Annotated[str, Field(min_length=10, max_length=4000)]
+    scenario: Scenario
+    personas: Annotated[list[PersonaId], Field(min_length=1)] | None = None
+
+
+class RunStartResponse(Model):
+    run_id: str
+    idea_id: str
+
+
+class RejectedPatch(Model):
+    persona: PersonaId
+    error: Annotated[str, Field(max_length=500)]
+
+
+class RunError(Model):
+    code: RunErrorCode
+    message: Annotated[str, Field(max_length=500)]
+
+
+class RunStatus(Model):
+    run_id: str
+    idea_id: str
+    state: Literal["queued", "running", "done", "error"]
+    started_at: str
+    ended_at: str | None = None
+    version: Annotated[int, Field(ge=1)] | None = None
+    failed: list[str] | None = None
+    rejected: list[RejectedPatch] | None = None
+    tokens_in: int | None = None
+    tokens_out: int | None = None
+    cost_usd: float | None = None
+    cost_known: bool | None = None
+    error: RunError | None = None
+
+
+class InternalEventBatch(Model):
+    events: Annotated[list[dict[str, Any]], Field(min_length=1, max_length=500)]

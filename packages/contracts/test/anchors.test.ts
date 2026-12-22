@@ -18,3 +18,11 @@ describe("anchors", () => {
     expect(isKnownEvent({ type: "future.thing" })).toBe(false);
   });
 });
+
+describe("runs schema", () => {
+  it("registers every runs $def", () => {
+    expect(Object.keys(schemas.runs.$defs).sort()).toEqual(
+      ["InternalEventBatch", "RejectedPatch", "RunStartRequest", "RunStartResponse", "RunStatus"],
+    );
+  });
+});
