@@ -1,0 +1,229 @@
+import { useCallback, useRef, useState, type InputHTMLAttributes, type ReactNode } from "react";
+import { Link } from "react-router-dom";
+import type { Stage, StageState } from "@mye/contracts";
+import { Badge, Button, ErrorState, Spinner } from "@mye/ui";
+import { ApiError, api } from "../../api/client";
+import { anchorProps } from "../../anchors";
+import { invalidate, invalidatePrefix, useQuery } from "../../state/useQuery";
+import "./stages.css";
+
+export const STAGE_LABEL: Record<Stage, string> = { dd: "Due diligence", prototype: "Prototype", plan: "Build plan", launch: "Launch" };
+const ORDER: Stage[] = ["dd", "prototype", "plan", "launch"];
+export const nextStage = (s: Stage): Stage | undefined => ORDER[ORDER.indexOf(s) + 1];
+
+/** Whether the idea has reached `min`; true while the state is still loading so buttons don't flicker. */
+export function useStageReached(ideaId: string, min: Stage): boolean {
+  const q = useQuery(`stages:${ideaId}:state`, (signal) => api.stages.state(ideaId, { signal }));
+  return !q.data || ORDER.indexOf(q.data.stage) >= ORDER.indexOf(min);
+}
+
+/** A number input that lets the user clear and retype; the value is clamped on blur, not per keystroke. */
+export function IntInput({ value, min, max, onChange, ...rest }: { value: number; min: number; max: number; onChange: (n: number) => void } & Omit<InputHTMLAttributes<HTMLInputElement>, "value" | "onChange" | "min" | "max" | "type">) {
+  const [text, setText] = useState(String(value));
+  const clamp = (raw: string) => Math.min(max, Math.max(min, Math.trunc(Number(raw)) || min));
+  return (
+    <input
+      {...rest}
+      type="number"
+      min={min}
+      max={max}
+      value={text}
+      onChange={(e) => {
+        setText(e.target.value);
+        const n = Number(e.target.value);
+        if (e.target.value.trim() !== "" && Number.isInteger(n) && n >= min && n <= max) onChange(n);
+      }}
+      onBlur={() => {
+        const n = clamp(text);
+        setText(String(n));
+        onChange(n);
+      }}
+    />
+  );
+}
+
+export interface Problem {
+  text: string;
+  lines: string[];
+  settings?: boolean;
+}
+
+/** Fixed texts per status; server messages (violations) go in `lines`. Everything is rendered as plain text. */
+export function problemOf(e: unknown, fallback = "Something went wrong."): Problem {
+  if (!(e instanceof ApiError)) return { text: fallback, lines: [] };
+  const lines = e.messages;
+  switch (e.status) {
+    case 0:
+      return { text: "Could not reach the server.", lines };
+    case 400:
+    case 422:
+      return { text: "The server rejected these values.", lines: lines.length ? lines : [e.error] };
+    case 409:
+      return /already running/i.test(e.error) ? { text: "A generation for this idea is already running. Wait for it to finish.", lines: [] } : { text: `Not possible right now: ${e.error}`, lines };
+    case 429:
+      return { text: "The daily token budget is reached. Try again later or raise the limit in Settings.", lines: [], settings: true };
+    case 501:
+      return { text: "This is not available yet.", lines: [] };
+    case 502:
+      return { text: "The generator failed or returned an invalid result. Try again.", lines };
+    case 503:
+      return { text: "No model provider is available. Add or fix one in Settings.", lines: [], settings: true };
+    case 504:
+      return { text: "Generation timed out. Try again.", lines: [] };
+    default:
+      return { text: e.error || fallback, lines };
+  }
+}
+
+export function ProblemView({ problem }: { problem: Problem | null }) {
+  if (!problem) return null;
+  return (
+    <div className="st-err" role="alert">
+      <p>{problem.text}</p>
+      {problem.lines.length ? (
+        <ul>
+          {problem.lines.map((l, i) => (
+            <li key={i}>{l}</li>
+          ))}
+        </ul>
+      ) : null}
+      {problem.settings ? <Link to="/settings">Open Settings</Link> : null}
+    </div>
+  );
+}
+
+/** One async action with a double-submit guard. */
+export function useAction<A extends unknown[]>(fn: (...a: A) => Promise<unknown>, onDone?: () => void) {
+  const [pending, setPending] = useState(false);
+  const [problem, setProblem] = useState<Problem | null>(null);
+  const busy = useRef(false);
+  const fnRef = useRef(fn);
+  fnRef.current = fn;
+  const doneRef = useRef(onDone);
+  doneRef.current = onDone;
+  const run = useCallback(async (...a: A): Promise<boolean> => {
+    if (busy.current) return false;
+    busy.current = true;
+    setPending(true);
+    setProblem(null);
+    try {
+      await fnRef.current(...a);
+      doneRef.current?.();
+      return true;
+    } catch (e) {
+      setProblem(problemOf(e));
+      return false;
+    } finally {
+      busy.current = false;
+      setPending(false);
+    }
+  }, []);
+  return { run, pending, problem };
+}
+
+export const refreshStage = (ideaId: string) => {
+  invalidate(`stages:${ideaId}:state`);
+  invalidate(`idea:${ideaId}`);
+  invalidate("ideas");
+};
+export const refreshArtefacts = (ideaId: string) => {
+  invalidatePrefix(`stages:${ideaId}:`);
+  refreshStage(ideaId);
+};
+
+/** What the latest artefact of this kind was built from, and a warning when a newer prototype or report exists. */
+export function ArtifactBasis({ ideaId, kind, version }: { ideaId: string; kind: "prototype" | "plan"; version?: number }) {
+  const q = useQuery(`stages:${ideaId}:state`, (signal) => api.stages.state(ideaId, { signal }));
+  const info = q.data?.artifacts?.[kind];
+  // The artefact's own version is the freshest; the state's basis only applies when it describes that same version.
+  const v = version ?? info?.version;
+  if (v === undefined) return null;
+  const same = info !== undefined && info.version === v;
+  const parts = same
+    ? [
+        info.basedOnPrototype !== undefined ? `prototype v${info.basedOnPrototype}` : "",
+        info.basedOnReport !== undefined ? `report v${info.basedOnReport}` : "",
+      ].filter(Boolean)
+    : [];
+  return (
+    <>
+      <p className="st-muted">{parts.length ? `Version ${v}, built from ${parts.join(" and ")}.` : `Version ${v}`}</p>
+      {same && info.stale ? (
+        <p className="st-warn" role="status">
+          A newer {kind === "plan" ? "prototype or report" : "report"} exists. Regenerate to bring this up to date.
+        </p>
+      ) : null}
+    </>
+  );
+}
+
+/** Stage, gate and the move button. Reasons from the gate and from a 409 refusal are shown inline. */
+export function StageBar({ ideaId }: { ideaId: string }) {
+  const q = useQuery(`stages:${ideaId}:state`, (signal) => api.stages.state(ideaId, { signal }));
+  const state: StageState | undefined = q.data;
+  const next = state ? nextStage(state.stage) : undefined;
+  const move = useAction(async () => {
+    if (next) await api.ideas.setStage(ideaId, next);
+  }, () => refreshArtefacts(ideaId));
+  if (q.loading) return <Spinner label="Loading stage" />;
+  if (!state) return <ErrorState title="Could not load the stage" message={q.error?.message ?? ""} onRetry={q.refetch} />;
+  const { gate } = state;
+  return (
+    <section className="st-bar" aria-label="Stage">
+      <p className="st-line">
+        <Badge tone="accent">Stage: {STAGE_LABEL[state.stage]}</Badge>
+        {gate.overall !== undefined ? (
+          <span>
+            Gate: overall {gate.overall}
+            {gate.threshold !== undefined ? ` of ${gate.threshold} needed` : ""}
+          </span>
+        ) : null}
+      </p>
+      {next ? (
+        <>
+          {gate.reasons.length ? (
+            <div className="st-reasons">
+              <p>Blocking the move to {STAGE_LABEL[next]}:</p>
+              <ul>
+                {gate.reasons.map((r, i) => (
+                  <li key={i}>{r}</li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+          <div>
+            <Button variant="primary" loading={move.pending} onClick={() => void move.run()} {...anchorProps("btn", "move-stage")}>
+              Move to {STAGE_LABEL[next]}
+            </Button>
+          </div>
+          <ProblemView problem={move.problem} />
+        </>
+      ) : (
+        <p className="st-note">Final stage.</p>
+      )}
+    </section>
+  );
+}
+
+export function Page({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section aria-labelledby="page-title" className="st">
+      <h1 id="page-title">{title}</h1>
+      {children}
+    </section>
+  );
+}
+
+export function Field({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <label className="st-field">
+      <span>{label}</span>
+      {children}
+    </label>
+  );
+}
+
+/** Lines of a textarea <-> string[] (blank lines dropped, bounded). */
+export const toLines = (s: string, max: number): string[] => s.split("\n").map((l) => l.trim()).filter(Boolean).slice(0, max);
+
+export const GENERATING = "Generating with the deep model tier. This can take up to a minute.";

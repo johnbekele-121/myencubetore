@@ -94,6 +94,17 @@ export const MIGRATIONS: readonly string[] = [
    );
    CREATE INDEX IF NOT EXISTS chat_messages_by_session ON chat_messages (session_id);
    CREATE INDEX IF NOT EXISTS chat_messages_by_turn ON chat_messages (turn_id);`,
+  // 5: stage artefacts (prototype spec, build plan), append-only versions per idea and kind
+  `CREATE TABLE IF NOT EXISTS stage_artifacts (
+     idea_id TEXT NOT NULL,
+     kind TEXT NOT NULL,
+     version INTEGER NOT NULL,
+     json TEXT NOT NULL,
+     created_at TEXT NOT NULL,
+     prototype_version INTEGER,
+     report_version INTEGER,
+     PRIMARY KEY (idea_id, kind, version)
+   );`,
 ];
 
 export function migrate(db: Database.Database, migrations: readonly string[] = MIGRATIONS): void {

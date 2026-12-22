@@ -169,6 +169,7 @@ ANCHOR_SHAPES: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
             rf"btn:(new-idea|start-run|cancel-run|show-change|approve-prototype|save-settings|edit-score-{_SEG})",
         ),
         ("btn:test-connection:<providerId>", rf"btn:test-connection:{_SEG}"),
+        ("btn:open-chat | btn:close-chat", r"btn:(open-chat|close-chat)"),
         (
             "scn:market:<CC> | scn:market:other | scn:funding:<funding>",
             rf"scn:(market:([A-Za-z]{{2}}|other)|funding:{_SEG})",
@@ -186,13 +187,21 @@ ANCHOR_SHAPES: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
             "btn:confirm-fact:<id> | btn:remove-fact:<id>",
             rf"btn:(import-profile|merge-facts|merge-submit|(confirm-fact|remove-fact):{_SEG})",
         ),
+        (
+            "btn:generate-prototype | btn:edit-prototype | btn:save-prototype | "
+            "btn:generate-plan | btn:edit-plan | btn:save-plan | btn:move-stage | "
+            "btn:export-zip | btn:export-markdown",
+            r"btn:((generate|edit|save)-(prototype|plan)|move-stage|export-(zip|markdown))",
+        ),
         ("graph-node:<id>", rf"graph-node:{_SEG}"),
         ("coverage:<capability> | coverage:founder-fit", rf"coverage:{_SEG}"),
     )
 )
 
 # Buttons that only move or preview; every other button, and every answer submit, writes or sends.
-_FREE_BTN = re.compile(r"btn:(new-idea|show-change|merge-facts|edit-score-[A-Za-z0-9_.-]+)")
+_FREE_BTN = re.compile(
+    r"btn:(new-idea|show-change|merge-facts|open-chat|close-chat|edit-(prototype|plan)|edit-score-[A-Za-z0-9_.-]+)"
+)
 
 
 def anchor_in_registry(anchor: str) -> bool:

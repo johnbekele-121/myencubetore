@@ -7,7 +7,8 @@ export interface Repo {
   createIdea(idea: Idea): Promise<void>;
   getIdea(userId: string, ideaId: string): Promise<Idea | null>;
   listIdeas(userId: string): Promise<Idea[]>;
-  setStage(userId: string, ideaId: string, stage: Stage): Promise<void>;
+  /** Sets the stage; with `expected`, only when the stored stage still equals it. False = nothing changed. */
+  setStage(userId: string, ideaId: string, stage: Stage, expected?: Stage): Promise<boolean>;
   /** Atomically writes version N (+ patch) and moves idea.currentVersion from N-1 to N. Throws ConflictError if N exists or base moved. */
   appendVersion(userId: string, ideaId: string, v: StoredVersion): Promise<void>;
   getVersion(ideaId: string, version: number): Promise<StoredVersion | null>;
@@ -29,9 +30,11 @@ export class InMemoryRepo implements Repo {
   async listIdeas(userId: string) {
     return [...this.ideas.values()].filter((i) => i.userId === userId).map((i) => structuredClone(i));
   }
-  async setStage(userId: string, ideaId: string, stage: Stage) {
+  async setStage(userId: string, ideaId: string, stage: Stage, expected?: Stage) {
     const i = this.ideas.get(`${userId}/${ideaId}`);
-    if (i) i.stage = stage;
+    if (!i || (expected !== undefined && i.stage !== expected)) return false;
+    i.stage = stage;
+    return true;
   }
   async appendVersion(userId: string, ideaId: string, v: StoredVersion) {
     const idea = this.ideas.get(`${userId}/${ideaId}`);

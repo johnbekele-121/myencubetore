@@ -87,7 +87,7 @@ describe("stages schema", () => {
   };
   it("accepts stage state, prototype spec, build plan and launch bundle", () => {
     expect(check(schemas.stages, "StageChangeRequest", { to: "prototype" })).toBe(true);
-    expect(check(schemas.stages, "StageState", { ideaId: "demo-idea", stage: "idea", gate: { passed: false, reasons: ["score low"], overall: 5, threshold: 6.5 } })).toBe(true);
+    expect(check(schemas.stages, "StageState", { ideaId: "demo-idea", stage: "dd", gate: { passed: false, reasons: ["score low"], overall: 5, threshold: 6.5 } })).toBe(true);
     expect(check(schemas.stages, "PrototypeSpec", {
       ideaId: "demo-idea", version: 1, summary: "s",
       features: [{ id: "f1", title: "t", description: "d", priority: "must" }],
