@@ -1,6 +1,9 @@
+import { mkdirSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { localPublisher, appSyncPublisher, type Publisher } from "@mye/events";
-import { DynamoRepo } from "./repo-dynamo.js";
-import { InMemoryRepo, type Repo } from "./repo.js";
+import { SqliteRepo } from "./repo-sqlite.js";
+import type { Repo } from "./repo.js";
 import { HttpEngineClient, LambdaEngineClient, type EngineClient } from "./engine.js";
 
 const req = (k: string) => {
@@ -9,10 +12,17 @@ const req = (k: string) => {
   return v;
 };
 
+const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
+
+export function dbPathFromEnv(): string {
+  const p = process.env.MYE_DB_PATH ?? resolve(REPO_ROOT, ".mye-local/mye.db");
+  if (p !== ":memory:") mkdirSync(dirname(resolve(p)), { recursive: true });
+  return p;
+}
+
 export function depsFromEnv(): { repo: Repo; engine: EngineClient; events: Publisher } {
-  const local = process.env.MYE_ENV === "local";
   return {
-    repo: process.env.MYE_APP_TABLE ? new DynamoRepo(process.env.MYE_APP_TABLE) : local ? new InMemoryRepo() : new DynamoRepo(req("MYE_APP_TABLE")),
+    repo: new SqliteRepo(dbPathFromEnv()),
     engine: process.env.MYE_ENGINE_URL ? new HttpEngineClient(process.env.MYE_ENGINE_URL) : new LambdaEngineClient(req("MYE_ENGINE_FN")),
     events:
       process.env.MYE_EVENT_BUS === "appsync"

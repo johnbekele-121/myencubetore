@@ -3,3 +3,6 @@ packages:
   - services/api
   - services/chat
   - packages/*
+
+onlyBuiltDependencies:
+  - better-sqlite3

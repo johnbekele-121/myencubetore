@@ -1,0 +1,62 @@
+import type Database from "better-sqlite3";
+
+/** Ordered, append-only. Never edit an applied entry; add a new one. */
+export const MIGRATIONS: readonly string[] = [
+  `CREATE TABLE ideas (
+     user_id TEXT NOT NULL,
+     id TEXT NOT NULL,
+     raw TEXT NOT NULL,
+     stage TEXT NOT NULL,
+     current_version INTEGER NOT NULL DEFAULT 0,
+     created_at TEXT NOT NULL,
+     PRIMARY KEY (user_id, id)
+   );
+   CREATE INDEX ideas_by_user ON ideas (user_id, created_at);
+   CREATE TABLE versions (
+     idea_id TEXT NOT NULL,
+     version INTEGER NOT NULL,
+     report_gz BLOB NOT NULL,
+     summary_json TEXT NOT NULL,
+     created_at TEXT NOT NULL,
+     PRIMARY KEY (idea_id, version)
+   );
+   CREATE TABLE patches (
+     idea_id TEXT NOT NULL,
+     version INTEGER NOT NULL,
+     author TEXT NOT NULL,
+     patch_json TEXT NOT NULL,
+     PRIMARY KEY (idea_id, version)
+   );
+   CREATE TABLE runs (
+     id TEXT PRIMARY KEY,
+     idea_id TEXT NOT NULL,
+     user_id TEXT NOT NULL,
+     state TEXT NOT NULL,
+     status_json TEXT NOT NULL,
+     created_at TEXT NOT NULL,
+     updated_at TEXT NOT NULL
+   );
+   CREATE TABLE events (
+     run_id TEXT NOT NULL,
+     seq INTEGER NOT NULL,
+     ts TEXT NOT NULL,
+     type TEXT NOT NULL,
+     json TEXT NOT NULL,
+     PRIMARY KEY (run_id, seq)
+   );
+   CREATE INDEX events_by_run_seq ON events (run_id, seq);
+   CREATE INDEX events_by_ts ON events (ts);`,
+];
+
+export function migrate(db: Database.Database, migrations: readonly string[] = MIGRATIONS): void {
+  db.exec("CREATE TABLE IF NOT EXISTS schema_migrations (id INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)");
+  const applied = new Set((db.prepare("SELECT id FROM schema_migrations").all() as { id: number }[]).map((r) => r.id));
+  const mark = db.prepare("INSERT INTO schema_migrations (id, applied_at) VALUES (?, ?)");
+  migrations.forEach((sql, i) => {
+    if (applied.has(i + 1)) return;
+    db.transaction(() => {
+      db.exec(sql);
+      mark.run(i + 1, new Date().toISOString());
+    })();
+  });
+}
