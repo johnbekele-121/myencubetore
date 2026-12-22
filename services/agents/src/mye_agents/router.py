@@ -129,6 +129,7 @@ class Router:
         routing: Mapping[str, Any],
         budget: TokenBudget | None = None,
         factory: Callable[[ProviderConfig], Provider] = build_provider,
+        vet_destination: Callable[[str], Awaitable[None]] | None = None,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
         max_attempts_per_provider: int = 3,
         call_deadline_s: float = 300.0,
@@ -139,6 +140,7 @@ class Router:
         self._routing = routing
         self._budget = budget if budget is not None else InMemoryBudget()
         self._factory = factory
+        self._vet = vet_destination
         self._sleep = sleep
         self._max_attempts = max(1, max_attempts_per_provider)
         self._snap = self._snapshot(list(providers), None, None, {})
@@ -266,6 +268,13 @@ class Router:
         t0 = self._clock()
         last: Exception | None = None
         for cfg, model in cands:
+            hit = snap.instances.get(cfg.id)
+            if self._vet is not None and (hit is None or hit[0] != cfg):
+                try:  # first use of this provider config: refuse link-local/metadata destinations
+                    await self._vet(cfg.base_url)
+                except Exception:
+                    last = ProviderError(f"provider {cfg.id}: base URL destination refused")
+                    continue
             provider = self._provider(snap, cfg)
             for attempt in range(self._max_attempts):
                 started = False

@@ -46,9 +46,14 @@ class FakeVault:
         yield self.d[(user_id, name)]
 
 
-def make_service(env=None, vault=None, client=None, routing=None) -> SettingsService:
+async def fake_resolver(host: str, port: int) -> list[str]:
+    """No network in tests: every name resolves to a public documentation address."""
+    return ["203.0.113.7"]
+
+
+def make_service(env=None, vault=None, client=None, routing=None, resolver=fake_resolver) -> SettingsService:
     return SettingsService(AgentsDb(":memory:"), vault if vault is not None else FakeVault(),
-                           env or {}, routing or load_routing(), http_client=client)
+                           env or {}, routing or load_routing(), http_client=client, resolver=resolver)
 
 
 def provider_body(pid="local", **kw):

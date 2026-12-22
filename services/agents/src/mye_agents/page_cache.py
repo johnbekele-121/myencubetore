@@ -23,6 +23,10 @@ from urllib.parse import urlsplit, urlunsplit
 
 _DEFAULT_PORTS = {"http": 80, "https": 443}
 DEFAULT_TTL_S = 7 * 24 * 3600
+MAX_CACHE_FILES = 2000
+MAX_CACHE_BYTES = 200 * 1024 * 1024
+_SWEEP_SCAN_LIMIT = 20_000  # directory entries examined per sweep: bounds the work on a huge directory
+_STALE_PART_S = 3600
 
 
 def _repo_root() -> Path:
@@ -54,6 +58,57 @@ class PageCache:
         if self.root.stat().st_mode & 0o077:
             # nosemgrep: python.lang.security.audit.insecure-file-permissions.insecure-file-permissions -- 0o700 is owner-only (tightening), not permissive  # noqa: E501
             os.chmod(self.root, 0o700)
+
+    def sweep(self, *, max_files: int = MAX_CACHE_FILES, max_bytes: int = MAX_CACHE_BYTES) -> int:
+        """Startup housekeeping: delete expired entries and abandoned temp files, then evict oldest first
+        until at most `max_files` files
+        and `max_bytes` bytes remain. Bounded scan; returns the count deleted."""
+        now = self._clock()
+        keep: list[tuple[float, int, Path]] = []
+        removed = 0
+        try:
+            it = os.scandir(self.root)
+        except OSError:
+            return 0
+        with it:
+            for n, entry in enumerate(it):
+                if n >= _SWEEP_SCAN_LIMIT:
+                    break
+                try:
+                    if not entry.is_file(follow_symlinks=False):
+                        continue
+                    st = entry.stat(follow_symlinks=False)
+                except OSError:
+                    continue
+                part = entry.name.startswith(".tmp-")
+                if not part and not entry.name.endswith(".txt.gz"):
+                    continue
+                age = now - st.st_mtime
+                if age > (_STALE_PART_S if part else self.ttl_s):
+                    removed += self._unlink(entry.path)
+                elif not part:
+                    keep.append((st.st_mtime, st.st_size, Path(entry.path)))
+        keep.sort(key=lambda t: t[0])  # oldest first
+        total = sum(sz for _, sz, _ in keep)
+        count = len(keep)
+        for _mtime, size, path in keep:
+            if count <= max_files and total <= max_bytes:
+                break
+            removed += self._unlink(str(path))
+            count -= 1
+            total -= size
+        return removed
+
+    @staticmethod
+    def _unlink(path: str) -> int:
+        try:
+            os.unlink(path)
+        except OSError:
+            return 0
+        return 1
+
+    async def asweep(self, **kw: int) -> int:
+        return await asyncio.to_thread(lambda: self.sweep(**kw))
 
     def key(self, url: str) -> str:
         return hashlib.sha256(normalise_url(url).encode()).hexdigest()

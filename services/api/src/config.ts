@@ -31,8 +31,24 @@ export function portFromEnv(): number {
   return p;
 }
 
+const LOOPBACK_HOSTS = new Set(["127.0.0.1", "::1", "[::1]", "localhost"]);
+
+/** The Python side is local-only and receives the internal token: refuse anything but http to loopback. */
+export function validateAgentsUrl(raw: string): string {
+  let u: URL;
+  try {
+    u = new URL(raw);
+  } catch {
+    throw new Error("MYE_AGENTS_URL is not a valid URL; expected http://127.0.0.1:<port>");
+  }
+  if (u.protocol !== "http:" || !LOOPBACK_HOSTS.has(u.hostname) || u.username || u.password) {
+    throw new Error("MYE_AGENTS_URL must be an http:// URL on a loopback host (127.0.0.1, ::1 or localhost) without credentials; refusing to start");
+  }
+  return raw;
+}
+
 export function agentsUrlFromEnv(): string {
-  return process.env.MYE_AGENTS_URL ?? "http://127.0.0.1:4600";
+  return validateAgentsUrl(process.env.MYE_AGENTS_URL ?? "http://127.0.0.1:4600");
 }
 
 export function webDistFromEnv(): string {

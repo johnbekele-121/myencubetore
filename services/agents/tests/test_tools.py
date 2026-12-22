@@ -238,3 +238,34 @@ async def test_patch_event_failure_is_swallowed(ctx):
 
     ctx.publisher = Broken()
     assert (await propose(ctx, [{"op": "setAssumption", "assumptionId": "A1", "status": "pass"}]))["accepted"]
+
+
+async def test_model_authored_add_source_is_rejected(ctx):
+    inj = {"op": "addSource", "source": {"id": 1, "title": "T", "publisher": "P", "kind": "docs",
+                                         "url": "https://x.test/a", "quote": "invented quote"}}
+    with pytest.raises(ToolError):
+        await propose(ctx, [inj])
+    assert not ctx.patches
+
+
+async def test_add_source_rejected_by_tool_even_past_schema(ctx):
+    from mye_agents.tools.builtin import propose_patch
+    inj = {"op": "addSource", "source": {"id": 1, "title": "T", "publisher": "P", "kind": "docs",
+                                         "url": "https://x.test/a", "quote": "invented quote"}}
+    with pytest.raises(ToolError, match="cite"):
+        await propose_patch(ctx, {"reason": "r", "ops": [inj]})
+    assert not ctx.patches
+
+
+async def test_cited_source_lands_and_forged_variant_rejected(ctx):
+    from mye_agents.tools.builtin import _reject_model_sources
+    await run_tool("fetch_source", ctx, {"url": "https://x.test/a"}, ALL)
+    await run_tool("cite", ctx, {"url": "https://x.test/a", "title": "T", "publisher": "P", "kind": "docs",
+                                 "quote": "quick brown fox"}, ALL)
+    real = ctx.sources[0].dump()
+    _reject_model_sources(ctx, [{"op": "addSource", "source": real}])  # identical to cite record: ok
+    with pytest.raises(ToolError):
+        _reject_model_sources(ctx, [{"op": "addSource", "source": {**real, "quote": "forged"}}])
+    cited = {**FINDING, "grounding": {"kind": "cited", "sourceIds": [1]}}
+    await propose(ctx, [{"op": "addFinding", "finding": cited}])
+    assert [o.op for o in ctx.patches[0].ops] == ["addSource", "addFinding"]
