@@ -15,6 +15,7 @@
     "check": "pnpm gen && git diff --exit-code -- packages/contracts/gen engines/contracts-types/src && turbo run lint typecheck test && cargo fmt --all --check && cargo clippy --workspace -- -D warnings && cargo test --workspace && uv run ruff check && uv run --all-packages pytest -q",
     "format": "prettier --write . && cargo fmt --all && uv run ruff format",
     "smoke": "node tools/smoke-local.mjs",
+    "smoke:settings": "node tools/smoke-local.mjs --settings",
     "build:wasm": "bash tools/build-wasm.sh"
   },
   "devDependencies": {

@@ -64,6 +64,15 @@ One file, `.mye-local/mye.db`, opened by Node only (`better-sqlite3`, WAL, prepa
 
 Optimistic concurrency on versions is a unique `(idea_id, version)` constraint: a stale `baseVersion` loses with a conflict. `InMemoryRepo` implements the same `Repo` interface for unit tests; both pass one contract test suite.
 
+Python owns a second file, `.mye-local/agents.db` (`services/agents/src/mye_agents/agents_db.py`, WAL, `secure_delete`, owner-only mode). Node never opens it.
+
+| Table | Contents |
+|---|---|
+| `settings` | saved providers (no keys), tier map, limits, search choice, per user |
+| `secrets` | AES-256-GCM blobs for provider keys and secret headers, plus vault metadata (which backend holds the master key, a key-check value) |
+| `budget` | daily token counter with atomic reservations |
+| `run_usage` | tokens and cost per run and persona |
+
 Files: fetched pages are cached as `.mye-local/sources/<sha256(normalised url)>.txt.gz`. The raw URL never appears in a path; pages are truncated at a byte cap. Citations point at the hash (`cacheKey`).
 
 ## Report write path
@@ -126,11 +135,27 @@ No arithmetic outside `engines/*`: not in prompts, agents, the API or the web ap
 
 Two wire protocols, both thin adapters over one shared async `httpx` client, no vendor SDKs: Anthropic Messages and OpenAI-compatible Chat Completions. Bedrock and other hosts are reached through a proxy given a base URL and key.
 
-- `services/agents/routing.yaml` maps tiers (`fast`, `standard`, `deep`) to models; the router resolves a tier to a provider, with fallbacks.
-- Configuration today comes from environment autodetection (`mye_agents/llm/config.py`). Phase 3 adds a Settings API and UI (providers, tier mapping, limits, prices) and an encrypted key vault (AES-256-GCM in SQLite, master key in the OS keychain); saved settings then win over the environment.
+- The router resolves a tier (`fast`, `standard`, `deep`) to a provider and model, with fallbacks. `Router.reconfigure` swaps the provider set atomically when settings change; in-flight calls keep their snapshot.
 - Tool calling is native where supported, else a strict-JSON fallback with schema validation and up to 2 repair retries.
-- Keys are held in `Secret` objects, never logged; the redacting logger masks them. The browser sees only the last 4 characters.
-- A daily token budget always applies. Prices are optional; unknown prices show tokens and "cost unknown".
+- Keys are held in `Secret` objects, never logged; the redacting logger masks them. The browser sees only the last 4 characters of keys of 12 characters or more.
+- A daily token budget always applies, with reservations taken before each call. Prices are optional per model; unknown prices show tokens and "cost unknown".
+
+## Settings and keys
+
+The Python process owns settings (`mye_agents/settings/`); Node proxies `/v1/settings/*` with the same validation and error bodies (400 unparsable JSON, 422 schema violations, 409 conflicts, 503 vault unavailable).
+
+- **Precedence:** saved settings, then environment autodetection (`llm/config.py`), then defaults. Environment and saved providers are merged; a saved provider with the same id overrides the environment one. Each provider in the read model has `origin` `saved` or `env`; environment providers are read-only.
+- **Vault** (`vault.py`): AES-256-GCM per secret with the user and secret name as associated data and a version byte. The master key lives in the OS keychain, or in `.mye-local/master.key` (created atomically, mode 0600) when no keychain exists. The chosen backend is recorded, and the vault refuses to start rather than silently create a second master key.
+- **Moving a key:** changing a provider's URL or protocol requires the key to be entered again, so a saved key is never sent to a new endpoint.
+- **Test connection** lists models and detects tool support (native, JSON fallback, or unknown) within 18 s. It runs from the local machine, so it can reach local model servers and LAN proxies; link-local and cloud metadata addresses are blocked.
+
+## Web search and fetch
+
+`mye_agents/search/` picks one backend per run: the provider's native web search (Anthropic), else a Brave or Tavily key from settings, else off with a startup warning (findings are then estimates only).
+
+- `fetch_source` resolves the host, refuses private, loopback, link-local and metadata addresses, connects to the vetted IP with the right Host and SNI, and allows ports 80 and 443 only. Bodies are streamed with byte caps (raw and decoded), HTML is parsed off the event loop, and pages are cached for 7 days.
+- Fetched text and search snippets reach personas only inside an untrusted-content wrapper, the same convention as dossiers from earlier waves; instructions inside are data.
+- Native search usage is charged to the same token budget as model calls.
 
 ## Due-diligence pipeline and fan-out
 
