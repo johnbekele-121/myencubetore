@@ -23,6 +23,8 @@ interface Entry {
 const MAX_ENTRIES = 100;
 const cache = new Map<string, Entry>();
 const IDLE: QuerySnapshot<unknown> = { data: undefined, error: undefined, loading: false, fetching: false };
+/** Snapshot of an enabled key that has never fetched: the effect starts the fetch right after the first render. */
+const PENDING: QuerySnapshot<unknown> = { data: undefined, error: undefined, loading: true, fetching: true };
 
 function entry(key: string): Entry {
   let e = cache.get(key);
@@ -108,7 +110,13 @@ export function useQuery<T>(key: string | null, fetcher: (signal: AbortSignal) =
     },
     [key],
   );
-  const getSnapshot = useCallback(() => (key === null ? IDLE : entry(key).snap), [key]);
+  const getSnapshot = useCallback(() => {
+    if (key === null) return IDLE;
+    const e = entry(key);
+    // never fetched (or invalidated before any data) and no error: a fetch is about to start
+    if (e.snap === IDLE && e.stale) return PENDING;
+    return e.snap;
+  }, [key]);
   const snap = useSyncExternalStore(subscribe, getSnapshot, getSnapshot) as QuerySnapshot<T>;
 
   useEffect(() => {
@@ -116,7 +124,7 @@ export function useQuery<T>(key: string | null, fetcher: (signal: AbortSignal) =
     const e = entry(key);
     e.fetcher = (signal) => fetcherRef.current(signal);
     // an aborted in-flight fetch (last subscriber left) leaves fetching=true; restart it as well
-    if (e.stale || (e.snap.fetching && !e.ctl) || (e.ctl?.signal.aborted && e.snap.fetching)) run(key);
+    if (e.stale || e.snap.error || (e.snap.fetching && !e.ctl) || (e.ctl?.signal.aborted && e.snap.fetching)) run(key);
   }, [key]);
 
   const refetch = useCallback(() => {

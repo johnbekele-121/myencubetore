@@ -218,6 +218,25 @@ describe("SPA serving", () => {
     }
   });
 
+  it("adds security headers to web app responses (CSP allows wasm), not to /v1", async () => {
+    const dist = mkdtempSync(join(tmpdir(), "mye-web-"));
+    writeFileSync(join(dist, "index.html"), "<html>spa</html>");
+    writeFileSync(join(dist, "engine.wasm"), Buffer.from([0, 97, 115, 109]));
+    const app = mk(undefined, { webDist: dist });
+    for (const p of ["/", "/ideas/x/report", "/engine.wasm"]) {
+      const res = await get(app, p);
+      expect(res.status).toBe(200);
+      const csp = res.headers.get("content-security-policy") ?? "";
+      expect(csp).toContain("default-src 'none'");
+      expect(csp).toContain("'wasm-unsafe-eval'");
+      expect(csp).toContain("frame-ancestors 'none'");
+      expect(res.headers.get("x-content-type-options")).toBe("nosniff");
+      expect(res.headers.get("referrer-policy")).toBe("no-referrer");
+    }
+    expect((await get(app, "/engine.wasm")).headers.get("content-type")).toContain("application/wasm");
+    expect((await get(app, "/v1/unknown")).headers.get("content-security-policy")).toBeNull();
+  });
+
   it("the default web dist resolves to <repo>/apps/web/dist", async () => {
     const { webDistFromEnv, REPO_ROOT } = await import("../src/config.js");
     delete process.env.MYE_WEB_DIST;

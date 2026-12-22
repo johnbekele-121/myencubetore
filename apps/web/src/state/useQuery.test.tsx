@@ -31,4 +31,33 @@ describe("useQuery", () => {
     const off = renderHook(() => useQuery(null, fetcher));
     expect(off.result.current.loading).toBe(false);
   });
+
+  it("reports loading on the very first render of an enabled key", async () => {
+    const seen: boolean[] = [];
+    const { result } = renderHook(() => {
+      const r = useQuery("k-first", async () => "v");
+      seen.push(r.loading);
+      return r;
+    });
+    expect(seen[0]).toBe(true);
+    expect(result.current.data).toBeUndefined();
+    await waitFor(() => expect(result.current.data).toBe("v"));
+    expect(result.current.loading).toBe(false);
+  });
+
+  it("refetches a cached error when a component mounts again", async () => {
+    let fail = true;
+    const fetcher = vi.fn(async () => {
+      if (fail) throw new Error("boom");
+      return "ok";
+    });
+    const first = renderHook(() => useQuery("k-err", fetcher));
+    await waitFor(() => expect(first.result.current.error?.message).toBe("boom"));
+    first.unmount();
+    fail = false;
+    const second = renderHook(() => useQuery("k-err", fetcher));
+    await waitFor(() => expect(second.result.current.data).toBe("ok"));
+    expect(second.result.current.error).toBeUndefined();
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
 });

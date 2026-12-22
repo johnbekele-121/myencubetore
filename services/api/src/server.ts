@@ -36,6 +36,17 @@ export interface ServerDeps {
   api?: Partial<ApiDeps>;
 }
 
+/** Headers on every web app response (exported for tests). */
+export const WEB_SECURITY_HEADERS: Readonly<Record<string, string>> = {
+  "Content-Security-Policy":
+    "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data:; font-src 'self'; " +
+    "connect-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; object-src 'none'",
+  "X-Content-Type-Options": "nosniff",
+  "Referrer-Policy": "no-referrer",
+  "Cross-Origin-Opener-Policy": "same-origin",
+  "Cross-Origin-Resource-Policy": "same-origin",
+};
+
 export function createServer(deps: ServerDeps) {
   const relay = new EventRelay(deps.repo, {
     ...(deps.maxQueue !== undefined ? { maxQueue: deps.maxQueue } : {}),
@@ -100,6 +111,13 @@ export function createServer(deps: ServerDeps) {
   const webDist = deps.webDist ? resolve(deps.webDist) : undefined;
   const indexPath = webDist ? resolve(webDist, "index.html") : undefined;
   if (webDist && indexPath && existsSync(indexPath)) {
+    // Security headers for the web app (not /v1 or /internal). The CSP allows only our own scripts and
+    // WebAssembly (the engine preview); everything rendered is text, so a CSP mostly contains future bugs.
+    app.use("/*", async (c, next) => {
+      await next();
+      if (c.req.path.startsWith("/v1/") || c.req.path.startsWith("/internal/")) return;
+      for (const [k, v] of Object.entries(WEB_SECURITY_HEADERS)) c.header(k, v);
+    });
     // serveStatic wants a root relative to cwd.
     app.use("/*", serveStatic({ root: relative(process.cwd(), webDist) || "." }));
     app.get("*", (c) => (c.req.path.startsWith("/v1/") || c.req.path.startsWith("/internal/") ? problem(404, "not found") : c.html(readFileSync(indexPath, "utf8"))));
