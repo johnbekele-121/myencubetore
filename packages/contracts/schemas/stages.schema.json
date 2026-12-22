@@ -5,7 +5,7 @@
   "description": "Idea lifecycle stages, gates and stage artefacts (prototype spec, build plan, launch bundle). Only $defs are used.",
   "$defs": {
     "IdeaId": { "type": "string", "pattern": "^[a-z0-9-]{3,64}$" },
-    "Stage": { "enum": ["idea", "diligence", "prototype", "build", "launch"] },
+    "Stage": { "enum": ["dd", "prototype", "plan", "launch"] },
     "StageChangeRequest": {
       "type": "object",
       "additionalProperties": false,

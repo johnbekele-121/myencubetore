@@ -64,6 +64,15 @@ export const MIGRATIONS: readonly string[] = [
    CREATE INDEX questions_by_idea ON questions (idea_id);`,
   // 3: answer attempts per question (capped by the api)
   `ALTER TABLE questions ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0;`,
+  // 4: stage artefacts (prototype spec, build plan), append-only versions per idea and kind
+  `CREATE TABLE IF NOT EXISTS stage_artifacts (
+     idea_id TEXT NOT NULL,
+     kind TEXT NOT NULL,
+     version INTEGER NOT NULL,
+     json TEXT NOT NULL,
+     created_at TEXT NOT NULL,
+     PRIMARY KEY (idea_id, kind, version)
+   );`,
 ];
 
 export function migrate(db: Database.Database, migrations: readonly string[] = MIGRATIONS): void {

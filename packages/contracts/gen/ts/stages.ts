@@ -9,7 +9,7 @@ export type IdeaId = string;
  * This interface was referenced by `Stages`'s JSON-Schema
  * via the `definition` "Stage".
  */
-export type Stage = "idea" | "diligence" | "prototype" | "build" | "launch";
+export type Stage = "dd" | "prototype" | "plan" | "launch";
 
 /**
  * Idea lifecycle stages, gates and stage artefacts (prototype spec, build plan, launch bundle). Only $defs are used.
