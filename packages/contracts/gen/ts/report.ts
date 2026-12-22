@@ -138,3 +138,40 @@ export interface Source {
    */
   cacheKey?: string;
 }
+/**
+ * What changed between two versions of one report (GET /v1/reports/{ideaId}/diff). Values are copied from the stored versions; overall scores come from the engine-computed version summaries. Nothing is recomputed.
+ *
+ * This interface was referenced by `Report`'s JSON-Schema
+ * via the `definition` "ReportDiff".
+ */
+export interface ReportDiff {
+  ideaId: string;
+  from: number;
+  to: number;
+  overall: {
+    before: number | null;
+    after: number | null;
+  };
+  /**
+   * Dimensions whose score changed.
+   */
+  scores: {
+    key: string;
+    label: string;
+    before: number | null;
+    after: number | null;
+  }[];
+  findingsAdded: Finding[];
+  findingsRemoved: Finding[];
+  assumptionsAdded: Assumption[];
+  assumptionsRemoved: Assumption[];
+  /**
+   * Same id, different text or status.
+   */
+  assumptionsChanged: {
+    before: Assumption;
+    after: Assumption;
+  }[];
+  sourcesAdded: Source[];
+  thesisChanged: boolean;
+}

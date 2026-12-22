@@ -9,6 +9,7 @@ export type {
   Assumption,
   Source,
   PersonaId,
+  ReportDiff,
 } from "../gen/ts/report.js";
 export type { ReportPatch, Op as PatchOp } from "../gen/ts/patch.js";
 export type { RunEvent, Mode } from "../gen/ts/events.js";
