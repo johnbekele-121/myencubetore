@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -16,7 +16,7 @@ import { anchorWrites } from "../../anchors";
 import { clearQueryCache } from "../../state/useQuery";
 import Prototype from "./Prototype";
 import Plan from "./Plan";
-import Launch from "./Launch";
+import Launch, { REVOKE_AFTER_MS } from "./Launch";
 
 const base = `/v1/ideas/${FIXTURE_IDEA_ID}`;
 
@@ -246,7 +246,7 @@ describe("build plan", () => {
       [`GET ${base}/plan`]: plan(),
       [`PUT ${base}/plan`]: (r: { body: unknown }) => {
         body = r.body as BuildPlan;
-        return body.phases[0]?.weeks === 9 ? plan({ version: 2 }) : err(422, "duplicate ids", { violations: ["duplicate phase id p1"] });
+        return body.phases[0]?.weeks === 12 ? plan({ version: 2 }) : err(422, "duplicate ids", { violations: ["duplicate phase id p1"] });
       },
     });
     await user.click(await screen.findByRole("button", { name: "Edit" }));
@@ -255,7 +255,11 @@ describe("build plan", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("duplicate phase id p1");
     expect(body && "finance" in body).toBe(false);
     const phase = within(form).getByRole("group", { name: "Phase 1" });
-    fireEvent.change(within(phase).getByLabelText("Weeks"), { target: { value: "9" } });
+    const weeks = within(phase).getByLabelText("Weeks");
+    await user.clear(weeks); // clearing must not snap back to the minimum
+    expect(weeks).toHaveValue(null);
+    await user.type(weeks, "12");
+    expect(weeks).toHaveValue(12);
     await user.type(within(phase).getByLabelText("Deliverables (one per line)"), "\nDeliverable two");
     await user.click(within(form).getByRole("button", { name: "Save plan" }));
     await waitFor(() => expect(screen.queryByRole("form")).not.toBeInTheDocument());
@@ -274,11 +278,15 @@ describe("launch", () => {
     revoke = vi.fn();
     clicked = [];
     Object.assign(URL, { createObjectURL: create, revokeObjectURL: revoke });
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
       clicked.push(this.download);
     });
   });
-  afterEach(() => vi.restoreAllMocks());
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
 
   it("lists the manifest and downloads zip with the server filename, revoking the URL", async () => {
     const user = userEvent.setup();
@@ -290,8 +298,10 @@ describe("launch", () => {
     expect(await screen.findByText("README.md")).toBeInTheDocument();
     expect(screen.getByText("4096 bytes")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Download zip" }));
-    await waitFor(() => expect(revoke).toHaveBeenCalledWith("blob:fake"));
-    expect(clicked).toEqual(["example-launch.zip"]);
+    await waitFor(() => expect(clicked).toEqual(["example-launch.zip"]));
+    expect(revoke).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(REVOKE_AFTER_MS);
+    expect(revoke).toHaveBeenCalledWith("blob:fake");
     expect(create).toHaveBeenCalledTimes(1);
     expect(f.calls.some((c) => c.url === `${base}/launch/export?format=zip`)).toBe(true);
   });
@@ -306,6 +316,7 @@ describe("launch", () => {
     await user.click(await screen.findByRole("button", { name: "Download markdown" }));
     await waitFor(() => expect(clicked).toEqual([`${FIXTURE_IDEA_ID}.md`]));
     expect(f.calls.some((c) => c.url.endsWith("format=markdown"))).toBe(true);
+    vi.advanceTimersByTime(REVOKE_AFTER_MS);
     expect(revoke).toHaveBeenCalled();
   });
 
@@ -320,6 +331,35 @@ describe("launch", () => {
     await user.click(screen.getByRole("button", { name: "Download zip" }));
     await waitFor(() => expect(screen.getAllByRole("alert").length).toBe(2));
     expect(create).not.toHaveBeenCalled();
+  });
+});
+
+describe("stage readiness", () => {
+  it("disables Generate until the idea reaches the stage", async () => {
+    setup("prototype", { [`GET ${base}/stage`]: state({ stage: "dd" }), [`GET ${base}/prototype`]: () => err(404, "no prototype yet") });
+    expect(await screen.findByText(/Generating opens once the idea reaches the Prototype stage/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Generate prototype spec" })).toBeDisabled();
+  });
+});
+
+describe("download problems", () => {
+  beforeEach(() => {
+    Object.assign(URL, { createObjectURL: vi.fn(() => "blob:fake"), revokeObjectURL: vi.fn() });
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => undefined);
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  it("a later successful download clears an earlier failure", async () => {
+    const user = userEvent.setup();
+    setup("launch", {
+      [`GET ${base}/stage`]: state({ stage: "launch" }),
+      [`GET ${base}/launch`]: { ideaId: FIXTURE_IDEA_ID, createdAt: "2026-01-01T00:00:00.000Z", format: "zip", files: [] },
+      [`GET ${base}/launch/export`]: (r: { url?: string }) => (String(r.url ?? "").includes("format=zip") ? err(409, "zip refused") : new Response("# md")),
+    });
+    await user.click(await screen.findByRole("button", { name: "Download zip" }));
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Download markdown" }));
+    await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
   });
 });
 

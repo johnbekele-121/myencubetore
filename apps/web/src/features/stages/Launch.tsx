@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { Button, EmptyState, ErrorState, Spinner } from "@mye/ui";
 import type { LaunchBundle } from "@mye/contracts";
 import { api } from "../../api/client";
@@ -7,10 +8,12 @@ import { useQuery } from "../../state/useQuery";
 import { Page, ProblemView, StageBar, problemOf, useAction } from "./common";
 
 const EXT = { zip: "zip", markdown: "md" } as const;
+export const REVOKE_AFTER_MS = 10_000;
 
-/** Save through a Blob and an object URL; the URL is revoked right after the click. */
+/** Save through a Blob and an object URL. The URL is revoked after a delay: revoking right after the click can cancel the download in some browsers. */
 export function saveBlob(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob);
+  const revoke = () => URL.revokeObjectURL(url);
   try {
     const a = document.createElement("a");
     a.href = url;
@@ -19,9 +22,11 @@ export function saveBlob(blob: Blob, filename: string): void {
     document.body.appendChild(a);
     a.click();
     a.remove();
-  } finally {
-    URL.revokeObjectURL(url);
+  } catch (e) {
+    revoke();
+    throw e;
   }
+  setTimeout(revoke, REVOKE_AFTER_MS);
 }
 
 function Manifest({ ideaId }: { ideaId: string }) {
@@ -65,17 +70,19 @@ function Downloads({ ideaId }: { ideaId: string }) {
   };
   const zip = useAction(dl("zip"));
   const md = useAction(dl("markdown"));
+  // Show the problem of whichever download ran last, so a later success clears an earlier failure.
+  const [last, setLast] = useState<LaunchBundle["format"] | null>(null);
   return (
     <>
       <div className="st-actions">
-        <Button variant="primary" loading={zip.pending} disabled={md.pending} onClick={() => void zip.run()} {...anchorProps("btn", "export-zip")}>
+        <Button variant="primary" loading={zip.pending} disabled={md.pending} onClick={() => { setLast("zip"); void zip.run(); }} {...anchorProps("btn", "export-zip")}>
           Download zip
         </Button>
-        <Button loading={md.pending} disabled={zip.pending} onClick={() => void md.run()} {...anchorProps("btn", "export-markdown")}>
+        <Button loading={md.pending} disabled={zip.pending} onClick={() => { setLast("markdown"); void md.run(); }} {...anchorProps("btn", "export-markdown")}>
           Download markdown
         </Button>
       </div>
-      <ProblemView problem={zip.problem ?? md.problem} />
+      <ProblemView problem={last === "zip" ? zip.problem : last === "markdown" ? md.problem : null} />
     </>
   );
 }

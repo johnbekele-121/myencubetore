@@ -5,7 +5,7 @@ import { api } from "../../api/client";
 import { anchorProps } from "../../anchors";
 import { useIdeaId } from "../../app/useIdeaId";
 import { useQuery } from "../../state/useQuery";
-import { ArtifactBasis, Field, GENERATING, Page, ProblemView, StageBar, refreshArtefacts, toLines, useAction } from "./common";
+import { ArtifactBasis, Field, GENERATING, Page, ProblemView, StageBar, refreshArtefacts, toLines, useAction, useStageReached } from "./common";
 
 type Feature = PrototypeSpec["features"][number];
 type Screen = PrototypeSpec["screens"][number];
@@ -161,6 +161,7 @@ function Editor({ spec, onSave, onCancel, pending, problem }: { spec: PrototypeS
 function Body({ ideaId }: { ideaId: string }) {
   const q = useQuery(`stages:${ideaId}:prototype`, (signal) => api.stages.prototype(ideaId, { signal }));
   const [editing, setEditing] = useState(false);
+  const reached = useStageReached(ideaId, "prototype");
   const gen = useAction(() => api.stages.generatePrototype(ideaId), () => {
     setEditing(false);
     refreshArtefacts(ideaId);
@@ -174,6 +175,9 @@ function Body({ ideaId }: { ideaId: string }) {
   const spec = q.data;
   return (
     <>
+      {!reached ? (
+        <p className="st-note">Generating opens once the idea reaches the Prototype stage.</p>
+      ) : null}
       {gen.pending ? (
         <p className="st-note" role="status">
           {GENERATING}
@@ -184,7 +188,7 @@ function Body({ ideaId }: { ideaId: string }) {
           title="No prototype yet"
           description="Generate a feature list and screens from the latest report."
           action={
-            <Button variant="primary" loading={gen.pending} onClick={() => void gen.run()} {...anchorProps("btn", "generate-prototype")}>
+            <Button variant="primary" loading={gen.pending} disabled={!reached} onClick={() => void gen.run()} {...anchorProps("btn", "generate-prototype")}>
               Generate prototype spec
             </Button>
           }
@@ -198,7 +202,7 @@ function Body({ ideaId }: { ideaId: string }) {
             <Button onClick={() => setEditing(true)} {...anchorProps("btn", "edit-prototype")}>
               Edit
             </Button>
-            <Button loading={gen.pending} onClick={() => void gen.run()} {...anchorProps("btn", "generate-prototype")}>
+            <Button loading={gen.pending} disabled={!reached} onClick={() => void gen.run()} {...anchorProps("btn", "generate-prototype")}>
               Regenerate
             </Button>
           </div>

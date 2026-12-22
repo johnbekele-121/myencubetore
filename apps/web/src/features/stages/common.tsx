@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState, type ReactNode } from "react";
+import { useCallback, useRef, useState, type InputHTMLAttributes, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import type { Stage, StageState } from "@mye/contracts";
 import { Badge, Button, ErrorState, Spinner } from "@mye/ui";
@@ -10,6 +10,37 @@ import "./stages.css";
 export const STAGE_LABEL: Record<Stage, string> = { dd: "Due diligence", prototype: "Prototype", plan: "Build plan", launch: "Launch" };
 const ORDER: Stage[] = ["dd", "prototype", "plan", "launch"];
 export const nextStage = (s: Stage): Stage | undefined => ORDER[ORDER.indexOf(s) + 1];
+
+/** Whether the idea has reached `min`; true while the state is still loading so buttons don't flicker. */
+export function useStageReached(ideaId: string, min: Stage): boolean {
+  const q = useQuery(`stages:${ideaId}:state`, (signal) => api.stages.state(ideaId, { signal }));
+  return !q.data || ORDER.indexOf(q.data.stage) >= ORDER.indexOf(min);
+}
+
+/** A number input that lets the user clear and retype; the value is clamped on blur, not per keystroke. */
+export function IntInput({ value, min, max, onChange, ...rest }: { value: number; min: number; max: number; onChange: (n: number) => void } & Omit<InputHTMLAttributes<HTMLInputElement>, "value" | "onChange" | "min" | "max" | "type">) {
+  const [text, setText] = useState(String(value));
+  const clamp = (raw: string) => Math.min(max, Math.max(min, Math.trunc(Number(raw)) || min));
+  return (
+    <input
+      {...rest}
+      type="number"
+      min={min}
+      max={max}
+      value={text}
+      onChange={(e) => {
+        setText(e.target.value);
+        const n = Number(e.target.value);
+        if (e.target.value.trim() !== "" && Number.isInteger(n) && n >= min && n <= max) onChange(n);
+      }}
+      onBlur={() => {
+        const n = clamp(text);
+        setText(String(n));
+        onChange(n);
+      }}
+    />
+  );
+}
 
 export interface Problem {
   text: string;

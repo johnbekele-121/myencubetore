@@ -5,7 +5,7 @@ import { api } from "../../api/client";
 import { anchorProps } from "../../anchors";
 import { useIdeaId } from "../../app/useIdeaId";
 import { useQuery } from "../../state/useQuery";
-import { ArtifactBasis, Field, GENERATING, Page, ProblemView, StageBar, refreshArtefacts, toLines, useAction, type Problem } from "./common";
+import { ArtifactBasis, Field, IntInput, GENERATING, Page, ProblemView, StageBar, refreshArtefacts, toLines, useAction, useStageReached, type Problem } from "./common";
 
 type Phase = BuildPlan["phases"][number];
 type StackRow = BuildPlan["stack"][number];
@@ -94,7 +94,6 @@ const newId = (taken: string[]): string => {
   while (taken.includes(id));
   return id;
 };
-const clampInt = (v: string, min: number, max: number): number => Math.min(max, Math.max(min, Math.trunc(Number(v)) || min));
 
 function Editor({ plan, onSave, onCancel, pending, problem }: { plan: BuildPlan; onSave: (p: BuildPlan) => void; onCancel: () => void; pending: boolean; problem: Problem | null }) {
   const [phases, setPhases] = useState<Phase[]>(plan.phases);
@@ -127,7 +126,7 @@ function Editor({ plan, onSave, onCancel, pending, problem }: { plan: BuildPlan;
             <textarea value={p.goal} maxLength={600} onChange={(e) => upd(setPhases, i, { goal: e.target.value })} />
           </Field>
           <Field label="Weeks">
-            <input type="number" min={1} max={52} value={p.weeks} onChange={(e) => upd(setPhases, i, { weeks: clampInt(e.target.value, 1, 52) })} />
+            <IntInput min={1} max={52} value={p.weeks} onChange={(n) => upd(setPhases, i, { weeks: n })} />
           </Field>
           <Field label="Deliverables (one per line)">
             <textarea value={deliv[i] ?? ""} onChange={(e) => setDeliv((l) => l.map((x, j) => (j === i ? e.target.value : x)))} />
@@ -184,7 +183,7 @@ function Editor({ plan, onSave, onCancel, pending, problem }: { plan: BuildPlan;
             <input value={s.role} maxLength={80} onChange={(e) => upd(setStaffing, i, { role: e.target.value })} />
           </Field>
           <Field label="Count">
-            <input type="number" min={0} max={50} value={s.count} onChange={(e) => upd(setStaffing, i, { count: clampInt(e.target.value, 0, 50) })} />
+            <IntInput min={0} max={50} value={s.count} onChange={(n) => upd(setStaffing, i, { count: n })} />
           </Field>
           <Field label="Source">
             <select value={s.source} onChange={(e) => upd(setStaffing, i, { source: e.target.value as Staff["source"] })}>
@@ -225,6 +224,7 @@ function Body({ ideaId }: { ideaId: string }) {
     setEditing(false);
     refreshArtefacts(ideaId);
   };
+  const reached = useStageReached(ideaId, "plan");
   const gen = useAction(() => api.stages.generatePlan(ideaId), done);
   const save = useAction((p: BuildPlan) => api.stages.savePlan(ideaId, p), done);
   if (q.loading) return <Spinner label="Loading build plan" />;
@@ -232,6 +232,9 @@ function Body({ ideaId }: { ideaId: string }) {
   const plan = q.data;
   return (
     <>
+      {!reached ? (
+        <p className="st-note">Generating opens once the idea reaches the Build plan stage.</p>
+      ) : null}
       {gen.pending ? (
         <p className="st-note" role="status">
           {GENERATING}
@@ -242,7 +245,7 @@ function Body({ ideaId }: { ideaId: string }) {
           title="No build plan yet"
           description="Generate phases, stack and staffing from the prototype and report."
           action={
-            <Button variant="primary" loading={gen.pending} onClick={() => void gen.run()} {...anchorProps("btn", "generate-plan")}>
+            <Button variant="primary" loading={gen.pending} disabled={!reached} onClick={() => void gen.run()} {...anchorProps("btn", "generate-plan")}>
               Generate build plan
             </Button>
           }
@@ -256,7 +259,7 @@ function Body({ ideaId }: { ideaId: string }) {
             <Button onClick={() => setEditing(true)} {...anchorProps("btn", "edit-plan")}>
               Edit
             </Button>
-            <Button loading={gen.pending} onClick={() => void gen.run()} {...anchorProps("btn", "generate-plan")}>
+            <Button loading={gen.pending} disabled={!reached} onClick={() => void gen.run()} {...anchorProps("btn", "generate-plan")}>
               Regenerate
             </Button>
           </div>
