@@ -8,7 +8,8 @@ import { EngineError, type EngineClient } from "./engine.js";
 import { groundingViolations } from "./grounding.js";
 import { isInternal, LOCAL_USER_ID } from "./auth.js";
 import { founderViolations, ownershipViolations } from "./ownership.js";
-import type { QaRepo } from "./qa-repo.js";
+import { MAX_ANSWER_ATTEMPTS, type QaRepo } from "./qa-repo.js";
+import { sanitizeEvaluatorPatch } from "./qa-rules.js";
 import { ConflictError, type Repo } from "./repo.js";
 import { STAGES, type Idea, type Stage } from "./types.js";
 import { checkAnswerRequest, checkPatch, checkReport } from "./validate.js";
@@ -197,6 +198,7 @@ export function createApp(deps: ApiDeps) {
     const question = qa.getQuestion(idea.id, questionId);
     if (!question) throw new HTTPException(404, { message: `question ${questionId} not found` });
     if (question.status === "accepted") throw new HTTPException(409, { message: "question already accepted" });
+    if (qa.attempts(idea.id, question.id) >= MAX_ANSWER_ATTEMPTS) throw new HTTPException(409, { message: "too many attempts" });
     if (!idea.currentVersion) throw new HTTPException(409, { message: "no report yet" });
     if (answering.has(question.id)) throw new HTTPException(409, { message: "an answer to this question is being evaluated" });
     answering.add(question.id);
@@ -213,22 +215,29 @@ export function createApp(deps: ApiDeps) {
       const verdict: AnswerVerdict = { ...evaluated.verdict, questionId: question.id };
       let version: number | undefined;
       let patchError: string | undefined;
-      if (evaluated.patch) {
+      if (evaluated.patch && verdict.verdict !== "rejected") {
         // The report may have moved while the model was thinking: rebase onto the current version (like the orchestrator).
         const current = (await deps.repo.getIdea(idea.userId, idea.id)) ?? idea;
-        const proposed = { ...evaluated.patch, ideaId: idea.id, baseVersion: current.currentVersion, author: { kind: "persona" as const, id: question.by } };
         try {
-          const patchOk = checkPatch(proposed);
-          if (!patchOk.ok) throw new Rejection(400, "invalid patch", patchOk.violations);
-          version = (await applyPatch(current, patchOk.value)).version;
-          verdict.patchVersion = version;
+          const base = await deps.repo.getVersion(idea.id, current.currentVersion);
+          if (!base) throw new HTTPException(409, { message: "no report yet" });
+          const clean = sanitizeEvaluatorPatch(base.report, question, verdict.verdict, qa.attempts(idea.id, question.id) + 1, evaluated.patch.ops);
+          if (clean.duplicates.length) throw new Rejection(409, "duplicate finding id (patch already applied?)", clean.duplicates);
+          if (clean.ops.length) {
+            const proposed = { ...evaluated.patch, ops: clean.ops, ideaId: idea.id, baseVersion: current.currentVersion, author: { kind: "persona" as const, id: question.by } };
+            const patchOk = checkPatch(proposed);
+            if (!patchOk.ok) throw new Rejection(400, "invalid patch", patchOk.violations);
+            version = (await applyPatch(current, patchOk.value)).version;
+            verdict.patchVersion = version;
+          }
         } catch (e) {
           if (!(e instanceof HTTPException)) throw e;
           patchError = e instanceof Rejection && e.violations?.length ? `${e.message} (${e.violations.join("; ")})`.slice(0, 600) : e.message.slice(0, 600);
         }
       }
       const record: AnswerRecord = { answer, answeredAt: now().toISOString(), verdict };
-      const status: Question["status"] = verdict.verdict === "accepted" ? "accepted" : verdict.verdict === "rejected" ? "rejected" : "answered";
+      // A patch that failed to apply must not close the question: keep it answerable.
+      const status: Question["status"] = patchError ? "answered" : verdict.verdict === "accepted" ? "accepted" : verdict.verdict === "rejected" ? "rejected" : "answered";
       const updated = qa.recordAnswer(idea.id, question.id, record, status);
       if (!updated) throw new HTTPException(409, { message: "question already accepted" });
       return c.json({ verdict, question: updated, ...(version !== undefined ? { version } : {}), ...(patchError ? { patchError } : {}) });

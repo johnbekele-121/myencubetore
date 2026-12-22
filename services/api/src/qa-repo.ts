@@ -15,12 +15,18 @@ export interface QaRepo {
   getQuestion(ideaId: string, questionId: string): Question | null;
   /** Stores the answer and status. Returns the updated question, or null when it is unknown or already accepted. */
   recordAnswer(ideaId: string, questionId: string, answer: AnswerRecord, status: Question["status"]): Question | null;
+  /** Answers recorded so far for the question (0 when unknown). */
+  attempts(ideaId: string, questionId: string): number;
 }
+
+/** Max answers per question (the api refuses further attempts with 409). */
+export const MAX_ANSWER_ATTEMPTS = 3;
 
 const dedupeKey = (by: string, question: string) => `${by}\u0000${question.trim().replace(/\s+/g, " ").toLowerCase()}`;
 
 export class InMemoryQaRepo implements QaRepo {
   private rows = new Map<string, Question[]>();
+  private tries = new Map<string, number>();
 
   addQuestions(ideaId: string, proposed: readonly ProposedQuestion[], createdAt: string, newId: () => string): Question[] {
     const list = this.rows.get(ideaId) ?? [];
@@ -50,7 +56,11 @@ export class InMemoryQaRepo implements QaRepo {
     if (!q || q.status === "accepted") return null;
     q.answer = structuredClone(answer);
     q.status = status;
+    this.tries.set(`${ideaId}/${questionId}`, this.attempts(ideaId, questionId) + 1);
     return structuredClone(q);
+  }
+  attempts(ideaId: string, questionId: string) {
+    return this.tries.get(`${ideaId}/${questionId}`) ?? 0;
   }
 }
 
@@ -126,9 +136,14 @@ export class SqliteQaRepo implements QaRepo {
   }
 
   recordAnswer(ideaId: string, questionId: string, answer: AnswerRecord, status: Question["status"]) {
-    const r = this.q("UPDATE questions SET answer_json = ?, status = ? WHERE idea_id = ? AND id = ? AND status != 'accepted'").run(
+    const r = this.q("UPDATE questions SET answer_json = ?, status = ?, attempts = attempts + 1 WHERE idea_id = ? AND id = ? AND status != 'accepted'").run(
       JSON.stringify(answer), status, ideaId, questionId,
     );
     return r.changes === 1 ? this.getQuestion(ideaId, questionId) : null;
+  }
+
+  attempts(ideaId: string, questionId: string) {
+    const r = this.q("SELECT attempts FROM questions WHERE idea_id = ? AND id = ?").get(ideaId, questionId) as { attempts: number } | undefined;
+    return r?.attempts ?? 0;
   }
 }

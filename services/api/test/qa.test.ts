@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import type { AnswerVerdict, EvaluateAnswerRequest, EvaluateAnswerResponse, ProposedQuestion, RunEvent } from "@mye/contracts";
+import type { AnswerVerdict, EvaluateAnswerRequest, EvaluateAnswerResponse, ProposedQuestion, ReportPatch, RunEvent } from "@mye/contracts";
 import { createApp } from "../src/app.js";
 import { EvaluatorError, httpAnswerEvaluator, type AnswerEvaluator } from "../src/answers.js";
 import { MIGRATIONS } from "../src/db/migrations.js";
@@ -45,7 +45,7 @@ beforeEach(async () => {
   app = createApp({ repo: new InMemoryRepo(), engine: fakeEngine, internalToken: TOKEN, newId: () => "shiftplate", qa, answers: evaluator, now: () => new Date(TS) });
   await post("/ideas", { raw: "Hospital canteen surplus for night-shift staff" });
   await post("/reports/shiftplate/versions", report1);
-  qid = qa.addQuestions("shiftplate", [proposed("Who carries the liability?")], TS, () => "q-1")[0]!.id;
+  qid = qa.addQuestions("shiftplate", [{ ...proposed("Who carries the liability?"), why: "Tests assumption A4 about liability" }], TS, () => "q-1")[0]!.id;
 });
 
 describe("GET /v1/ideas/:id/questions", () => {
@@ -133,9 +133,90 @@ describe("POST /v1/ideas/:id/answers", () => {
     expect(body.version).toBeUndefined();
     expect(body.patchError).toMatch(/not permitted/);
     expect(body.verdict.patchVersion).toBeUndefined();
-    expect(body.question.status).toBe("accepted");
+    expect(body.question.status).toBe("answered"); // a failed patch does not close the question
     const versions = (await (await call("/reports/shiftplate/versions")).json()) as unknown[];
     expect(versions).toHaveLength(1);
+  });
+
+  const findingPatch = (id = "f-x"): ReportPatch => ({
+    ideaId: "shiftplate",
+    baseVersion: 1,
+    author: { kind: "persona", id: "compliance" },
+    reason: "Founder answer",
+    ops: [{ op: "addFinding", finding: { id, persona: "compliance", dimension: "regulatory", text: "Founder: liability is covered.", grounding: { kind: "estimate", method: "founder answer" }, founderInput: true } }],
+  });
+
+  it("keeps the question answerable when the patch collides, and the retry works", async () => {
+    // The report moves during evaluation and already holds the id this attempt will use.
+    evaluator.respond = async (r) => {
+      await post("/reports/shiftplate/patches", {
+        ideaId: "shiftplate",
+        baseVersion: 1,
+        author: { kind: "persona", id: "compliance", runId: "run-1" },
+        reason: "parallel change",
+        ops: [{ op: "addFinding", finding: { id: "f-compliance-a-q-1-1-0", persona: "compliance", text: "Already there.", grounding: { kind: "estimate", method: "x test" } } }],
+      });
+      return { verdict: verdictOf("accepted", r.question.id), patch: findingPatch() };
+    };
+    const first = (await (await answer(qid)).json()) as { patchError?: string; version?: number; question: { status: string } };
+    expect(first.version).toBeUndefined();
+    expect(first.patchError).toMatch(/duplicate finding id/);
+    expect(first.question.status).toBe("answered");
+    evaluator.respond = (r) => ({ verdict: verdictOf("accepted", r.question.id), patch: findingPatch() });
+    const retry = (await (await answer(qid)).json()) as { version?: number; patchError?: string; question: { status: string } };
+    expect(retry.patchError).toBeUndefined();
+    expect(retry.version).toBe(3);
+    expect(retry.question.status).toBe("accepted");
+    const latest = (await (await call("/reports/shiftplate/versions/latest")).json()) as { report: { findings: { id: string; founderInput?: boolean }[] } };
+    expect(latest.report.findings.map((f) => f.id)).toContain("f-compliance-a-q-1-2-0");
+  });
+
+  it("only lets answers touch assumptions the persona tests, and pass only when accepted", async () => {
+    qa.addQuestions("shiftplate", [proposed("Unrelated question about pricing?")], TS, () => "q-2");
+    const flip = (status: "pass" | "fail"): ReportPatch => ({
+      ideaId: "shiftplate", baseVersion: 1, author: { kind: "persona", id: "compliance" }, reason: "Founder answer",
+      ops: [{ op: "setAssumption", assumptionId: "A4", status }, ...findingPatch().ops],
+    });
+    // q-2 never references A4: the flip is dropped, the finding still lands
+    evaluator.respond = (r) => ({ verdict: verdictOf("accepted", r.question.id), patch: flip("pass") });
+    const a = (await (await post("/ideas/shiftplate/answers", { questionId: "q-2", answer: "fine" })).json()) as { version?: number };
+    expect(a.version).toBe(2);
+    let latest = (await (await call("/reports/shiftplate/versions/latest")).json()) as { report: { assumptions: { status: string }[] } };
+    expect(latest.report.assumptions[0]!.status).toBe("open");
+    // q-1 references A4 but a partial verdict may not pass it
+    evaluator.respond = (r) => ({ verdict: verdictOf("partial", r.question.id), patch: flip("pass") });
+    await answer(qid);
+    latest = (await (await call("/reports/shiftplate/versions/latest")).json()) as { report: { assumptions: { status: string }[] } };
+    expect(latest.report.assumptions[0]!.status).toBe("open");
+    // ... while an accepted verdict may
+    evaluator.respond = (r) => ({ verdict: verdictOf("accepted", r.question.id), patch: flip("pass") });
+    await answer(qid);
+    latest = (await (await call("/reports/shiftplate/versions/latest")).json()) as { report: { assumptions: { status: string }[] } };
+    expect(latest.report.assumptions[0]!.status).toBe("pass");
+  });
+
+  it("applies no patch for a rejected verdict, and an empty filtered patch is not an error", async () => {
+    evaluator.respond = (r) => ({ verdict: verdictOf("rejected", r.question.id), patch: findingPatch() });
+    const body = (await (await answer(qid)).json()) as { version?: number; patchError?: string };
+    expect(body.version).toBeUndefined();
+    expect(body.patchError).toBeUndefined();
+    qa.addQuestions("shiftplate", [proposed("Unrelated?")], TS, () => "q-3");
+    evaluator.respond = (r) => ({
+      verdict: verdictOf("partial", r.question.id),
+      patch: { ideaId: "shiftplate", baseVersion: 1, author: { kind: "persona", id: "compliance" }, reason: "Founder answer", ops: [{ op: "setAssumption", assumptionId: "A4", status: "fail", text: "renamed by the model" }] },
+    });
+    const empty = (await (await post("/ideas/shiftplate/answers", { questionId: "q-3", answer: "x" })).json()) as { version?: number; patchError?: string };
+    expect(empty.version).toBeUndefined();
+    expect(empty.patchError).toBeUndefined();
+  });
+
+  it("caps answers at 3 attempts per question", async () => {
+    evaluator.respond = (r) => ({ verdict: verdictOf("rejected", r.question.id) });
+    for (let i = 0; i < 3; i++) expect((await answer(qid)).status).toBe(200);
+    const res = await answer(qid);
+    expect(res.status).toBe(409);
+    expect(((await res.json()) as { error: string }).error).toBe("too many attempts");
+    expect(evaluator.calls).toHaveLength(3);
   });
 
   it("returns 502 when the evaluator fails and leaves the question open", async () => {
@@ -251,12 +332,60 @@ describe("relay persistence of run.done questions", () => {
     repo.close();
   });
 
+  it("holds questions of a run with an unknown idea and stores them when the idea id arrives", () => {
+    relay.ingest([started("run-9"), done("run-9", [proposed("Orphan question?")])]);
+    expect(repo.qa.listQuestions("shiftplate")).toEqual([]);
+    relay.adoptQuestions("run-9", "shiftplate");
+    expect(repo.qa.listQuestions("shiftplate").map((q) => q.question)).toEqual(["Orphan question?"]);
+    relay.adoptQuestions("run-9", "shiftplate"); // nothing left to adopt
+    relay.adoptQuestions("run-none", "shiftplate");
+    expect(repo.qa.listQuestions("shiftplate")).toHaveLength(1);
+    relay.close();
+    repo.close();
+  });
+
+  it("bounds the held questions and warns without question text", () => {
+    const warns: string[] = [];
+    const orig = console.warn;
+    console.warn = (m: string) => void warns.push(m);
+    try {
+      for (let i = 0; i < 40; i++) relay.ingest([started(`run-h${i}`), done(`run-h${i}`, [proposed("Secret-ish question text?")])]);
+    } finally {
+      console.warn = orig;
+    }
+    expect(warns.length).toBeGreaterThan(0);
+    expect(warns.join("")).not.toMatch(/Secret-ish/);
+    relay.adoptQuestions("run-h0", "shiftplate"); // evicted
+    expect(repo.qa.listQuestions("shiftplate")).toEqual([]);
+    relay.adoptQuestions("run-h39", "shiftplate");
+    expect(repo.qa.listQuestions("shiftplate")).toHaveLength(1);
+    relay.close();
+    repo.close();
+  });
+
+  it("does not fail ingestion when storing questions throws", () => {
+    putRun("run-1", "shiftplate");
+    const orig = console.warn;
+    console.warn = () => undefined;
+    repo.qa.addQuestions = () => {
+      throw new Error("disk");
+    };
+    try {
+      expect(relay.ingest([started("run-1"), done("run-1", [proposed("Anything?")])])).toBe(2);
+    } finally {
+      console.warn = orig;
+    }
+    relay.close();
+    repo.close();
+  });
+
   it("ignores run.done without questions or for a run with an unknown idea", () => {
     putRun("run-1", "shiftplate");
     relay.ingest([started("run-1"), done("run-1")]);
     relay.ingest([started("run-9"), done("run-9", [proposed("Orphan question?")])]);
     expect(repo.qa.listQuestions("shiftplate")).toEqual([]);
     expect(repo.qa.listQuestions("unknown")).toEqual([]);
+    expect(repo.qa.attempts("shiftplate", "nope")).toBe(0);
     relay.close();
     repo.close();
   });
@@ -286,7 +415,7 @@ describe("httpAnswerEvaluator", () => {
   it("raises EvaluatorError for unreachable, error status, bad JSON and invalid verdicts", async () => {
     const make = (f: typeof fetch) => httpAnswerEvaluator({ agentsUrl: "http://127.0.0.1:4600", internalToken: undefined, fetch: f }).evaluate(input());
     await expect(make((async () => Promise.reject(new Error("ECONNREFUSED"))) as typeof fetch)).rejects.toThrow(/unreachable/);
-    await expect(make(reply(502, { error: "evaluation failed" }))).rejects.toThrow(/502: evaluation failed/);
+    await expect(make(reply(502, { error: "evaluation failed with detail" }))).rejects.toThrow(/^Error: answer evaluator returned 502$|^answer evaluator returned 502$/);
     await expect(make(reply(500, "<html>boom sk-test-0000000000000000"))).rejects.not.toThrow(/sk-test/);
     await expect(make(reply(200, "not json"))).rejects.toThrow(/invalid JSON/);
     await expect(make(reply(200, { verdict: { questionId: "q-1" } }))).rejects.toThrow(/invalid verdict/);
@@ -294,6 +423,27 @@ describe("httpAnswerEvaluator", () => {
 });
 
 describe("server wiring", () => {
+  it("stores questions that arrived before the run's idea id was attached", async () => {
+    const repo = new SqliteRepo(":memory:");
+    const fetchFn = (async () => new Response(JSON.stringify({ runId: "run-1", ideaId: "shiftplate" }), { status: 202 })) as unknown as typeof fetch;
+    const { app: server, relay } = createServer({ repo, engine: fakeEngine, internalToken: TOKEN, fetch: fetchFn, port: 4500 });
+    const hdr = { ...H, host: "127.0.0.1:4500" };
+    try {
+      const events = [
+        { runId: "run-1", seq: 0, ts: TS, type: "run.started", mode: "pipeline", agents: ["compliance"] },
+        { runId: "run-1", seq: 1, ts: TS, type: "run.done", tokensIn: 1, tokensOut: 1, costUsd: 0, questions: [proposed("Early question?")] },
+      ];
+      expect((await server.request("/internal/events", { method: "POST", headers: hdr, body: JSON.stringify({ events }) })).status).toBe(200);
+      expect(repo.qa.listQuestions("shiftplate")).toEqual([]);
+      const start = await server.request("/v1/runs", { method: "POST", headers: hdr, body: JSON.stringify({ ideaId: "shiftplate", raw: "Hospital canteen surplus for night-shift staff", scenario: { market: "US", funding: "bootstrapped" } }) });
+      expect(start.status).toBe(202);
+      expect(repo.qa.listQuestions("shiftplate").map((q) => q.question)).toEqual(["Early question?"]);
+    } finally {
+      relay.close();
+      repo.close();
+    }
+  });
+
   it("persists run.done questions and serves them through /v1", async () => {
     const repo = new SqliteRepo(":memory:");
     const evalReply = { verdict: verdictOf("rejected") };

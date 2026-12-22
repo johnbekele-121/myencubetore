@@ -171,10 +171,16 @@ def _verdict(raw: dict[str, Any], rubric: list[str], question_id: str) -> dict[s
     }
 
 
-def _build_patch(req: EvaluateAnswerRequest, persona: Persona, raw: dict[str, Any]) -> ReportPatch | None:
+def _build_patch(
+    req: EvaluateAnswerRequest, persona: Persona, raw: dict[str, Any], verdict: str
+) -> ReportPatch | None:
     """Ownership is enforced here: out-of-scope items are dropped, never forwarded."""
     owned = {d.key for d in req.report.dimensions if d.owner == persona.id} & set(persona.spec.owns)
-    known = {a.id for a in req.report.assumptions}
+    q = req.question
+    mentioned = f"{q.question} {q.why}"
+    # Assumptions the asking persona may move: it tests them (testedBy) or the question names them by id.
+    known = {a.id for a in req.report.assumptions
+             if persona.id in (a.tested_by or []) or re.search(rf"\b{re.escape(a.id)}\b", mentioned)}
     taken = {f.id for f in req.report.findings}
     qid = _FINDING_ID_BAD.sub("-", req.question.id)[:40]
     ops: list[dict[str, Any]] = []
@@ -199,8 +205,9 @@ def _build_patch(req: EvaluateAnswerRequest, persona: Persona, raw: dict[str, An
         ops.append({"op": "addFinding", "finding": finding})
     assumptions = raw.get("assumptions")
     for item in (assumptions if isinstance(assumptions, list) else [])[:MAX_ASSUMPTION_OPS]:
-        if (isinstance(item, dict) and item.get("id") in known
-                and item.get("status") in ("open", "pass", "fail")):
+        status = item.get("status") if isinstance(item, dict) else None
+        if (isinstance(item, dict) and item.get("id") in known and status in ("open", "pass", "fail")
+                and (status != "pass" or verdict == "accepted")):  # "pass" needs an accepted answer
             ops.append({"op": "setAssumption", "assumptionId": item["id"], "status": item["status"]})
     if not ops:
         return None
@@ -238,7 +245,7 @@ async def evaluate_answer(router: Any, req: EvaluateAnswerRequest, *, user_id: s
     verdict = _verdict(raw, req.question.rubric, req.question.id)
     out: dict[str, Any] = {"verdict": verdict}
     if verdict["verdict"] != "rejected":
-        patch = _build_patch(req, persona, raw)
+        patch = _build_patch(req, persona, raw, verdict["verdict"])
         if patch is not None:
             out["patch"] = patch.dump()
     return out

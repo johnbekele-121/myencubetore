@@ -31,7 +31,7 @@ def report(assumptions=()):
 
 def question(by="customer", idea="night-meals", qid="q-1"):
     return {"id": qid, "ideaId": idea, "by": by, "dimension": "customer", "question": "Who pays first?",
-            "why": "No buyer named yet", "rubric": RUBRIC, "status": "open",
+            "why": "Tests assumption A1: no buyer named yet", "rubric": RUBRIC, "status": "open",
             "createdAt": "2026-01-01T00:00:00Z"}
 
 
@@ -165,6 +165,21 @@ async def test_patch_findings_are_founder_input_and_owned_only():
         {"op": "setAssumption", "assumptionId": "A1", "status": "pass"}]
     assert not {o["op"] for o in ops} & {"setScore", "adjustScore", "setThesis", "removeFinding", "addSource"}
     assert not schemas.errors("patch", patch)
+
+
+async def test_assumption_ops_limited_to_linked_assumptions_and_pass_needs_accepted():
+    rep = report(("A1", "A2", "A3"))
+    # A2 is linked by testedBy
+    rep["assumptions"][1]["testedBy"] = ["customer"]  # A1 is named in the question; A3 neither
+    flips = [{"id": i, "status": "pass"} for i in ("A1", "A2", "A3")]
+    out, _ = await run(evaluation(assumptions=flips), report=rep)
+    ids = [o["assumptionId"] for o in out["patch"]["ops"]]
+    assert ids == ["A1", "A2"]
+    partial = {"verdict": "partial", "checks": checks(True, False, True, True)}
+    out, _ = await run(evaluation(**partial, assumptions=flips), report=rep)
+    assert "patch" not in out  # pass flips are dropped for a partial verdict, nothing else to propose
+    out, _ = await run(evaluation(**partial, assumptions=[{"id": "A1", "status": "fail"}]), report=rep)
+    assert out["patch"]["ops"] == [{"op": "setAssumption", "assumptionId": "A1", "status": "fail"}]
 
 
 async def test_no_patch_when_rejected_or_nothing_valid():

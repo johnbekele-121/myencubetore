@@ -35,15 +35,16 @@ export function httpAnswerEvaluator(opts: HttpEvaluatorOptions): AnswerEvaluator
         throw new EvaluatorError("answer evaluator unreachable");
       }
       if (!res.ok) {
-        // Never echo the upstream body: only a short error string.
+        // Details go to the server log only (status and the upstream's short error string, never bodies or answers).
         let detail = "";
         try {
           const b = (await res.json()) as { error?: unknown };
-          if (typeof b.error === "string") detail = `: ${b.error.slice(0, 120)}`;
+          if (typeof b.error === "string") detail = b.error.slice(0, 120);
         } catch {
           /* no usable body */
         }
-        throw new EvaluatorError(`answer evaluator returned ${res.status}${detail}`);
+        console.warn(JSON.stringify({ level: "warn", msg: "answer evaluator error", status: res.status, detail }));
+        throw new EvaluatorError(`answer evaluator returned ${res.status}`);
       }
       let body: unknown;
       try {

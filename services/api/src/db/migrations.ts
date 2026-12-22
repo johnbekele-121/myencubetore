@@ -62,6 +62,8 @@ export const MIGRATIONS: readonly string[] = [
      UNIQUE (idea_id, by_persona, question_key)
    );
    CREATE INDEX questions_by_idea ON questions (idea_id);`,
+  // 3: answer attempts per question (capped by the api)
+  `ALTER TABLE questions ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0;`,
 ];
 
 export function migrate(db: Database.Database, migrations: readonly string[] = MIGRATIONS): void {
