@@ -15,3 +15,27 @@ Branch `phase-1-fan-out-core`. Orchestrator: Opus. Workers: sonnet; mechanics: h
 - [ ] R4 WP6a orchestrator · WP6b CLI
 - [ ] WP8 review (reviewer + security-reviewer)
 - [ ] Exit gate
+
+## Review triage (WP8)
+
+reviewer: 3 high, 9 medium, 8 low · security-reviewer: 0 critical/high, 4 medium, 7 low.
+
+Fixed in the fix round (3 parallel workers, disjoint files):
+- final summary turn keeps tool specs with `tool_choice: none` (Anthropic rejects tool history without tools)
+- provider outage / all-failed runs stop with `run.error{code:"provider"}` instead of reporting success
+- `--api` creates the idea first (GET then POST; never re-POST an existing idea)
+- `max_tokens` with pending tool calls: bounded recovery, then persona failure
+- patch ownership enforced in `propose_patch` (dimensions, own findings, thesis/assumption creation by intake only, no setScenario)
+- `cite` requires the whole whitespace-normalised quote (≥12 chars)
+- per-turn tool-call cap, persona deadline, per-call deadline, SSE line and response size caps
+- OpenAI-compatible: truncated streams raise, index-less tool calls no longer merge, quota 429 → next provider, 404 → next provider
+- usage normalised across protocols; cost reported as an upper bound
+- configured secrets registered for exact redaction; CLI prints no key suffixes
+- BundleSink mirrors API rejections (ungrounded cites, duplicate finding ids); transient API errors retried, then recorded as rejected
+- untrusted-content rule in `_shared.md`, dossiers wrapped as untrusted
+
+Deferred (with reason):
+- API-side ownership enforcement (authoritative check) → phase 2, with the API's internal-token verification (same change set in services/api)
+- `rejected` patches in run events → phase 2 contract change (SSE relay work touches events anyway)
+- recorded real-provider SSE fixtures → needs a key; add when `MYE_SMOKE_KEY` is available
+- cache-token pricing at cache rates → phase 3 (prices move to settings)
