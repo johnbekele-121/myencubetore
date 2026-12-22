@@ -9,9 +9,9 @@ Branch `phase-1-fan-out-core`. Orchestrator: Opus. Workers: sonnet; mechanics: h
 - [x] R0 WP0a ruff clean (haiku) · WP0b TS test resolution (sonnet) · WP0c finance-engine lifetimes (sonnet) → all green
 - [x] R1 WP1 contracts (contract-steward, sonnet) · WP2 interfaces (orchestrator)
   - note: Rust contract types are hand-written in `engines/contracts-types/src/lib.rs` (no gen.rs); WP7a adds the new ops there
-- [ ] R2A WP3a+4a http/config/router · WP3b anthropic · WP3c openai-compat · WP3d json shim · WP4b async tools + fakes
-- [ ] R2B WP7a score-engine ops · WP7b api ops
-- [ ] R3 WP5a agent loop · WP5b report view + sinks
+- [x] R2A WP3a+4a http/config/router (30 tests) · WP3b anthropic (28) · WP3c openai-compat (19) · WP3d json shim (12) · WP4b async tools + fakes (15)
+- [x] R2B WP7a score-engine ops (cargo green) · WP7b api ops (api 10 tests; create-without-text → 422 from engine validation)
+- [x] R3 WP5a agent loop (14) · WP5b report view + sinks + skeleton (17) — full Python suite 151 passed
 - [ ] R4 WP6a orchestrator · WP6b CLI
 - [ ] WP8 review (reviewer + security-reviewer)
 - [ ] Exit gate
