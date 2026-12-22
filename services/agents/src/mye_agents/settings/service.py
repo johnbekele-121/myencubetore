@@ -533,7 +533,7 @@ class SettingsService:
                 self._vault.delete(user_id, provider_key_name(provider_id))
                 self._vault.delete_prefix(user_id, provider_key_name(provider_id) + ":")  # header secrets
             except Exception:
-                log.warning("could not delete the secrets of provider %s", provider_id)
+                log.warning("could not clean up vault entries of provider %s", provider_id)
         self._notify(user_id)
         return self.load(user_id)
 
