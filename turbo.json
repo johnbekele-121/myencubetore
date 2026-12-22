@@ -50,6 +50,11 @@
         "dist/**",
         "wasm/**"
       ]
+    },
+    "@mye/engine#test": {
+      "dependsOn": [
+        "build"
+      ]
     }
   }
 }
