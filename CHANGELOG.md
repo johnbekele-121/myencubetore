@@ -4,6 +4,10 @@ All notable changes to this project are documented here. Format: [Keep a Changel
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-23
+
+First MVP: an idea goes through due diligence by 11 persona agents, founder Q&A, the builder profile, chat, and the Prototype → Build plan → Launch stages, running locally with any Anthropic or OpenAI-compatible key.
+
 ### Added
 - Delivery plan from prototype to MVP in five phases (`docs/delivery/`), the orchestrator + worker-swarm delivery loop, and the `/deliver-phase` skill.
 - ADR-0001: local-first, provider-agnostic runtime.
@@ -35,3 +39,6 @@ All notable changes to this project are documented here. Format: [Keep a Changel
 
 ### Removed
 - Anthropic Python SDK and AWS Lambda Powertools from services/agents.
+
+[Unreleased]: https://github.com/johnbekele-121/myencubetore/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/johnbekele-121/myencubetore/releases/tag/v0.1.0
