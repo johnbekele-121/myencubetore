@@ -22,6 +22,8 @@ export const ANCHOR_REGISTRY: Partial<Record<AnchorArea, AnchorEntry[]>> = {
     { owner: "chat", shape: "btn:open-chat | btn:close-chat", note: "toggle the chat panel (open-chat lives in the top bar). Other chat controls (input, send, cancel, allow, skip, stop) carry anchors but the executor refuses them; see anchors/writes.ts" },
     { owner: "workspace", shape: "btn:new-idea", note: "open the new-idea form" },
     { owner: "workspace", shape: "btn:start-run", note: "create the idea and start a run" },
+    { owner: "workspace", shape: "btn:show-idea:<id> | btn:edit-idea | btn:cancel-edit-idea | btn:show-original", note: "open an idea's details panel (id is the idea id); edit form open and close; reveal the original text (all read-only)" },
+    { owner: "workspace", shape: "btn:save-idea | btn:tidy-idea", note: "save the edited title and summary (PATCH); regenerate them with the model (digest call)" },
     { owner: "desk", shape: "btn:cancel-run", note: "cancel the running run" },
     { owner: "versions", shape: "btn:show-change", note: "show diff" },
     { owner: "report", shape: "btn:approve-prototype", note: "approve the gate and move to Prototype" },

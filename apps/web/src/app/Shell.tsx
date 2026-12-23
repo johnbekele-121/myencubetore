@@ -2,10 +2,11 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState, useSyncExtern
 import { Link, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { AppFrame, Breadcrumbs, Button, Icon, Kbd, Menu, NavItem, NavSection, Spinner, Tooltip, type Crumb, type MenuItem } from "@mye/ui";
 import { useAnchor, anchorProps } from "../anchors";
+import { ideaTitle } from "../lib/idea";
 import { useIdeas } from "../state/ideas";
 import { useRunWatcher } from "../state/runWatcher";
 import { useUrlParam } from "../state/useUrlState";
-import { NAV_GROUPS, pageName, shortTitle, TOP_NAV, type NavItem as NavDef } from "./nav";
+import { NAV_GROUPS, pageName, TOP_NAV, type NavItem as NavDef } from "./nav";
 import { useIdeaId, useRememberedIdea } from "./useIdeaId";
 import { useTheme, type ThemeChoice } from "./theme";
 import "./app.css";
@@ -92,10 +93,10 @@ export function Shell() {
   const firstRoute = useRef(true);
 
   const ideaList = ideas.data;
-  const ideaRaw = (id: string | undefined) => ideaList?.find((i) => i.id === id)?.raw;
-  const currentTitle = ideaId ? (ideaList ? shortTitle(ideaRaw(ideaId)) : "Loading idea") : undefined;
-  const fullTitle = ideaId && ideaList ? shortTitle(ideaRaw(ideaId), 200) : undefined;
-  const routeTitle = routeIdea ? (ideaList && ideaRaw(routeIdea) !== undefined ? shortTitle(ideaRaw(routeIdea)) : "Idea") : undefined;
+  const ideaOf = (id: string | undefined) => ideaList?.find((i) => i.id === id);
+  const currentTitle = ideaId ? (ideaList ? ideaTitle(ideaOf(ideaId)) : "Loading idea") : undefined;
+  const fullTitle = ideaId && ideaList ? ideaTitle(ideaOf(ideaId), 200) : undefined;
+  const routeTitle = routeIdea ? (ideaList && ideaOf(routeIdea) !== undefined ? ideaTitle(ideaOf(routeIdea)) : "Idea") : undefined;
   const page = pageName(pathname);
   const docTitle = [page, routeTitle, "myencubetore"].filter(Boolean).join(" · ");
 
@@ -191,7 +192,7 @@ export function Shell() {
   const switchTo = (id: string) => navigate(`/ideas/${encodeURIComponent(id)}/${routeIdea && seg ? seg : "report"}`);
   const sorted = ideaList ? [...ideaList].sort((a, b) => (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : 0)) : [];
   const switcherItems: MenuItem[] = [
-    ...sorted.slice(0, MAX_SWITCHER_IDEAS).map((i): MenuItem => ({ id: i.id, label: shortTitle(i.raw), ...(i.id === ideaId ? { icon: "check" as const } : {}), onSelect: () => switchTo(i.id) })),
+    ...sorted.slice(0, MAX_SWITCHER_IDEAS).map((i): MenuItem => ({ id: i.id, label: ideaTitle(i), ...(i.id === ideaId ? { icon: "check" as const } : {}), onSelect: () => switchTo(i.id) })),
     { id: "__new", label: "New idea", icon: "plus", onSelect: () => navigate("/?new=1") },
     ...(sorted.length > 0 ? [{ id: "__all", label: "All ideas", icon: "dashboard" as const, onSelect: () => navigate("/") }] : []),
   ];

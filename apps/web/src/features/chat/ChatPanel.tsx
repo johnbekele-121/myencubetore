@@ -5,6 +5,7 @@ import { api, ApiError, type PersonaCard } from "../../api/client";
 import { anchorProps, useAnchor } from "../../anchors";
 import { personaList, useRun } from "../../state/runStore";
 import { useDraft } from "../../state/useDraft";
+import { ideaTitle } from "../../lib/idea";
 import { useIdeas } from "../../state/ideas";
 import { invalidate, useQuery } from "../../state/useQuery";
 import { useLatest } from "../../state/useLatest";
@@ -94,7 +95,8 @@ export function ChatPanel({ ideaId, onClose, open = true, onRequestOpen, executo
   const sessionId = turn && turn.scope === scope ? turn.sessionId : sessions[scope];
   const cursor = useAgentCursor(executor);
   const ideas = useIdeas();
-  const ideaRaw = ideaId ? ideas.data?.find((i) => i.id === ideaId)?.raw : undefined;
+  const ideaFound = ideaId ? ideas.data?.find((i) => i.id === ideaId) : undefined;
+  const ideaName = ideaFound ? ideaTitle(ideaFound, 120) : undefined;
   const logRef = useRef<HTMLDivElement>(null);
   const boxRef = useRef<HTMLTextAreaElement>(null);
 
@@ -293,7 +295,7 @@ export function ChatPanel({ ideaId, onClose, open = true, onRequestOpen, executo
       <header className="chat-head">
         <div className="chat-head-text">
           <h2>Chat</h2>
-          <span className="chat-idea">{ideaId ? (ideaRaw ?? "This idea") : "No idea selected"}</span>
+          <span className="chat-idea">{ideaId ? (ideaName ?? "This idea") : "No idea selected"}</span>
         </div>
         <Button variant="ghost" size="sm" iconOnly onClick={onClose} aria-label="Close chat" {...closeAnchor}>
           <Icon name="x" />

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type MouseEvent } from "react";
-import { useLocation, useNavigate } from "react-router-dom";
+import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import type { Scenario } from "@mye/contracts";
 import { Button, Chip, Dialog, EmptyState, ErrorState, Field, PageHeader, Select, Skeleton, StatusDot, Table, Textarea, useToast, type TableColumn } from "@mye/ui";
 import { api, ApiError, type Idea } from "../../api/client";
@@ -9,6 +9,8 @@ import { keys, onRunStarted } from "../../state/invalidate";
 import { trackRun } from "../../state/runWatcher";
 import { useDraft } from "../../state/useDraft";
 import { invalidate, useQuery } from "../../state/useQuery";
+import { ideaTitle } from "../../lib/idea";
+import { IdeaPanel } from "./IdeaPanel";
 import { COUNTRIES, countryName } from "./countries";
 import { exactTime, relativeTime } from "../../lib/time";
 import "./workspace.css";
@@ -63,6 +65,15 @@ export default function WorkspacePage() {
   const openingRef = useRef(false);
   const ctlRef = useRef<AbortController | null>(null);
   const navigate = useNavigate();
+  const [params, setParams] = useSearchParams();
+  const selectedId = params.get("idea") ?? "";
+  const setSelected = (id: string) =>
+    setParams((p) => {
+      const n = new URLSearchParams(p);
+      if (id) n.set("idea", id);
+      else n.delete("idea");
+      return n;
+    }, { replace: true });
 
   useEffect(() => () => ctlRef.current?.abort(), []);
 
@@ -94,8 +105,11 @@ export default function WorkspacePage() {
       cell: (idea) => (
         <>
           <button type="button" className="ws-open" data-open disabled={opening} onClick={() => void open(idea)}>
-            {idea.raw.split("\n")[0]}
+            {ideaTitle(idea, 80)}
           </button>
+          <Button size="sm" variant="ghost" className="ws-details" aria-label={`Details of ${ideaTitle(idea, 80)}`} aria-pressed={selectedId === idea.id} onClick={() => setSelected(selectedId === idea.id ? "" : idea.id)} {...anchorProps("btn", "show-idea", idea.id)}>
+            Details
+          </Button>
           <span className="ws-meta">
             {idea.currentVersion > 0 ? `v${idea.currentVersion}` : "No report"} · <UpdatedCell idea={idea} />
           </span>
@@ -129,6 +143,8 @@ export default function WorkspacePage() {
 
       <NewIdeaDialog open={formOpen} onClose={() => setFormOpen(false)} />
 
+      {sorted?.find((i) => i.id === selectedId) ? <IdeaPanel idea={sorted.find((i) => i.id === selectedId) as Idea} /> : null}
+
       {ideas.loading ? (
         <div className="ws-loading" aria-busy="true" aria-label="Loading ideas">
           <Skeleton lines={4} />
@@ -155,9 +171,11 @@ export default function WorkspacePage() {
 }
 
 const FORM_ID = "ws-new-idea";
+type Phase = "" | "reading" | "starting";
 
 function NewIdeaDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const [pending, setPending] = useState(false);
+  const [phase, setPhase] = useState<Phase>("");
+  const pending = phase !== "";
   return (
     <Dialog
       open={open}
@@ -171,26 +189,26 @@ function NewIdeaDialog({ open, onClose }: { open: boolean; onClose: () => void }
             Cancel
           </Button>
           <Button type="submit" form={FORM_ID} variant="primary" loading={pending} {...anchorProps("btn", "start-run")}>
-            Start due diligence
+            {phase === "reading" ? "Reading your idea…" : phase === "starting" ? "Starting the run…" : "Start due diligence"}
           </Button>
         </>
       }
     >
-      <NewIdeaForm onPending={setPending} />
+      <NewIdeaForm onPhase={setPhase} />
     </Dialog>
   );
 }
 
-function NewIdeaForm({ onPending }: { onPending: (p: boolean) => void }) {
+function NewIdeaForm({ onPhase }: { onPhase: (p: Phase) => void }) {
   const [raw, setRaw, clearRaw] = useDraft("workspace:new-idea");
   const [market, setMarket] = useState<string>("US");
   const [other, setOther] = useState("");
   const [funding, setFunding] = useState<Scenario["funding"]>("bootstrapped");
   const [validation, setValidation] = useState<string>("");
   const [pending, setPendingState] = useState(false);
-  const setPending = (p: boolean) => {
-    setPendingState(p);
-    onPending(p);
+  const setPhase = (p: Phase) => {
+    setPendingState(p !== "");
+    onPhase(p);
   };
   const [error, setError] = useState<unknown>(undefined);
   // Once the idea exists, a retry must only start the run (re-creating would 409).
@@ -210,11 +228,12 @@ function NewIdeaForm({ onPending }: { onPending: (p: boolean) => void }) {
     if (!/^[A-Z]{2}$/.test(marketCode)) return setValidation("Choose a launch market country.");
     setValidation("");
     setError(undefined);
-    setPending(true);
+    setPhase(created ? "starting" : "reading");
     try {
       const idea = created ?? (await api.ideas.create({ raw: text }));
       setCreated(idea);
       invalidate(IDEAS_KEY);
+      setPhase("starting");
       const run = await api.runs.start({ ideaId: idea.id, raw: idea.raw, scenario: { market: marketCode, funding } });
       onRunStarted(idea.id);
       trackRun(idea.id, run.runId);
@@ -224,7 +243,7 @@ function NewIdeaForm({ onPending }: { onPending: (p: boolean) => void }) {
       setError(e);
       const p = errorParts(e);
       toast.push({ message: [p.message, ...p.details].join(": "), tone: "crit" });
-      setPending(false);
+      setPhase("");
     }
   }
 
