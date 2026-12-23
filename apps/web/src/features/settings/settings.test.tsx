@@ -41,9 +41,11 @@ const bodyOf = (f: ReturnType<typeof mockFetch>, method: string, path: string) =
 describe("settings screen", () => {
   it("lists env and saved providers; keys only as last4", async () => {
     setup({}, withEnv());
-    expect(await screen.findByRole("heading", { name: "Example provider" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Env provider" })).toBeInTheDocument();
-    expect(screen.getByText("from environment")).toBeInTheDocument();
+    const table = await screen.findByRole("region", { name: "Provider list" });
+    expect(within(table).getByRole("rowheader", { name: "Example provider" })).toBeInTheDocument();
+    expect(within(table).getByRole("rowheader", { name: /Env provider/ })).toBeInTheDocument();
+    expect(screen.getByText("From environment, read-only")).toBeInTheDocument();
+    expect(within(table).getByText("Anthropic")).toBeInTheDocument();
     expect(screen.getByText("•••• 0000")).toBeInTheDocument();
     expect(screen.getByText("•••• 1111")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Override Env provider" })).toBeInTheDocument();
@@ -149,8 +151,9 @@ describe("settings screen", () => {
     expect(screen.getByText(/Testing connection/)).toBeInTheDocument();
     release?.();
     expect(await screen.findByText("Connection ok")).toBeInTheDocument();
-    expect(screen.getByText("Models found: 2")).toBeInTheDocument();
-    expect(screen.getByText("Tool support: native, json")).toBeInTheDocument();
+    expect(screen.getByText("Connected")).toBeInTheDocument();
+    expect(screen.getByText("Models found")).toBeInTheDocument();
+    expect(screen.getByText("native, json")).toBeInTheDocument();
     expect(screen.getByText("123 ms")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Test connection" }));
     expect(await screen.findByText("Failed: auth")).toBeInTheDocument();
@@ -164,7 +167,7 @@ describe("settings screen", () => {
     await user.click(await screen.findByRole("button", { name: "Delete Example provider" }));
     expect(fetch.calls.some((c) => c.method === "DELETE")).toBe(false);
     const dlg = within(screen.getByRole("dialog"));
-    await user.click(dlg.getByRole("button", { name: "Delete" }));
+    await user.click(dlg.getByRole("button", { name: "Delete provider" }));
     expect(await dlg.findByText("provider example-provider is used by tiers: fast, deep")).toBeInTheDocument();
   });
 
@@ -267,7 +270,45 @@ describe("settings screen", () => {
     await user.type(dlg.getByLabelText("Model 1 id"), "m-1");
     await user.click(dlg.getByRole("button", { name: "Save provider" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(await screen.findByRole("heading", { name: "My gateway" })).toBeInTheDocument();
+    expect(await screen.findByRole("rowheader", { name: "My gateway" })).toBeInTheDocument();
     expect(screen.getByLabelText("Max concurrency")).toHaveValue("7");
+  });
+});
+
+describe("settings save bar", () => {
+  it("shows Unsaved changes, and Discard asks first then restores the saved value", async () => {
+    const { user } = setup();
+    expect(await screen.findByText("All changes saved")).toBeInTheDocument();
+    const conc = screen.getByLabelText("Max concurrency");
+    const before = (conc as HTMLInputElement).value;
+    await user.clear(conc);
+    await user.type(conc, "9");
+    expect(screen.getByText("Unsaved changes")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Discard" }));
+    const dlg = within(screen.getByRole("dialog"));
+    await user.click(dlg.getByRole("button", { name: "Cancel" }));
+    expect(screen.getByLabelText("Max concurrency")).toHaveValue("9");
+    await user.click(screen.getByRole("button", { name: "Discard" }));
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Discard changes" }));
+    expect(screen.getByLabelText("Max concurrency")).toHaveValue(before);
+    expect(screen.getByText("All changes saved")).toBeInTheDocument();
+  });
+
+  it("reports dirtiness and keeps key inputs out of storage", async () => {
+    const seen: boolean[] = [];
+    const fetch = mockFetch({ "GET /v1/settings": () => makeSettingsView() });
+    render(
+      <ToastProvider>
+        <SettingsScreen api={createApi({ fetch })} onDirtyChange={(d) => seen.push(d)} />
+      </ToastProvider>,
+    );
+    const user = userEvent.setup();
+    const conc = await screen.findByLabelText("Max concurrency");
+    await user.type(conc, "1");
+    expect(seen).toContain(true);
+    await user.selectOptions(screen.getByLabelText("Backend"), "brave");
+    await user.type(screen.getByLabelText("Search API key"), KEY);
+    expect(sessionStorage.length).toBe(0);
+    expect(window.location.href).not.toContain(KEY);
   });
 });
