@@ -65,20 +65,11 @@ test("MVP flow: settings -> idea -> run -> report -> versions -> Q&A -> profile 
 
   // 3. Desk: wait until the run is done.
   await expect(page).toHaveURL(/\/ideas\/[^/]+\/desk\?run=/);
-  const header = page.locator('header[aria-label="Run"]');
-  await expect(header.getByText("done", { exact: true })).toBeVisible({ timeout: 90_000 });
-  await expect
-    .poll(
-      () =>
-        page.locator('[data-anchor^="persona:"] .desk-persona-toggle').evaluateAll((els) =>
-          els.map((e) => (e.lastElementChild as HTMLElement | null)?.innerText.trim() ?? "").filter((s) => s === "queued" || s === "running").length,
-        ),
-      { timeout: 30_000 },
-    )
-    .toBe(0);
+  const header = page.locator("header.mye-page-header");
+  await expect(header.getByText("Done", { exact: true })).toBeVisible({ timeout: 90_000 });
+  await expect(page.locator('[data-anchor^="persona:"][data-status="queued"], [data-anchor^="persona:"][data-status="running"]')).toHaveCount(0, { timeout: 30_000 });
   expect(await page.locator('[data-anchor^="persona:"]').count()).toBeGreaterThan(0);
-  const totals = page.getByRole("group", { name: "Run totals" }).or(page.getByLabel("Run totals"));
-  await expect(totals.locator("dd").first()).not.toHaveText("-");
+  await expect(page.getByRole("group", { name: "Run totals" })).toContainText(/Tokens in\s*[\d,]+/);
 
   // 4. Report.
   await page.getByRole("link", { name: "View report" }).click();
@@ -190,6 +181,7 @@ test("MVP flow: settings -> idea -> run -> report -> versions -> Q&A -> profile 
   await expect(page).toHaveURL(/\/report(\?.*)?$/);
   await expect(page.getByText("Passes the gate")).toBeVisible();
   await page.locator(anchor("btn:approve-prototype")).click();
+  await page.getByRole("button", { name: "Approve and continue" }).click();
   await expect(page.getByText(/Already past due diligence \(stage: prototype\)/)).toBeVisible();
 
   // 10. Prototype -> Build plan -> Launch (each generation is a model call).

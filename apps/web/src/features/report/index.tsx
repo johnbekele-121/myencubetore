@@ -1,22 +1,44 @@
-import { useEffect, useMemo, useState } from "react";
-import type { Dimension, Report, ReportPatch } from "@mye/contracts";
-import { Badge, Button, Card, EmptyState, ErrorState, Kpi, ScoreBar, Spinner, Tabs, type TabItem } from "@mye/ui";
-import { api, ApiError, type Idea, type StageRefusal, type StoredVersion } from "../../api/client";
+import { useEffect, useMemo, useState, type KeyboardEvent } from "react";
+import { Link } from "react-router-dom";
+import type { Dimension, Report } from "@mye/contracts";
+import {
+  Badge,
+  Button,
+  ConfirmDialog,
+  EmptyState,
+  ErrorState,
+  PageHeader,
+  ScoreBar,
+  Select,
+  Skeleton,
+  Stat,
+  StatGroup,
+  StatusDot,
+  Table,
+  type TableColumn,
+} from "@mye/ui";
+import { api, ApiError, type Idea, type ReportDiff, type StageRefusal, type StoredVersion } from "../../api/client";
 import { anchorProps } from "../../anchors";
 import { useIdeaId } from "../../app/useIdeaId";
-import { onReportWritten, onStageChanged } from "../../state/invalidate";
-import { invalidatePrefix, useQuery } from "../../state/useQuery";
+import { keys, onStageChanged } from "../../state/invalidate";
+import { useQuery } from "../../state/useQuery";
 import { useUrlParam } from "../../state/useUrlState";
-import { previewOverall, type OverallPreview } from "./engine";
-import { AssumptionRow, FindingRow, fmt, indexFindings, slug, SourceRow } from "./parts";
+import { countGrounding, ideaTitle, relativeTime } from "./format";
+import { previewOverall } from "./engine";
+import { fmt, indexFindings, slug } from "./parts";
+import { ScoreEditor, type Engine } from "./ScoreEditor";
+import { AssumptionsTable, FindingsList, SourcesTable } from "./sections";
 import "./report.css";
 
-type Engine = { state: "loading" } | { state: "unavailable" } | ({ state: "ready" } & OverallPreview);
+type EngineState = Engine;
 
 /** Engine verdict/preview for the report's dimensions with optional draft scores swapped in (no arithmetic here). */
-function useEngine(report: Report, drafts: Record<string, number>): Engine {
-  const [res, setRes] = useState<Engine>({ state: "loading" });
-  const dims = useMemo<Dimension[]>(() => report.dimensions.map((d) => (d.key in drafts ? { ...d, score: drafts[d.key] as number } : d)), [report.dimensions, drafts]);
+function useEngine(report: Report, drafts: Record<string, number>): EngineState {
+  const [res, setRes] = useState<EngineState>({ state: "loading" });
+  const dims = useMemo<Dimension[]>(
+    () => report.dimensions.map((d) => (d.key in drafts ? { ...d, score: drafts[d.key] as number } : d)),
+    [report.dimensions, drafts],
+  );
   useEffect(() => {
     let live = true;
     previewOverall({ dimensions: dims, ...(report.gate !== undefined ? { gate: report.gate } : {}) }).then(
@@ -30,7 +52,14 @@ function useEngine(report: Report, drafts: Record<string, number>): Engine {
   return res;
 }
 
-const verdictText = (e: Engine): string => (e.state === "loading" ? "Checking gate" : e.state === "unavailable" ? "Gate check unavailable (the API decides)" : e.passesGate ? "Passes the gate" : "Below the gate");
+const verdictText = (e: Engine): string =>
+  e.state === "loading"
+    ? "Checking gate"
+    : e.state === "unavailable"
+      ? "Gate check unavailable (the API decides)"
+      : e.passesGate
+        ? "Passes the gate"
+        : "Below the gate";
 
 function errorLines(e: unknown): string[] {
   if (e instanceof ApiError) {
@@ -41,103 +70,43 @@ function errorLines(e: unknown): string[] {
   return [e instanceof Error ? e.message : "unknown error"];
 }
 
-function DimensionCard({
-  ideaId,
-  report,
-  dim,
-  draft,
-  onDraft,
-  preview,
-}: {
-  ideaId: string;
-  report: Report;
-  dim: Dimension;
-  draft: string | undefined;
-  onDraft: (key: string, v: string | undefined) => void;
-  preview: Engine;
-}) {
-  const [saving, setSaving] = useState(false);
-  const [err, setErr] = useState<string[]>([]);
-  const [stale, setStale] = useState(false);
-  const editing = draft !== undefined;
-  const num = draft === undefined || draft.trim() === "" ? NaN : Number(draft);
-  const valid = Number.isFinite(num) && num >= 0 && num <= 10;
-
-  async function save() {
-    setSaving(true);
-    setErr([]);
-    setStale(false);
-    const patch: ReportPatch = {
-      ideaId,
-      baseVersion: report.version,
-      author: { kind: "founder", id: "local" },
-      reason: `Manual score for ${dim.label}`,
-      ops: [{ op: "setScore", dimension: dim.key, score: num, manual: true }],
-    };
-    try {
-      await api.patches.submit(ideaId, patch);
-      onDraft(dim.key, undefined);
-      onReportWritten(ideaId);
-    } catch (e) {
-      if (e instanceof ApiError && e.status === 409) setStale(true);
-      else setErr(errorLines(e));
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  return (
-    <Card as="article" title={dim.label} {...anchorProps("dim", dim.key)} actions={dim.manual ? <Badge tone="accent">manual</Badge> : undefined}>
-      <ScoreBar value={dim.score} {...(report.gate !== undefined ? { gate: report.gate } : {})} label={`${dim.label} score`} />
-      <p className="rp-dim-meta">
-        <span>owner: {dim.owner}</span>
-      </p>
-      {editing ? (
-        <div className="rp-edit">
-          <label>
-            <span className="rp-note">New score (0 to 10)</span>
-            <input type="number" inputMode="decimal" min={0} max={10} step={0.1} value={draft} onChange={(e) => onDraft(dim.key, e.target.value)} aria-label={`New score for ${dim.label}`} />
-          </label>
-          <p className="rp-note" aria-live="polite">
-            {!valid ? "Enter a score between 0 and 10." : preview.state === "ready" ? `Preview overall ${fmt(preview.overall)}: ${preview.passesGate ? "passes" : "below"} the gate` : preview.state === "loading" ? "Computing preview..." : "Preview unavailable; you can still save."}
-          </p>
-          <div className="rp-edit-row">
-            <Button variant="primary" size="sm" disabled={!valid} loading={saving} onClick={() => void save()}>
-              Save
-            </Button>
-            <Button size="sm" disabled={saving} onClick={() => onDraft(dim.key, undefined)}>
-              Cancel
-            </Button>
-          </div>
-          {stale ? (
-            <p className="rp-err" role="alert">
-              Report changed, reload.{" "}
-              <button type="button" className="rp-link" onClick={() => invalidatePrefix(`report:${ideaId}:`)}>
-                Reload
-              </button>
-            </p>
-          ) : null}
-          {err.map((l, i) => (
-            <p key={i} className="rp-err" role="alert">
-              {l}
-            </p>
-          ))}
-        </div>
-      ) : (
-        <Button size="sm" onClick={() => onDraft(dim.key, String(dim.score))} aria-label={`Edit score for ${dim.label}`} {...anchorProps("btn", `edit-score-${dim.key}`)}>
-          Edit score
-        </Button>
-      )}
-    </Card>
-  );
+/** True under 640px (stacked dimension rows instead of the table). */
+function useNarrow(): boolean {
+  const q = "(max-width: 639px)";
+  const [n, setN] = useState(() => typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia(q).matches);
+  useEffect(() => {
+    if (typeof window.matchMedia !== "function") return;
+    const m = window.matchMedia(q);
+    const on = () => setN(m.matches);
+    on();
+    m.addEventListener("change", on);
+    return () => m.removeEventListener("change", on);
+  }, []);
+  return n;
 }
+
+type DimRow = { dim: Dimension; findings: number; before: number | null | undefined };
 
 function ReportView({ ideaId, idea, stored }: { ideaId: string; idea: Idea | undefined; stored: StoredVersion }) {
   const { report, summary } = stored;
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [rawTab, setTab] = useUrlParam("tab", "summary");
+  const [confirming, setConfirming] = useState(false);
   const [approving, setApproving] = useState(false);
   const [approveErr, setApproveErr] = useState<string[]>([]);
+
+  const personas = useQuery("personas", (signal) => api.personas.list({ signal }));
+  const names = useMemo(() => {
+    const m = new Map((personas.data ?? []).map((p) => [p.id as string, p.name]));
+    return (id: string) => m.get(id) ?? id;
+  }, [personas.data]);
+  const questions = useQuery(keys.questions(ideaId), (signal) => api.qa.questions(ideaId, { signal }));
+  const openQuestions = questions.data ? questions.data.questions.filter((q) => q.status === "open").length : undefined;
+  const prev = report.version - 1;
+  const diff = useQuery<ReportDiff>(prev >= 1 ? `report:${ideaId}:diff:${prev}:${report.version}` : null, (signal) =>
+    api.reports.diff(ideaId, prev, report.version, { signal }),
+  );
+  const before = useMemo(() => new Map((diff.data?.scores ?? []).map((s) => [s.key, s.before])), [diff.data]);
 
   const numeric = useMemo(() => {
     const o: Record<string, number> = {};
@@ -147,9 +116,11 @@ function ReportView({ ideaId, idea, stored }: { ideaId: string; idea: Idea | und
     }
     return o;
   }, [drafts]);
-  const base = useEngine(report, useMemo(() => ({}), []));
+  const base = useEngine(
+    report,
+    useMemo(() => ({}), []),
+  );
   const preview = useEngine(report, numeric);
-  const previewing = Object.keys(numeric).length > 0;
 
   const setDraft = (key: string, v: string | undefined) =>
     setDrafts((d) => {
@@ -172,92 +143,27 @@ function ReportView({ ideaId, idea, stored }: { ideaId: string; idea: Idea | und
       setApproveErr(errorLines(e));
     } finally {
       setApproving(false);
+      setConfirming(false);
     }
   }
 
   const indexed = useMemo(() => indexFindings(report.findings), [report.findings]);
+  const grounding = useMemo(() => countGrounding(report.findings), [report.findings]);
   const [wantSource, setWantSource] = useState<number | null>(null);
   const openSource = (id: number) => {
     setWantSource(id);
     setTab("sources");
   };
-  const findingList = (items: typeof indexed) =>
-    items.length ? (
-      <ul className="rp-list">
-        {items.map(({ finding, n }) => (
-          <FindingRow key={finding.id} finding={finding} n={n} onOpenSource={openSource} />
-        ))}
-      </ul>
-    ) : (
-      <EmptyState title="No findings yet" />
-    );
 
-  const personas = [...new Set(report.findings.map((f) => f.persona))];
-  const items: TabItem[] = [
-    {
-      id: "summary",
-      label: "Summary",
-      tabProps: anchorProps("tab", "summary"),
-      content: (
-        <div className="rp-group">
-          <p>{report.thesis}</p>
-          <h4>Top findings</h4>
-          {findingList(indexed.slice(0, 5))}
-        </div>
-      ),
-    },
-    ...report.dimensions.map<TabItem>((d) => ({
-      id: slug(d.label),
-      label: d.label,
-      tabProps: anchorProps("tab", slug(d.label)),
-      content: findingList(indexed.filter((x) => x.finding.dimension === d.key)),
-    })),
-    {
-      id: "personas",
-      label: "Persona assessments",
-      tabProps: anchorProps("tab", "personas"),
-      content: personas.length ? (
-        personas.map((p) => (
-          <div key={p} className="rp-group">
-            <h4>{p}</h4>
-            {findingList(indexed.filter((x) => x.finding.persona === p))}
-          </div>
-        ))
-      ) : (
-        <EmptyState title="No findings yet" />
-      ),
-    },
-    {
-      id: "sources",
-      label: "Sources",
-      tabProps: anchorProps("tab", "sources"),
-      content: report.sources.length ? (
-        <ul className="rp-list">
-          {report.sources.map((s) => (
-            <SourceRow key={s.id} source={s} />
-          ))}
-        </ul>
-      ) : (
-        <EmptyState title="No sources" />
-      ),
-    },
-    {
-      id: "assumptions",
-      label: "Assumptions",
-      tabProps: anchorProps("tab", "assumptions"),
-      content: report.assumptions.length ? (
-        <ul className="rp-list">
-          {report.assumptions.map((a) => (
-            <AssumptionRow key={a.id} assumption={a} />
-          ))}
-        </ul>
-      ) : (
-        <EmptyState title="No assumptions" />
-      ),
-    },
+  const sections = [
+    { id: "summary", label: "Summary" },
+    ...report.dimensions.map((d) => ({ id: slug(d.label), label: d.label })),
+    { id: "sources", label: "Sources" },
+    { id: "assumptions", label: "Assumptions" },
   ];
+  const tab = sections.some((s) => s.id === rawTab) ? rawTab : "summary";
+  const activeDim = report.dimensions.find((d) => slug(d.label) === tab);
 
-  const tab = items.some((i) => i.id === rawTab) ? rawTab : "summary";
   useEffect(() => {
     if (tab !== "sources" || wantSource === null) return;
     const el = document.querySelector<HTMLElement>(`[data-anchor="${anchorProps("source", wantSource)["data-anchor"]}"]`);
@@ -265,62 +171,331 @@ function ReportView({ ideaId, idea, stored }: { ideaId: string; idea: Idea | und
     setWantSource(null);
   }, [tab, wantSource]);
 
+  const rows: DimRow[] = report.dimensions.map((dim) => ({
+    dim,
+    findings: report.findings.filter((f) => f.dimension === dim.key).length,
+    before: before.get(dim.key),
+  }));
+  const dimColumns: TableColumn<DimRow>[] = [
+    {
+      id: "dimension",
+      header: "Dimension",
+      rowHeader: true,
+      cell: ({ dim }) => (
+        <div className="rp-dimcell" {...anchorProps("dim", dim.key)}>
+          <button type="button" className="rp-link rp-dimname" onClick={() => setTab(slug(dim.label))} aria-label={`Show findings for ${dim.label}`}>
+            {dim.label}
+          </button>
+          {dim.manual ? <Badge tone="accent">Manual</Badge> : null}
+        </div>
+      ),
+    },
+    { id: "owner", header: "Owner", cell: ({ dim }) => names(dim.owner), width: "11rem" },
+    {
+      id: "score",
+      header: "Score",
+      cell: ({ dim }) => <ScoreBar value={dim.score} {...(report.gate !== undefined ? { gate: report.gate } : {})} label={`${dim.label} score`} />,
+      width: "13rem",
+    },
+    {
+      id: "change",
+      header: `Change vs v${prev}`,
+      numeric: true,
+      cell: ({ dim, before: b }) =>
+        prev < 1 ? (
+          <span className="rp-muted">-</span>
+        ) : b === undefined ? (
+          <span className="rp-muted">Unchanged</span>
+        ) : b === null ? (
+          <span className="rp-muted">New</span>
+        ) : (
+          <span title={`Version ${prev} scored ${fmt(b)}`}>{`${fmt(b)} → ${fmt(dim.score)}`}</span>
+        ),
+      width: "9rem",
+    },
+    { id: "findings", header: "Findings", numeric: true, cell: ({ findings }) => findings, width: "6rem" },
+    {
+      id: "edit",
+      header: <span className="rp-sr">Actions</span>,
+      cell: ({ dim }) => (
+        <Button
+          size="sm"
+          variant="ghost"
+          onClick={() => setDraft(dim.key, String(dim.score))}
+          aria-label={`Edit score for ${dim.label}`}
+          {...anchorProps("btn", `edit-score-${dim.key}`)}
+        >
+          Edit score
+        </Button>
+      ),
+      width: "6.5rem",
+    },
+  ];
+
+  const narrow = useNarrow();
+  const editing = report.dimensions.find((d) => d.key in drafts);
+  const onTabKey = (e: KeyboardEvent<HTMLElement>) => {
+    const i = sections.findIndex((s) => s.id === tab);
+    const go = (j: number) => {
+      e.preventDefault();
+      const s = sections[(j + sections.length) % sections.length];
+      if (s) {
+        setTab(s.id);
+        requestAnimationFrame(() => document.getElementById(`rp-tab-${s.id}`)?.focus());
+      }
+    };
+    if (e.key === "ArrowDown" || e.key === "ArrowRight") go(i + 1);
+    else if (e.key === "ArrowUp" || e.key === "ArrowLeft") go(i - 1);
+    else if (e.key === "Home") go(0);
+    else if (e.key === "End") go(sections.length - 1);
+  };
+
+  const gateTone = base.state === "ready" ? (base.passesGate ? "good" : "crit") : "neutral";
+  const why = past
+    ? `Already past due diligence (stage: ${idea?.stage}).`
+    : base.state === "ready" && !base.passesGate
+      ? "Approve unlocks when the overall score reaches the gate."
+      : undefined;
+
   return (
-    <div className="rp">
-      <div className="rp-head">
-        <Card title="Overall score">
-          <Kpi value={fmt(summary.overall)} label={`vs gate ${fmt(report.gate)} (version ${report.version})`} anchor={anchorProps("kpi", "overall")["data-anchor"]} />
-          {previewing ? (
-            <p className="rp-note" aria-live="polite" data-testid="preview-overall">
-              {preview.state === "ready" ? `Preview: ${fmt(preview.overall)} (${preview.passesGate ? "passes" : "below"} the gate)` : preview.state === "loading" ? "Preview: computing..." : "Preview unavailable"}
-            </p>
-          ) : null}
-        </Card>
-        <Card title="Gate verdict" tone={base.state === "ready" ? (base.passesGate ? "good" : "crit") : "neutral"}>
-          <div className="rp-verdict" {...anchorProps("verdict", "gate")}>
-            <b>{verdictText(base)}</b>
-            <Button variant="primary" disabled={!canApprove} loading={approving} onClick={() => void approve()} {...anchorProps("btn", "approve-prototype")}>
+    <>
+      <PageHeader
+        title="Report"
+        description={`${idea ? ideaTitle(idea.raw) : "Idea"} · Version ${report.version} · updated ${relativeTime(summary.createdAt)}`}
+        actions={
+          <>
+            <Link className="mye-btn" data-variant="secondary" data-size="md" to={`/ideas/${encodeURIComponent(ideaId)}/versions`}>
+              View versions
+            </Link>
+            <Button
+              variant="primary"
+              disabled={!canApprove}
+              loading={approving}
+              onClick={() => setConfirming(true)}
+              title={why}
+              {...anchorProps("btn", "approve-prototype")}
+            >
               Approve → Prototype
             </Button>
-            {past ? <p className="rp-note">Already past due diligence (stage: {idea?.stage}).</p> : null}
-            {approveErr.map((l, i) => (
-              <p key={i} className="rp-err" role="alert">
-                {l}
-              </p>
+          </>
+        }
+      />
+      {approveErr.map((l, i) => (
+        <p key={i} className="rp-err" role="alert">
+          {l}
+        </p>
+      ))}
+      <ConfirmDialog
+        open={confirming}
+        title="Approve for prototype?"
+        description={`The idea moves from due diligence to the prototype stage with version ${report.version} (overall ${fmt(summary.overall)}, gate ${fmt(report.gate)}). Version history is kept.`}
+        confirmLabel="Approve and continue"
+        busy={approving}
+        onConfirm={() => void approve()}
+        onCancel={() => setConfirming(false)}
+      />
+
+      <StatGroup>
+        <Stat
+          label="Overall score"
+          value={fmt(summary.overall)}
+          delta={`Gate ${fmt(report.gate)}`}
+          anchor={anchorProps("kpi", "overall")["data-anchor"]}
+        />
+        <div className="mye-stat" {...anchorProps("verdict", "gate")}>
+          <span className="mye-stat-label">Verdict</span>
+          <StatusDot tone={gateTone}>{verdictText(base)}</StatusDot>
+          {why ? <span className="mye-stat-delta">{why}</span> : null}
+        </div>
+        <Stat label="Cited findings" value={grounding.cited} />
+        <Stat label="From your profile" value={grounding.profile} />
+        <Stat label="Estimates" value={grounding.estimate} />
+        <Stat label={<Link to={`/ideas/${encodeURIComponent(ideaId)}/qa`}>Open questions</Link>} value={openQuestions ?? "-"} />
+      </StatGroup>
+
+      <section className="rp-block" aria-labelledby="rp-dims-h">
+        <h2 id="rp-dims-h">Dimensions</h2>
+        {narrow ? (
+          <ul className="rp-dimlist" aria-label="Dimensions">
+            {rows.map((r) => {
+              const cell = (id: string) => dimColumns.find((c) => c.id === id)?.cell(r);
+              return (
+                <li key={r.dim.key} className="rp-dimrow" data-selected={slug(r.dim.label) === tab ? "true" : undefined}>
+                  {cell("dimension")}
+                  <div className="rp-dimmeta">
+                    <span>{cell("owner")}</span>
+                    {cell("score")}
+                    <span>{cell("change")}</span>
+                    <span>{r.findings === 1 ? "1 finding" : `${r.findings} findings`}</span>
+                  </div>
+                  <div>{cell("edit")}</div>
+                </li>
+              );
+            })}
+            {rows.length === 0 ? <li className="rp-muted">No dimensions scored yet.</li> : null}
+          </ul>
+        ) : (
+          <Table
+            label="Dimensions"
+            columns={dimColumns}
+            rows={rows}
+            rowKey={(r) => r.dim.key}
+            isSelected={(r) => slug(r.dim.label) === tab}
+            empty="No dimensions scored yet."
+          />
+        )}
+      </section>
+      {editing ? (
+        <ScoreEditor
+          key={editing.key}
+          ideaId={ideaId}
+          report={report}
+          dim={editing}
+          draft={drafts[editing.key] ?? ""}
+          onDraft={setDraft}
+          preview={preview}
+          errorLines={errorLines}
+        />
+      ) : null}
+
+      <div className="rp-layout">
+        <nav className="rp-rail" aria-label="Report sections">
+          <div className="rp-rail-list" role="tablist" aria-orientation="vertical" aria-label="Report sections">
+            {sections.map((s) => (
+              <button
+                key={s.id}
+                id={`rp-tab-${s.id}`}
+                type="button"
+                role="tab"
+                className="rp-railtab"
+                aria-selected={tab === s.id}
+                aria-controls="rp-panel"
+                tabIndex={tab === s.id ? 0 : -1}
+                onClick={() => setTab(s.id)}
+                onKeyDown={onTabKey}
+                {...anchorProps("tab", s.id)}
+              >
+                {s.label}
+              </button>
             ))}
           </div>
-        </Card>
+          <Link className="rp-railtab rp-raillink" to={`/ideas/${encodeURIComponent(ideaId)}/qa`} {...anchorProps("tab", "qa")}>
+            Q&amp;A
+          </Link>
+        </nav>
+        <div className="rp-select">
+          <label className="rp-note" htmlFor="rp-section-select">
+            Section
+          </label>
+          <Select id="rp-section-select" value={tab} onChange={(e) => setTab(e.target.value)}>
+            {sections.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.label}
+              </option>
+            ))}
+          </Select>
+          <Link to={`/ideas/${encodeURIComponent(ideaId)}/qa`}>Open Q&amp;A</Link>
+        </div>
+        <div id="rp-panel" role="tabpanel" aria-labelledby={`rp-tab-${tab}`} className="rp-panel">
+          {tab === "summary" ? (
+            <>
+              <h2>Thesis</h2>
+              <p className="rp-thesis">{report.thesis}</p>
+              <h2>Top findings</h2>
+              <FindingsList items={indexed.slice(0, 5)} names={names} onOpenSource={openSource} empty="No findings yet" />
+            </>
+          ) : activeDim ? (
+            <>
+              <h2>{activeDim.label}</h2>
+              <p className="rp-note">
+                Scored {fmt(activeDim.score)} by {names(activeDim.owner)}.
+              </p>
+              <FindingsList
+                items={indexed.filter((x) => x.finding.dimension === activeDim.key)}
+                names={names}
+                onOpenSource={openSource}
+                empty="No findings for this dimension yet"
+              />
+            </>
+          ) : tab === "sources" ? (
+            <>
+              <h2>Sources</h2>
+              <SourcesTable sources={report.sources} findings={report.findings} names={names} />
+            </>
+          ) : (
+            <>
+              <h2>Assumptions</h2>
+              <AssumptionsTable assumptions={report.assumptions} />
+            </>
+          )}
+        </div>
       </div>
-      <div className="rp-dims">
-        {report.dimensions.map((d) => (
-          <DimensionCard key={`${d.key}:${report.version}`} ideaId={ideaId} report={report} dim={d} draft={drafts[d.key]} onDraft={setDraft} preview={preview} />
-        ))}
-      </div>
-      <Tabs label="Report sections" items={items} value={tab} onChange={setTab} />
+    </>
+  );
+}
+
+function ReportSkeleton() {
+  return (
+    <div className="rp-block" aria-busy="true" aria-label="Loading report">
+      <Skeleton height="4rem" />
+      <Skeleton lines={6} />
     </div>
+  );
+}
+
+function Bare({ children }: { children: React.ReactNode }) {
+  return (
+    <>
+      <PageHeader title="Report" description="Scores, findings and sources for the latest version." />
+      {children}
+    </>
   );
 }
 
 function ReportBody() {
   const ideaId = useIdeaId();
-  const rep = useQuery<StoredVersion>(ideaId ? `report:${ideaId}:latest` : null, (signal) => api.reports.version(ideaId as string, "latest", { signal }));
-  const idea = useQuery<Idea>(ideaId ? `idea:${ideaId}` : null, (signal) => api.ideas.get(ideaId as string, { signal }));
+  const rep = useQuery<StoredVersion>(ideaId ? `report:${ideaId}:latest` : null, (signal) =>
+    api.reports.version(ideaId as string, "latest", { signal }),
+  );
+  const idea = useQuery<Idea>(ideaId ? keys.idea(ideaId) : null, (signal) => api.ideas.get(ideaId as string, { signal }));
 
-  if (!ideaId) return <EmptyState title="No idea selected" description="Pick an idea from the workspace." />;
-  if (rep.loading) return <Spinner label="Loading report" />;
+  if (!ideaId)
+    return (
+      <Bare>
+        <EmptyState title="No idea selected" description="Pick an idea from the workspace." />
+      </Bare>
+    );
+  if (rep.loading)
+    return (
+      <Bare>
+        <ReportSkeleton />
+      </Bare>
+    );
   if (rep.error && !rep.data) {
-    if (rep.error instanceof ApiError && rep.error.status === 404) return <EmptyState title="No report yet" description="Run the agent desk to produce the first version." />;
-    return <ErrorState title="Could not load the report" message={rep.error.message} onRetry={rep.refetch} />;
+    if (rep.error instanceof ApiError && rep.error.status === 404)
+      return (
+        <Bare>
+          <EmptyState title="No report yet" description="Run the agent desk to produce the first version." />
+        </Bare>
+      );
+    return (
+      <Bare>
+        <ErrorState title="Could not load the report" message={rep.error.message} onRetry={rep.refetch} />
+      </Bare>
+    );
   }
-  if (!rep.data) return <EmptyState title="No report yet" />;
+  if (!rep.data)
+    return (
+      <Bare>
+        <EmptyState title="No report yet" />
+      </Bare>
+    );
   return <ReportView key={ideaId} ideaId={ideaId} idea={idea.data} stored={rep.data} />;
 }
 
-/** The page title is always present (loading, empty and error states included). */
 export default function ReportPage() {
   return (
-    <section aria-labelledby="page-title" className="rp">
-      <h1 id="page-title">Report</h1>
+    <section className="rp" aria-label="Report">
       <ReportBody />
     </section>
   );
