@@ -1,15 +1,9 @@
 // Labels and status styles for the engine verdict. Display only: the engine decides the verdict.
 import type { Tone } from "@mye/ui";
 
-/** Mirrors `Verdict` in engine.schema.json (not yet re-exported by @mye/contracts' index). */
-export type Verdict = "go" | "conditional" | "no-go" | "incomplete";
-/** Mirrors `OverallOutput` in engine.schema.json. */
-export interface OverallOutput {
-  overall: number;
-  verdict: Verdict;
-  assessed: number;
-  total: number;
-}
+import type { OverallOutput, Verdict } from "@mye/contracts";
+
+export type { OverallOutput, Verdict };
 
 export const VERDICT_LABEL: Record<Verdict, string> = {
   go: "Passes the gate",
