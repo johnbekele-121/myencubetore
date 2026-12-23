@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { ModelInfo, Provider, ProviderWrite } from "@mye/contracts";
-import { Button, Dialog } from "@mye/ui";
+import { Button, Drawer, Field, Input, Select } from "@mye/ui";
 import type { Api } from "../../api/client";
 import { errorMessages } from "./errors";
 import { checkApiKey, checkBaseUrl, HEADER_NAME_RE, HEADER_VALUE_RE, ID_RE, parsePrice } from "./validation";
@@ -114,25 +114,26 @@ export function ProviderDialog({ api, provider, onClose, onSaved }: ProviderDial
 
   const setModel = (i: number, patch: Partial<ModelRow>) => setModels((l) => l.map((m, j) => (j === i ? { ...m, ...patch } : m)));
 
+  const FORM = "set-provider-form";
   return (
-    <Dialog
+    <Drawer
       open
       onClose={saving ? () => {} : onClose}
-      dismissOnBackdrop={false}
       title={editing ? `Edit provider ${provider.name}` : "Add provider"}
       footer={
         <>
           <Button variant="ghost" onClick={onClose} disabled={saving}>
             Cancel
           </Button>
-          <Button variant="primary" loading={saving} onClick={() => void submit()}>
+          <Button type="submit" form={FORM} variant="primary" loading={saving}>
             Save provider
           </Button>
         </>
       }
     >
       <form
-        className="dialog-scroll"
+        id={FORM}
+        className="set-form"
         autoComplete="off"
         onSubmit={(e) => {
           e.preventDefault();
@@ -146,45 +147,37 @@ export function ProviderDialog({ api, provider, onClose, onSaved }: ProviderDial
             ))}
           </ul>
         ) : null}
-        {fromEnv ? <p className="muted">This provider comes from the environment. Saving creates a saved override; the environment key is not copied, so enter a key if it needs one.</p> : null}
-        <div className="grid2">
-          <div className="field">
-            <label htmlFor="prov-name">Name</label>
-            <input id="prov-name" value={name} maxLength={80} onChange={(e) => setName(e.target.value)} />
-          </div>
-          {!editing ? (
-            <div className="field">
-              <label htmlFor="prov-id">ID</label>
-              <input id="prov-id" value={id} maxLength={32} onChange={(e) => setId(e.target.value)} autoCapitalize="none" spellCheck={false} />
-            </div>
-          ) : null}
-        </div>
-        <div className="field">
-          <label htmlFor="prov-protocol">Protocol</label>
-          <select id="prov-protocol" value={protocol} onChange={(e) => setProtocol(e.target.value as Provider["protocol"])}>
+        {fromEnv ? <p className="set-muted">This provider comes from the environment. Saving creates a saved override; the environment key is not copied, so enter a key if it needs one.</p> : null}
+        <Field label="Name">
+          <Input value={name} maxLength={80} onChange={(e) => setName(e.target.value)} />
+        </Field>
+        {!editing ? (
+          <Field label="ID" hint="Lowercase letters, digits and dashes. Cannot be changed later.">
+            <Input value={id} maxLength={32} onChange={(e) => setId(e.target.value)} autoCapitalize="none" spellCheck={false} />
+          </Field>
+        ) : null}
+        <Field label="Protocol">
+          <Select value={protocol} onChange={(e) => setProtocol(e.target.value as Provider["protocol"])}>
             <option value="openai">OpenAI-compatible</option>
             <option value="anthropic">Anthropic</option>
-          </select>
-        </div>
-        <div className="field">
-          <label htmlFor="prov-url">Base URL</label>
-          <input id="prov-url" type="url" value={baseUrl} maxLength={300} onChange={(e) => setBaseUrl(e.target.value)} placeholder="https://llm.example.com/v1" spellCheck={false} />
-          <span className="hint">https, or http only for localhost.</span>
-        </div>
-        <div className="field">
-          <label htmlFor="prov-key">API key</label>
-          <input id="prov-key" type="password" autoComplete="off" value={apiKey} maxLength={512} onChange={(e) => setApiKey(e.target.value)} placeholder={editing ? "Leave empty to keep the stored key" : ""} />
-          <span className="hint">
-            {editing && provider.hasKey ? `Stored key: •••• ${provider.keyLast4 ?? ""}. ` : ""}Re-enter the key when you change the URL or protocol.
-          </span>
-        </div>
-        <div className="field">
-          <span className="lbl">Headers (optional)</span>
-          {editing && provider.headers?.length ? <span className="hint">Existing headers: {provider.headers.join(", ")}. Add rows only to replace all of them; leave empty to keep them.</span> : null}
+          </Select>
+        </Field>
+        <Field label="Base URL" hint="https, or http only for localhost.">
+          <Input type="url" value={baseUrl} maxLength={300} onChange={(e) => setBaseUrl(e.target.value)} placeholder="https://llm.example.com/v1" spellCheck={false} />
+        </Field>
+        <Field
+          label="API key"
+          hint={`${editing && provider.hasKey ? `Stored key: •••• ${provider.keyLast4 ?? ""}. ` : ""}Re-enter the key when you change the URL or protocol.`}
+        >
+          <Input type="password" autoComplete="off" value={apiKey} maxLength={512} onChange={(e) => setApiKey(e.target.value)} placeholder={editing ? "Leave empty to keep the stored key" : ""} />
+        </Field>
+        <fieldset className="set-fieldset">
+          <legend>Headers (optional)</legend>
+          {editing && provider.headers?.length ? <p className="set-muted">Existing headers: {provider.headers.join(", ")}. Add rows only to replace all of them; leave empty to keep them.</p> : null}
           {headers.map((h, i) => (
-            <div className="subrow" key={i} style={{ gridTemplateColumns: "1fr 1fr auto" }}>
-              <input aria-label={`Header ${i + 1} name`} value={h.name} onChange={(e) => setHeaders((l) => l.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))} />
-              <input aria-label={`Header ${i + 1} value`} type="password" autoComplete="off" value={h.value} onChange={(e) => setHeaders((l) => l.map((x, j) => (j === i ? { ...x, value: e.target.value } : x)))} />
+            <div className="set-subrow" key={i}>
+              <Input aria-label={`Header ${i + 1} name`} value={h.name} onChange={(e) => setHeaders((l) => l.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))} />
+              <Input aria-label={`Header ${i + 1} value`} type="password" autoComplete="off" value={h.value} onChange={(e) => setHeaders((l) => l.map((x, j) => (j === i ? { ...x, value: e.target.value } : x)))} />
               <Button size="sm" variant="ghost" aria-label={`Remove header ${i + 1}`} onClick={() => setHeaders((l) => l.filter((_, j) => j !== i))}>
                 Remove
               </Button>
@@ -197,14 +190,14 @@ export function ProviderDialog({ api, provider, onClose, onSaved }: ProviderDial
               </Button>
             </div>
           ) : null}
-        </div>
-        <div className="field">
-          <span className="lbl">Models (price in USD per million tokens)</span>
+        </fieldset>
+        <fieldset className="set-fieldset">
+          <legend>Models (price in USD per million tokens)</legend>
           {models.map((m, i) => (
-            <div className="subrow" key={i}>
-              <input aria-label={`Model ${i + 1} id`} value={m.id} onChange={(e) => setModel(i, { id: e.target.value })} placeholder="model id" spellCheck={false} />
-              <input aria-label={`Model ${i + 1} input price`} inputMode="decimal" value={m.priceIn} onChange={(e) => setModel(i, { priceIn: e.target.value })} placeholder="input price" />
-              <input aria-label={`Model ${i + 1} output price`} inputMode="decimal" value={m.priceOut} onChange={(e) => setModel(i, { priceOut: e.target.value })} placeholder="output price" />
+            <div className="set-subrow set-subrow-model" key={i}>
+              <Input aria-label={`Model ${i + 1} id`} value={m.id} onChange={(e) => setModel(i, { id: e.target.value })} placeholder="Model id" spellCheck={false} />
+              <Input aria-label={`Model ${i + 1} input price`} inputMode="decimal" value={m.priceIn} onChange={(e) => setModel(i, { priceIn: e.target.value })} placeholder="Input price" />
+              <Input aria-label={`Model ${i + 1} output price`} inputMode="decimal" value={m.priceOut} onChange={(e) => setModel(i, { priceOut: e.target.value })} placeholder="Output price" />
               <Button size="sm" variant="ghost" aria-label={`Remove model ${i + 1}`} onClick={() => setModels((l) => l.filter((_, j) => j !== i))}>
                 Remove
               </Button>
@@ -215,16 +208,15 @@ export function ProviderDialog({ api, provider, onClose, onSaved }: ProviderDial
               Add model
             </Button>
           </div>
-        </div>
-        <div className="field">
-          <label htmlFor="prov-tools">Tool mode</label>
-          <select id="prov-tools" value={toolMode} onChange={(e) => setToolMode(e.target.value as Provider["toolMode"])}>
+        </fieldset>
+        <Field label="Tool mode">
+          <Select value={toolMode} onChange={(e) => setToolMode(e.target.value as Provider["toolMode"])}>
             <option value="auto">Auto</option>
             <option value="native">Native tool calls</option>
             <option value="json">JSON in text</option>
-          </select>
-        </div>
+          </Select>
+        </Field>
       </form>
-    </Dialog>
+    </Drawer>
   );
 }

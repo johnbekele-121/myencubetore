@@ -1,15 +1,16 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent, type MouseEvent } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import type { Scenario } from "@mye/contracts";
-import { Badge, Button, Chip, EmptyState, ErrorState, Spinner, useToast } from "@mye/ui";
+import { Button, Chip, Dialog, EmptyState, ErrorState, Field, PageHeader, Select, Skeleton, StatusDot, Table, Textarea, useToast, type TableColumn } from "@mye/ui";
 import { api, ApiError, type Idea } from "../../api/client";
 import { anchorProps } from "../../anchors";
 import { IDEAS_KEY, useIdeas } from "../../state/ideas";
-import { onRunStarted } from "../../state/invalidate";
+import { keys, onRunStarted } from "../../state/invalidate";
 import { trackRun } from "../../state/runWatcher";
 import { useDraft } from "../../state/useDraft";
-import { invalidate } from "../../state/useQuery";
+import { invalidate, useQuery } from "../../state/useQuery";
 import { COUNTRIES, countryName } from "./countries";
+import { exactTime, relativeTime } from "./time";
 import "./workspace.css";
 
 export { IDEAS_KEY };
@@ -19,9 +20,36 @@ const MARKETS = ["US", "GB", "DE", "FR", "CA", "AU"] as const;
 const FUNDING: Scenario["funding"][] = ["bootstrapped", "angel", "vc", "grant"];
 const FUNDING_LABEL: Record<Scenario["funding"], string> = { bootstrapped: "Bootstrapped", angel: "Angel", vc: "Venture capital", grant: "Grant" };
 const STAGE_LABEL: Record<Idea["stage"], string> = { dd: "Due diligence", prototype: "Prototype", plan: "Plan", launch: "Launch" };
+const STAGE_TONE: Record<Idea["stage"], "accent" | "good"> = { dd: "accent", prototype: "accent", plan: "accent", launch: "good" };
+const RUN_LABEL = { queued: "Queued", running: "Running", done: "Done", error: "Failed" } as const;
+const RUN_TONE = { queued: "neutral", running: "accent", done: "good", error: "crit" } as const;
 
 const errorParts = (e: unknown): { message: string; details: string[] } =>
   e instanceof ApiError ? { message: e.error, details: e.messages } : { message: e instanceof Error ? e.message : "Unexpected error", details: [] };
+
+/** Newest run of an idea. Shares the `runs:<id>` cache entry with the rest of the app. */
+function useLatestRun(ideaId: string) {
+  const q = useQuery(keys.runs(ideaId), (signal) => api.runs.list(ideaId, { signal }));
+  const latest = q.data?.length ? [...q.data].sort((a, b) => (a.startedAt < b.startedAt ? 1 : a.startedAt > b.startedAt ? -1 : 0))[0] : undefined;
+  return { latest, loading: q.loading };
+}
+
+function RunCell({ ideaId }: { ideaId: string }) {
+  const { latest, loading } = useLatestRun(ideaId);
+  if (loading) return <Skeleton width="4rem" />;
+  if (!latest) return <span className="ws-dim">No runs</span>;
+  return (
+    <StatusDot tone={RUN_TONE[latest.state]} pulse={latest.state === "running"}>
+      {RUN_LABEL[latest.state]}
+    </StatusDot>
+  );
+}
+
+function UpdatedCell({ idea }: { idea: Idea }) {
+  const { latest } = useLatestRun(idea.id);
+  const at = latest ? (latest.endedAt ?? latest.startedAt) : idea.createdAt;
+  return <time dateTime={at} title={exactTime(at)}>{relativeTime(at)}</time>;
+}
 
 export default function WorkspacePage() {
   const ideas = useIdeas();
@@ -58,53 +86,107 @@ export default function WorkspacePage() {
     navigate(target);
   }
 
-  return (
-    <section className="ws" aria-labelledby="page-title">
-      <div className="ws-head">
-        <h1 id="page-title">Workspace</h1>
-        <Button variant="primary" {...anchorProps("btn", "new-idea")} aria-expanded={formOpen} onClick={() => setFormOpen((o) => !o)}>
-          New idea
-        </Button>
-      </div>
+  const columns: TableColumn<Idea>[] = [
+    {
+      id: "title",
+      header: "Idea",
+      rowHeader: true,
+      cell: (idea) => (
+        <button type="button" className="ws-open" data-open disabled={opening} onClick={() => void open(idea)}>
+          {idea.raw.split("\n")[0]}
+        </button>
+      ),
+    },
+    { id: "stage", header: "Stage", width: "10rem", cell: (idea) => <StatusDot tone={STAGE_TONE[idea.stage] ?? "neutral"}>{STAGE_LABEL[idea.stage] ?? idea.stage}</StatusDot> },
+    { id: "version", header: "Version", numeric: true, width: "6rem", cell: (idea) => (idea.currentVersion > 0 ? `v${idea.currentVersion}` : <span className="ws-dim">no report</span>) },
+    { id: "run", header: "Latest run", width: "8rem", cell: (idea) => <RunCell ideaId={idea.id} /> },
+    { id: "updated", header: "Updated", width: "8rem", cell: (idea) => <UpdatedCell idea={idea} /> },
+  ];
 
-      {formOpen ? <NewIdeaForm onCancel={() => setFormOpen(false)} /> : null}
+  // The whole row opens the idea; the title button stays the keyboard and screen reader target.
+  const onRowClick = (ev: MouseEvent<HTMLDivElement>) => {
+    const t = ev.target as HTMLElement;
+    if (t.closest("button, a")) return;
+    t.closest("tr")?.querySelector<HTMLButtonElement>("button[data-open]")?.click();
+  };
+
+  return (
+    <section className="ws" aria-label="Workspace">
+      <PageHeader
+        title="Workspace"
+        description="Each idea goes through due diligence, prototype, plan and launch."
+        actions={
+          <Button variant="primary" {...anchorProps("btn", "new-idea")} aria-expanded={formOpen} onClick={() => setFormOpen(true)}>
+            New idea
+          </Button>
+        }
+      />
+
+      <NewIdeaDialog open={formOpen} onClose={() => setFormOpen(false)} />
 
       {ideas.loading ? (
-        <div className="ws-loading" style={{ minHeight: "8rem" }}>
-          <Spinner label="Loading ideas" />
+        <div className="ws-loading" aria-busy="true" aria-label="Loading ideas">
+          <Skeleton lines={4} />
         </div>
       ) : ideas.error && !sorted ? (
         <ErrorState title="Could not load ideas" {...errorParts(ideas.error).details.length ? { details: errorParts(ideas.error).details } : {}} message={errorParts(ideas.error).message} onRetry={ideas.refetch} />
       ) : sorted && sorted.length === 0 ? (
-        <EmptyState title="No ideas yet" description="Describe an idea in a few sentences to start due diligence." />
+        <EmptyState
+          title="No ideas yet"
+          description="Describe an idea in a few sentences and personas will assess it, then you can build a prototype and a plan."
+          action={
+            <Button variant="primary" onClick={() => setFormOpen(true)}>
+              New idea
+            </Button>
+          }
+        />
       ) : sorted ? (
-        <ul className="ws-list" aria-label="Ideas">
-          {sorted.map((idea) => (
-            <li key={idea.id}>
-              <button type="button" className="ws-item" disabled={opening} onClick={() => void open(idea)}>
-                <span className="ws-raw">{idea.raw}</span>
-                <span className="ws-meta">
-                  <Badge tone="accent">{STAGE_LABEL[idea.stage] ?? idea.stage}</Badge>
-                  <span>{idea.currentVersion > 0 ? `v${idea.currentVersion}` : "no report"}</span>
-                </span>
-              </button>
-            </li>
-          ))}
-        </ul>
+        <div className="ws-table" onClick={onRowClick}>
+          <Table label="Ideas" columns={columns} rows={sorted} rowKey={(i) => i.id} />
+        </div>
       ) : null}
     </section>
   );
 }
 
-function NewIdeaForm({ onCancel }: { onCancel: () => void }) {
-  const rawRef = useRef<HTMLTextAreaElement>(null);
-  useEffect(() => rawRef.current?.focus(), []);
+const FORM_ID = "ws-new-idea";
+
+function NewIdeaDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const [pending, setPending] = useState(false);
+  return (
+    <Dialog
+      open={open}
+      onClose={pending ? () => undefined : onClose}
+      dismissOnBackdrop={false}
+      title="New idea"
+      description="A few sentences are enough. You can refine the report afterwards."
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose} disabled={pending}>
+            Cancel
+          </Button>
+          <Button type="submit" form={FORM_ID} variant="primary" loading={pending} {...anchorProps("btn", "start-run")}>
+            Start due diligence
+          </Button>
+        </>
+      }
+    >
+      <NewIdeaForm onPending={setPending} />
+    </Dialog>
+  );
+}
+
+function NewIdeaForm({ onPending }: { onPending: (p: boolean) => void }) {
   const [raw, setRaw, clearRaw] = useDraft("workspace:new-idea");
   const [market, setMarket] = useState<string>("US");
   const [other, setOther] = useState("");
   const [funding, setFunding] = useState<Scenario["funding"]>("bootstrapped");
   const [validation, setValidation] = useState<string>("");
-  const [pending, setPending] = useState(false);
+  const [pending, setPendingState] = useState(false);
+  const setPending = (p: boolean) => {
+    setPendingState(p);
+    onPending(p);
+  };
   const [error, setError] = useState<unknown>(undefined);
   // Once the idea exists, a retry must only start the run (re-creating would 409).
   const [created, setCreated] = useState<Idea | undefined>(undefined);
@@ -142,23 +224,24 @@ function NewIdeaForm({ onCancel }: { onCancel: () => void }) {
   }
 
   const err = error === undefined ? undefined : errorParts(error);
+  const rawInvalid = validation.startsWith("Describe") || validation.startsWith("Keep");
+  const marketInvalid = validation.startsWith("Choose");
 
   return (
-    <form className="ws-form" onSubmit={(e) => void submit(e)} noValidate aria-label="New idea">
-      <label htmlFor="ws-raw">Your idea</label>
-      <textarea
-        id="ws-raw"
-        ref={rawRef}
-        value={created?.raw ?? raw}
-        readOnly={!!created}
-        maxLength={RAW_MAX}
-        onChange={(e) => setRaw(e.target.value)}
-        aria-invalid={validation.startsWith("Describe") || validation.startsWith("Keep") ? true : undefined}
-        aria-describedby="ws-validation"
-      />
-      <fieldset>
+    <form id={FORM_ID} className="ws-form" onSubmit={(e) => void submit(e)} noValidate aria-label="New idea">
+      <Field label="Your idea" hint={`${RAW_MIN} to ${RAW_MAX} characters.`} {...(rawInvalid ? { error: validation } : {})}>
+        <Textarea
+          data-autofocus
+          rows={5}
+          value={created?.raw ?? raw}
+          readOnly={!!created}
+          maxLength={RAW_MAX}
+          onChange={(e) => setRaw(e.target.value)}
+        />
+      </Field>
+      <fieldset className="ws-group">
         <legend>Launch market</legend>
-        <div className="ws-chips">
+        <div className="ws-seg">
           {MARKETS.map((cc) => (
             <Chip key={cc} selected={market === cc} {...anchorProps("scn", `market`, cc)} onClick={() => setMarket(cc)}>
               {cc}
@@ -169,27 +252,22 @@ function NewIdeaForm({ onCancel }: { onCancel: () => void }) {
           </Chip>
         </div>
         {usingOther ? (
-          <select
-            className="ws-country"
-            aria-label="Country"
-            value={other}
-            onChange={(e) => setOther(e.target.value)}
-            aria-invalid={validation.startsWith("Choose") ? true : undefined}
-            {...anchorProps("scn", "market", "country")}
-          >
-            <option value="">Choose a country…</option>
-            {COUNTRIES.map((c) => (
-              <option key={c.code} value={c.code}>
-                {c.name} ({c.code})
-              </option>
-            ))}
-          </select>
+          <Field label="Country" {...(marketInvalid ? { error: validation } : {})}>
+            <Select value={other} onChange={(e) => setOther(e.target.value)} {...anchorProps("scn", "market", "country")}>
+              <option value="">Choose a country…</option>
+              {COUNTRIES.map((c) => (
+                <option key={c.code} value={c.code}>
+                  {c.name} ({c.code})
+                </option>
+              ))}
+            </Select>
+          </Field>
         ) : null}
         {marketCode ? <p className="ws-hint">Launching in {countryName(marketCode)}.</p> : null}
       </fieldset>
-      <fieldset>
+      <fieldset className="ws-group">
         <legend>Funding</legend>
-        <div className="ws-chips">
+        <div className="ws-seg">
           {FUNDING.map((f) => (
             <Chip key={f} selected={funding === f} {...anchorProps("scn", "funding", f)} onClick={() => setFunding(f)}>
               {FUNDING_LABEL[f]}
@@ -197,18 +275,7 @@ function NewIdeaForm({ onCancel }: { onCancel: () => void }) {
           ))}
         </div>
       </fieldset>
-      <p id="ws-validation" className="ws-err" role={validation ? "alert" : undefined}>
-        {validation}
-      </p>
       {err ? <ErrorState title="Could not start the run" message={err.message} details={err.details} /> : null}
-      <div className="ws-actions">
-        <Button type="submit" variant="primary" loading={pending} {...anchorProps("btn", "start-run")}>
-          Start due diligence
-        </Button>
-        <Button variant="ghost" onClick={onCancel} disabled={pending}>
-          Cancel
-        </Button>
-      </div>
     </form>
   );
 }

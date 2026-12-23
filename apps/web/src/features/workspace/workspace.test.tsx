@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -31,6 +31,11 @@ function setup(routes: Record<string, Handler>) {
   return f;
 }
 
+async function openForm() {
+  await screen.findByRole("heading", { name: "Workspace" });
+  await userEvent.click(document.querySelector('[data-anchor="btn:new-idea"]') as HTMLElement);
+}
+
 afterEach(() => {
   clearQueryCache();
   vi.restoreAllMocks();
@@ -44,11 +49,12 @@ describe("Workspace", () => {
         makeIdea({ id: "idea-new", raw: "Newer example idea text", createdAt: "2026-02-01T00:00:00.000Z", currentVersion: 0 }),
       ],
     });
-    const items = await screen.findAllByRole("listitem");
-    expect(items[0]).toHaveTextContent("Newer example idea text");
-    expect(items[0]).toHaveTextContent("no report");
-    expect(items[1]).toHaveTextContent("v2");
-    expect(items[1]).toHaveTextContent("Due diligence");
+    await screen.findByRole("button", { name: "Newer example idea text" });
+    const rows = within(screen.getByRole("region", { name: "Ideas" })).getAllByRole("row").slice(1);
+    expect(rows[0]).toHaveTextContent("Newer example idea text");
+    expect(rows[0]).toHaveTextContent("no report");
+    expect(rows[1]).toHaveTextContent("v2");
+    expect(rows[1]).toHaveTextContent("Due diligence");
   });
 
   it("opens the report, or the desk when a run is active", async () => {
@@ -69,20 +75,32 @@ describe("Workspace", () => {
   it("double click opens once: one runs.list call and one navigation", async () => {
     const f = setup({ "GET /v1/ideas": [makeIdea()], "GET /v1/runs": [makeRunStatus()] });
     const btn = await screen.findByRole("button", { name: /Example idea/ });
+    await waitFor(() => expect(f.calls.filter((c) => c.method === "GET" && c.url.startsWith("/v1/runs")).length).toBeGreaterThan(0));
+    const before = f.calls.filter((c) => c.method === "GET" && c.url.startsWith("/v1/runs")).length;
     await userEvent.dblClick(btn);
     await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent("/report"));
-    expect(f.calls.filter((c) => c.method === "GET" && c.url.startsWith("/v1/runs"))).toHaveLength(1);
+    expect(f.calls.filter((c) => c.method === "GET" && c.url.startsWith("/v1/runs"))).toHaveLength(before + 1);
   });
 
   it("moves focus to the idea textarea when the form opens", async () => {
     setup({ "GET /v1/ideas": [] });
-    await userEvent.click(await screen.findByRole("button", { name: "New idea" }));
+    await openForm();
     expect(screen.getByLabelText("Your idea")).toHaveFocus();
   });
 
-  it("shows an empty state", async () => {
+  it("shows an empty state with a New idea action", async () => {
     setup({ "GET /v1/ideas": [] });
     expect(await screen.findByText("No ideas yet")).toBeInTheDocument();
+    const buttons = screen.getAllByRole("button", { name: "New idea" });
+    expect(buttons).toHaveLength(2);
+    await userEvent.click(buttons[1] as HTMLElement);
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+  });
+
+  it("shows the latest run status and a relative time", async () => {
+    setup({ "GET /v1/ideas": [makeIdea()], "GET /v1/runs": [makeRunStatus({ state: "error" })] });
+    expect(await screen.findByText("Failed")).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Ideas" }).querySelector("time")).not.toBeNull();
   });
 
   it("shows a load error with details", async () => {
@@ -93,7 +111,7 @@ describe("Workspace", () => {
 
   it("validates the idea text client-side", async () => {
     const f = setup({ "GET /v1/ideas": [] });
-    await userEvent.click(await screen.findByRole("button", { name: "New idea" }));
+    await openForm();
     await userEvent.type(screen.getByLabelText("Your idea"), "short");
     await userEvent.click(screen.getByRole("button", { name: "Start due diligence" }));
     expect(screen.getByRole("alert")).toHaveTextContent(/at least 10 characters/);
@@ -106,7 +124,7 @@ describe("Workspace", () => {
       "POST /v1/ideas": () => json(makeIdea({ id: "new-example", raw: "A fresh example idea text" }), 201),
       "POST /v1/runs": { runId: "run-9", ideaId: "new-example" },
     });
-    await userEvent.click(await screen.findByRole("button", { name: "New idea" }));
+    await openForm();
     await userEvent.type(screen.getByLabelText("Your idea"), "A fresh example idea text");
     await userEvent.click(screen.getByRole("button", { name: "Other" }));
     await userEvent.selectOptions(screen.getByLabelText("Country"), "NL");
@@ -121,7 +139,7 @@ describe("Workspace", () => {
 
   it("offers every country under Other and requires a choice", async () => {
     const f = setup({ "GET /v1/ideas": [] });
-    await userEvent.click(await screen.findByRole("button", { name: "New idea" }));
+    await openForm();
     await userEvent.type(screen.getByLabelText("Your idea"), "A fresh example idea text");
     await userEvent.click(screen.getByRole("button", { name: "Other" }));
     const select = screen.getByLabelText("Country");
@@ -139,7 +157,7 @@ describe("Workspace", () => {
       "POST /v1/ideas": () => json(makeIdea({ id: "new-example", raw: "A fresh example idea text" }), 201),
       "POST /v1/runs": () => (++attempts === 1 ? json({ error: "run rejected", messages: ["no provider configured"] }, 400) : { runId: "run-2", ideaId: "new-example" }),
     });
-    await userEvent.click(await screen.findByRole("button", { name: "New idea" }));
+    await openForm();
     await userEvent.type(screen.getByLabelText("Your idea"), "A fresh example idea text");
     await userEvent.click(screen.getByRole("button", { name: "Start due diligence" }));
     expect((await screen.findAllByText("no provider configured")).length).toBeGreaterThan(0);
