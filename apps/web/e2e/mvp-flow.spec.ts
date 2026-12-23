@@ -82,7 +82,7 @@ test("MVP flow: settings -> idea -> run -> report -> versions -> Q&A -> profile 
   // 5. Versions.
   await page.locator(anchor("stage:versions")).click();
   await expect(page).toHaveURL(/\/versions(\?.*)?$/);
-  await expect.poll(() => page.getByRole("list", { name: "Versions" }).getByRole("listitem").count()).toBeGreaterThanOrEqual(2);
+  await expect.poll(() => page.getByRole("region", { name: "Versions" }).getByRole("row").count()).toBeGreaterThanOrEqual(3); // header + 2 versions
   await page.locator(anchor("btn:show-change")).click();
   await expect(page.getByLabel(/^Changes from version \d+ to \d+$/)).toBeVisible();
 
@@ -92,8 +92,9 @@ test("MVP flow: settings -> idea -> run -> report -> versions -> Q&A -> profile 
   // 6. Q&A: the customer persona asked one question during the run; answer it, see the verdict and the report update.
   await page.locator(anchor("stage:qa")).click();
   await expect(page).toHaveURL(/\/qa(\?.*)?$/);
-  const card = page.locator('li[data-anchor^="qa:"]').first();
-  await expect(card.getByText(MOCK_QUESTION.question)).toBeVisible();
+  const card = page.getByRole("region", { name: "Question detail" }); // the selected question (the first open one)
+  await expect(page.locator('[data-anchor^="qa:"]').first()).toBeVisible();
+  await expect(card.getByRole("heading", { name: MOCK_QUESTION.question })).toBeVisible();
   await expect(card.getByText("open", { exact: true })).toBeVisible();
   await card.getByLabel("Your answer").fill("I interviewed twelve local shop owners; nine said they would list surplus weekly, and three said no.");
   await card.getByRole("button", { name: "Submit answer" }).click(); // model call: the evaluator
@@ -120,19 +121,20 @@ test("MVP flow: settings -> idea -> run -> report -> versions -> Q&A -> profile 
   await expect(page.getByLabel("Text to import")).toHaveValue("");
   // A reload right after saving must not lose the document, whatever its status is by now.
   await page.reload();
-  const docs = page.getByRole("list", { name: "Documents" });
-  await expect(docs.getByRole("listitem")).toHaveCount(1);
+  const docs = page.getByRole("region", { name: "Documents", exact: true });
+  await expect(docs.getByRole("row")).toHaveCount(2); // header + the one document
   await expect(page.getByLabel("Text to import")).toHaveValue("");
   await expect(docs.getByText("done")).toBeVisible({ timeout: 60_000 }); // model call: extraction (after the sensitivity filter)
   await expect(docs.getByText(/2 facts proposed\./)).toBeVisible();
   await expect(docs.getByText(/2 sentences kept\./)).toBeVisible();
   // The kept text is available as plain text.
   await docs.getByRole("button", { name: /^Show text/ }).click();
-  await expect(docs.locator(".pf-doc-text")).toContainText("I build backend software in Python.");
-  await expect(page.getByRole("heading", { name: "Pending review (2)" })).toBeVisible();
+  await expect(page.locator(".pf-doc-text")).toContainText("I build backend software in Python.");
+  await page.locator(anchor("tab:profile-facts")).click();
+  await expect(page.getByText("Pending review", { exact: true }).locator("xpath=following-sibling::*[1]")).toHaveText("2");
   await page.getByRole("button", { name: "Confirm: Builds backend software in Python" }).click();
-  await expect(page.getByRole("heading", { name: "Confirmed facts (1)" })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Pending review (1)" })).toBeVisible();
+  await expect(page.getByText("Confirmed facts", { exact: true }).locator("xpath=following-sibling::*[1]")).toHaveText("1");
+  await expect(page.getByText("Pending review", { exact: true }).locator("xpath=following-sibling::*[1]")).toHaveText("1");
   await expect.poll(fit, { timeout: 30_000 }).toBeGreaterThan(fitBefore);
   await page.locator(anchor("tab:profile-context")).click();
   await expect(page.getByText("Builds backend software in Python").first()).toBeVisible();

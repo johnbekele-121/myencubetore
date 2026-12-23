@@ -77,25 +77,51 @@ describe("chat panel", () => {
     await waitFor(() => expect(turnBodies(f)).toEqual([{ mode: "chat", message: "hello", ideaId: FIXTURE_IDEA_ID }]));
   });
 
+  it("sends on Enter, keeps a newline on Shift+Enter, and fills the box from an example prompt", async () => {
+    const { f } = setup({ [evPath]: () => sseResponse([done(0)]) });
+    await userEvent.click(screen.getByRole("button", { name: "Which findings rest only on estimates?" }));
+    const box = screen.getByRole("textbox", { name: "Message" });
+    expect(box).toHaveValue("Which findings rest only on estimates?");
+    await userEvent.clear(box);
+    await userEvent.type(box, "line one{Shift>}{Enter}{/Shift}line two");
+    expect(box).toHaveValue("line one\nline two");
+    expect(turnBodies(f)).toHaveLength(0);
+    await userEvent.type(box, "{Enter}");
+    await waitFor(() => expect(turnBodies(f)).toEqual([{ mode: "chat", message: "line one\nline two", ideaId: FIXTURE_IDEA_ID }]));
+  });
+
+  it("shows three example prompts for each mode", async () => {
+    setup();
+    for (const [name, first] of [["Chat", "Summarise the main risks in this report."], ["Agent", "What is the weakest assumption in this idea?"], ["Multi", "Where do you disagree most about this idea?"], ["Navigator", "Open the report."]] as const) {
+      await userEvent.click(screen.getByRole("button", { name }));
+      expect(within(screen.getByRole("list", { name: "Example prompts" })).getAllByRole("button")).toHaveLength(3);
+      expect(screen.getByRole("button", { name: first })).toBeInTheDocument();
+    }
+  });
+
   it("sends in agent mode (picked persona and auto), multi mode and nav mode", async () => {
     const { f } = setup({ [evPath]: () => sseResponse([done(0)]) });
-    await userEvent.click(screen.getByRole("button", { name: "Ask a persona" }));
-    await userEvent.selectOptions(await screen.findByRole("combobox", { name: "Persona" }), "market");
+    await userEvent.click(screen.getByRole("button", { name: "Agent" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Persona: Auto" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Market Analyst" }));
     await say("one");
     await waitFor(() => expect(turnBodies(f)).toHaveLength(1));
     expect(turnBodies(f)[0]).toEqual({ mode: "agent", message: "one", ideaId: FIXTURE_IDEA_ID, personaIds: ["market"] });
     // the session now exists, so later turns carry sessionId
     await waitFor(() => expect(screen.getByRole("button", { name: "Send" })).toBeDisabled());
-    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Persona" }), "");
+    await userEvent.click(screen.getByRole("button", { name: "Persona: Market Analyst" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: /Auto/ }));
     await userEvent.type(screen.getByRole("textbox", { name: "Message" }), "two");
     await waitFor(() => expect(screen.getByRole("button", { name: "Send" })).toBeEnabled());
     await userEvent.click(screen.getByRole("button", { name: "Send" }));
     await waitFor(() => expect(turnBodies(f)).toHaveLength(2));
     expect(turnBodies(f)[1]).toEqual({ mode: "agent", message: "two", sessionId: SESSION });
 
-    await userEvent.click(screen.getByRole("button", { name: "Ask all" }));
-    await userEvent.click(await screen.findByRole("button", { name: "Market Analyst" }));
-    await userEvent.click(screen.getByRole("button", { name: "Customer Researcher" }));
+    await userEvent.click(screen.getByRole("button", { name: "Multi" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Personas: Auto" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Market Analyst" }));
+    await userEvent.click(screen.getByRole("button", { name: "Personas: 1 selected" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Customer Researcher" }));
     await userEvent.type(screen.getByRole("textbox", { name: "Message" }), "three");
     await waitFor(() => expect(screen.getByRole("button", { name: "Send" })).toBeEnabled());
     await userEvent.click(screen.getByRole("button", { name: "Send" }));
@@ -134,8 +160,8 @@ describe("chat panel", () => {
     });
     await waitFor(() => expect(within(market).getByText("Market view.")).toBeInTheDocument());
     expect(within(market).getByText("Market Analyst")).toBeInTheDocument();
-    expect(within(market).getByText(/used web_search…/)).toBeInTheDocument();
-    expect(within(market).getByText(/used web_search/).closest("details")).not.toHaveAttribute("open");
+    expect(within(market).getByText(/Used web_search…/)).toBeInTheDocument();
+    expect(within(market).getByText(/Used web_search/).closest("details")).not.toHaveAttribute("open");
     const customer = document.querySelector('[data-agent="customer"]') as HTMLElement;
     expect(within(customer).getByText("Customer view.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();

@@ -1,4 +1,4 @@
-import { Card, EmptyState, ErrorState, Spinner } from "@mye/ui";
+import { EmptyState, ErrorState, Skeleton } from "@mye/ui";
 import type { Api, ProfileAgentContext, ProfileScenario } from "../../api/client";
 import { useQuery } from "../../state/useQuery";
 import { humanize, KEYS } from "./common";
@@ -12,7 +12,7 @@ const FINANCE_LABEL: Record<string, string> = {
 /** Shows the API response as returned. Nothing here is derived in the browser. */
 export function ContextTab({ api, ideaId, scenario }: { api: Api; ideaId: string | undefined; scenario: ProfileScenario }) {
   const q = useQuery<ProfileAgentContext>(KEYS.context(ideaId, scenario.market, scenario.funding), (signal) => api.profile.agentContext(ideaId, scenario, { signal }));
-  if (q.loading) return <Spinner label="Loading agent context" />;
+  if (q.loading) return <Skeleton lines={5} />;
   if (!q.data) return <ErrorState title="Could not load the agent context" message={profileProblem(q.error).detail} onRetry={q.refetch} />;
   const c = q.data;
   const fin = Object.entries(c.financeDerived ?? {});
@@ -20,42 +20,42 @@ export function ContextTab({ api, ideaId, scenario }: { api: Api; ideaId: string
   const cov = c.coverage;
   return (
     <div className="pf-stack">
-      <Card>
+      <section className="pf-block">
         <h3>What personas see</h3>
-        <p className="muted">
-          This is exactly what agents receive from your profile{ideaId ? ` for ${ideaId}` : ""}: profile-tier facts, numbers derived from private values, and the coverage summary. Private text and style notes are not included.
+        <p className="pf-muted">
+          This is exactly what agents receive from your profile for this idea: profile-tier facts, numbers derived from private values, and the coverage summary. Private text and style notes are not included.
         </p>
-      </Card>
-      <Card>
-        <h4>Profile facts ({c.nodes.length})</h4>
+      </section>
+      <section className="pf-block">
+        <h3>Profile facts ({c.nodes.length})</h3>
         {c.nodes.length === 0 ? (
           <EmptyState title="No profile facts yet" />
         ) : (
           <ul className="plain">
             {c.nodes.map((n) => (
               <li key={n.id}>
-                {n.label} <span className="muted">{n.type}{n.level !== undefined ? `, level ${n.level}` : ""}</span>
+                {n.label} <span className="pf-muted">{n.type}{n.level !== undefined ? `, level ${n.level}` : ""}</span>
               </li>
             ))}
           </ul>
         )}
         {c.edges.length ? (
           <>
-            <h4>Connections ({c.edges.length})</h4>
+            <h3>Connections ({c.edges.length})</h3>
             <ul className="plain">
               {c.edges.map((e, i) => (
                 <li key={i}>
-                  {label.get(e.s) ?? e.s} <span className="muted">{e.rel}</span> {label.get(e.t) ?? e.t}
+                  {label.get(e.s) ?? e.s} <span className="pf-muted">{e.rel}</span> {label.get(e.t) ?? e.t}
                 </li>
               ))}
             </ul>
           </>
         ) : null}
-      </Card>
-      <Card>
-        <h4>Derived finance numbers</h4>
+      </section>
+      <section className="pf-block">
+        <h3>Derived finance numbers</h3>
         {fin.length === 0 ? (
-          <p className="muted">None. Agents get no money figures unless you confirm a net monthly income.</p>
+          <p className="pf-muted">None. Agents get no money figures unless you confirm a net monthly income.</p>
         ) : (
           <dl className="pf-dl">
             {fin.map(([k, v]) => (
@@ -66,18 +66,18 @@ export function ContextTab({ api, ideaId, scenario }: { api: Api; ideaId: string
             ))}
           </dl>
         )}
-      </Card>
-      <Card>
-        <h4>Coverage context</h4>
+      </section>
+      <section className="pf-block">
+        <h3>Coverage context</h3>
         {!cov ? (
-          <p className="muted">Pick an idea to include its coverage summary.</p>
+          <p className="pf-muted">Pick an idea to include its coverage summary.</p>
         ) : (
           <div className="pf-stack">
             <p>
               Capacity: {cov.capacity.hoursPerWeek} h/week ({cov.capacity.hoursConfirmed ? "confirmed" : "assumed"})
             </p>
             <div>
-              <strong>Covered ({cov.covered.length})</strong>
+              <h4>Covered ({cov.covered.length})</h4>
               <ul className="plain">
                 {cov.covered.map((x) => (
                   <li key={x.capability}>{humanize(x.capability)}</li>
@@ -85,20 +85,20 @@ export function ContextTab({ api, ideaId, scenario }: { api: Api; ideaId: string
               </ul>
             </div>
             <div>
-              <strong>Gaps ({cov.gaps.length})</strong>
+              <h4>Gaps ({cov.gaps.length})</h4>
               <ul className="plain">
                 {cov.gaps.map((x) => (
                   <li key={x.capability}>
-                    {humanize(x.capability)} <span className="muted">{x.status === "gap" ? "missing" : x.status}{x.plan ? `, plan: ${x.plan}` : ""}</span>
+                    {humanize(x.capability)} <span className="pf-muted">{x.status === "gap" ? "missing" : x.status}{x.plan ? `, plan: ${x.plan}` : ""}</span>
                   </li>
                 ))}
               </ul>
             </div>
             <p>Blocking constraints: {cov.constraints.length}</p>
-            <p className="muted">Never used: {cov.neverUsed.join(", ")}</p>
+            <p className="pf-muted">Never used: {cov.neverUsed.join(", ")}</p>
           </div>
         )}
-      </Card>
+      </section>
       <details>
         <summary>Raw response</summary>
         <pre className="pf-pre">{JSON.stringify(c, null, 2)}</pre>

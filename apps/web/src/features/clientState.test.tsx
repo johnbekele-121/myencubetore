@@ -161,11 +161,11 @@ describe("versions", () => {
       </MemoryRouter>,
     );
     expect(await screen.findByLabelText(/Changes from version/)).toBeInTheDocument();
-    expect(screen.getByLabelText("Compare from version")).toHaveValue("2");
-    expect(screen.getByLabelText("Compare to version")).toHaveValue("1");
+    expect(screen.getByLabelText("Select version 1 to compare")).toBeChecked();
+    expect(screen.getByLabelText("Select version 2 to compare")).toBeChecked();
     expect(f.calls.find((c) => c.url.includes("/diff"))?.url).toContain("from=2");
-    await userEvent.selectOptions(screen.getByLabelText("Compare from version"), "1");
-    await userEvent.selectOptions(screen.getByLabelText("Compare to version"), "2");
+    await userEvent.click(screen.getByLabelText("Select version 2 to compare"));
+    await userEvent.click(screen.getByLabelText("Select version 2 to compare"));
     await userEvent.click(screen.getByRole("button", { name: "Show change" }));
     await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent("?from=1&to=2"));
   });
@@ -179,7 +179,7 @@ describe("versions", () => {
         </Routes>
       </MemoryRouter>,
     );
-    await screen.findByLabelText("Compare from version");
+    await screen.findByLabelText("Select version 1 to compare");
     expect(screen.queryByLabelText(/Changes from version/)).toBeNull();
   });
 });
@@ -228,13 +228,13 @@ describe("profile", () => {
   );
 
   it("keeps the pasted import text across a tab switch and a remount", async () => {
-    const first = render(ui("/profile"));
+    const first = render(ui("/profile?tab=import"));
     await userEvent.type(await screen.findByLabelText("Text to import"), "pasted notes");
     await userEvent.click(screen.getByRole("tab", { name: "Knowledge graph" }));
-    await userEvent.click(screen.getByRole("tab", { name: "Builder profile" }));
+    await userEvent.click(screen.getByRole("tab", { name: "Import" }));
     expect(screen.getByLabelText("Text to import")).toHaveValue("pasted notes");
     first.unmount();
-    render(ui("/profile"));
+    render(ui("/profile?tab=import"));
     expect(await screen.findByLabelText("Text to import")).toHaveValue("pasted notes");
   });
 

@@ -1,17 +1,22 @@
 import { useSearchParams } from "react-router-dom";
-import { Tabs, type TabItem } from "@mye/ui";
+import { PageHeader, Field, Select, Stat, StatGroup, Tabs, type TabItem } from "@mye/ui";
 import { anchorProps } from "../../anchors";
-import { api as defaultApi, type Api, type Idea, type ProfileScenario } from "../../api/client";
+import { api as defaultApi, type Api, type Idea, type ProfileCoverage, type ProfileFacts, type ProfileScenario } from "../../api/client";
 import { useQuery } from "../../state/useQuery";
 import { useSetUrlParams, useUrlParam } from "../../state/useUrlState";
 import "./profile.css";
 import { ContextTab } from "./ContextTab";
-import { CoverageTab } from "./CoverageTab";
+import { CoverageTab, fitText } from "./CoverageTab";
+import { FactsTab } from "./FactsTab";
 import { GraphTab } from "./GraphTab";
 import { ImportTab } from "./ImportTab";
+import { KEYS } from "./common";
 
 const MARKETS = ["PL", "US", "UK", "EU", "*"];
 const FUNDING = ["bootstrapped", "angel", "vc", "grant"];
+const TABS = ["facts", "import", "graph", "coverage", "context"];
+
+const ideaLabel = (i: Idea): string => (i.raw.length > 60 ? `${i.raw.slice(0, 59)}…` : i.raw) || "Untitled idea";
 
 function IdeaScenario({ ideas, ideaId, onIdea, scenario, onScenario }: {
   ideas: Idea[];
@@ -21,38 +26,35 @@ function IdeaScenario({ ideas, ideaId, onIdea, scenario, onScenario }: {
   onScenario: (s: ProfileScenario) => void;
 }) {
   return (
-    <div className="grid2 pf-picker">
-      <div className="field">
-        <label htmlFor="pf-idea">Idea</label>
-        <select id="pf-idea" value={ideaId ?? ""} onChange={(e) => onIdea(e.target.value)}>
+    <div className="pf-picker">
+      <Field label="Idea">
+        <Select id="pf-idea" value={ideaId ?? ""} onChange={(e) => onIdea(e.target.value)}>
           {ideas.length === 0 ? <option value="">No ideas yet</option> : null}
           {ideas.map((i) => (
             <option key={i.id} value={i.id}>
-              {i.id}
+              {ideaLabel(i)}
             </option>
           ))}
-        </select>
-      </div>
-      <div className="field">
-        <label htmlFor="pf-market">Market</label>
-        <select id="pf-market" value={scenario.market} onChange={(e) => onScenario({ ...scenario, market: e.target.value })}>
+        </Select>
+      </Field>
+      <Field label="Market">
+        <Select id="pf-market" value={scenario.market} onChange={(e) => onScenario({ ...scenario, market: e.target.value })}>
           {MARKETS.map((m) => (
             <option key={m} value={m}>
               {m === "*" ? "Any" : m}
             </option>
           ))}
-        </select>
-      </div>
-      <div className="field">
-        <label htmlFor="pf-funding">Funding</label>
-        <select id="pf-funding" value={scenario.funding} onChange={(e) => onScenario({ ...scenario, funding: e.target.value })}>
+        </Select>
+      </Field>
+      <Field label="Funding">
+        <Select id="pf-funding" value={scenario.funding} onChange={(e) => onScenario({ ...scenario, funding: e.target.value })}>
           {FUNDING.map((f) => (
             <option key={f} value={f}>
               {f}
             </option>
           ))}
-        </select>
-      </div>
+        </Select>
+      </Field>
     </div>
   );
 }
@@ -60,7 +62,7 @@ function IdeaScenario({ ideas, ideaId, onIdea, scenario, onScenario }: {
 export function ProfileScreen({ api }: { api: Api }) {
   const [params] = useSearchParams();
   const setUrl = useSetUrlParams();
-  const [rawTab, setTab] = useUrlParam("tab", "import");
+  const [rawTab, setTab] = useUrlParam("tab", "facts");
   const ideas = useQuery<Idea[]>("ideas", (signal) => api.ideas.list({ signal }));
   const list = ideas.data ?? [];
   const requested = params.get("ideaId") ?? undefined;
@@ -72,6 +74,15 @@ export function ProfileScreen({ api }: { api: Api }) {
     market: marketParam !== null && MARKETS.includes(marketParam) ? marketParam : "PL",
     funding: fundingParam !== null && FUNDING.includes(fundingParam) ? fundingParam : "bootstrapped",
   } as ProfileScenario;
+
+  // header stats share their queries (and cache) with the tabs
+  const facts = useQuery<ProfileFacts>(KEYS.facts, (signal) => api.profile.facts(undefined, { signal }));
+  const coverage = useQuery<ProfileCoverage>(ideaId ? KEYS.coverage(ideaId, scenario.market, scenario.funding) : null, (signal) => api.profile.coverage(ideaId!, scenario, { signal }));
+  const all = facts.data?.facts;
+  const confirmed = all ? all.filter((f) => f.status === "confirmed").length : undefined;
+  const pending = all ? all.filter((f) => f.status === "pending").length : undefined;
+  const fit = fitText(coverage.data?.founderFit);
+
   const picker = (
     <IdeaScenario
       ideas={list}
@@ -83,7 +94,8 @@ export function ProfileScreen({ api }: { api: Api }) {
   );
 
   const items: TabItem[] = [
-    { id: "import", label: "Builder profile", tabProps: anchorProps("tab", "profile-import"), content: <ImportTab api={api} /> },
+    { id: "facts", label: "Facts", tabProps: anchorProps("tab", "profile-facts"), content: <FactsTab api={api} /> },
+    { id: "import", label: "Import", tabProps: anchorProps("tab", "profile-import"), content: <ImportTab api={api} /> },
     { id: "graph", label: "Knowledge graph", tabProps: anchorProps("tab", "profile-graph"), content: <GraphTab api={api} /> },
     {
       id: "coverage",
@@ -108,9 +120,15 @@ export function ProfileScreen({ api }: { api: Api }) {
       ),
     },
   ];
-  const tab = items.some((i) => i.id === rawTab) ? rawTab : "import";
+  const tab = TABS.includes(rawTab) ? rawTab : "facts";
   return (
     <div className="profile">
+      <PageHeader title="Builder profile" description="The facts agents may use about you, what you imported and how well they cover the idea." />
+      <StatGroup>
+        <Stat label="Confirmed facts" value={confirmed ?? "—"} />
+        <Stat label="Pending review" value={pending ?? "—"} />
+        <Stat label="Founder fit (out of 10)" value={fit} />
+      </StatGroup>
       <Tabs items={items} label="Builder profile sections" value={tab} onChange={setTab} />
     </div>
   );
@@ -118,8 +136,7 @@ export function ProfileScreen({ api }: { api: Api }) {
 
 export default function ProfilePage() {
   return (
-    <section aria-labelledby="page-title">
-      <h1 id="page-title">Builder profile</h1>
+    <section aria-label="Builder profile page">
       <ProfileScreen api={defaultApi} />
     </section>
   );
