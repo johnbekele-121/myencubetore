@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Icon } from "./Icon.js";
 
 export interface ToastInput {
   message: string;
@@ -51,7 +52,7 @@ function ToastView({ item, onDone }: { item: ToastItem; onDone: (id: number) => 
     <div className="mye-toast" data-tone={tone} role={tone === "crit" ? "alert" : "status"}>
       <span className="mye-toast-msg">{item.message}</span>
       <button type="button" className="mye-toast-x" aria-label="Dismiss notification" onClick={() => onDone(item.id)}>
-        ×
+        <Icon name="x" />
       </button>
     </div>
   );
