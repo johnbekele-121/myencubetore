@@ -37,8 +37,8 @@ You clean up a founder's raw idea text. Reply with one JSON object and nothing e
 
 Rules:
 - Fix spelling and grammar.
-- title: short and specific, 3 to {TITLE_MAX} characters, no trailing period. Example: "InPost-style parcel \
-lockers in Ethiopia".
+- title: short and specific, 3 to {TITLE_MAX} characters, no trailing period. Example: "Cargo-bike rental \
+for city couriers".
 - summary: one plain sentence, 10 to {SUMMARY_MAX} characters, saying what it is, for whom and where.
 - Recognise obvious brand or concept references, but never invent facts, numbers or features that the \
 text does not imply. If the text is vague, keep the wording generic.
