@@ -1,7 +1,7 @@
 # ruff: noqa: E501
 from __future__ import annotations
 
-from profile_helpers import GOOD, extraction, fact
+from profile_helpers import GOOD, extraction, fact, run_import
 
 RAW_NET, RAW_RESERVE = 8123, 4567
 
@@ -16,7 +16,7 @@ def seeded(make):
         fact("f", "Founder", "Role"),
         edges=[{"s": "f", "rel": "HAS_SKILL", "t": "a"}, {"s": "f", "rel": "EARNS", "t": "d"}])
     svc, _router, client = make(reply)
-    for f in client.post("/v1/profile/import", json={"text": GOOD}).json()["facts"]:
+    for f in run_import(client, GOOD)["facts"]:
         client.post(f"/v1/profile/facts/{f['id']}/confirm")
     return svc, client
 
@@ -77,7 +77,7 @@ def test_tagged_facts_count_toward_coverage(make):
         fact("a", "Closed enterprise contracts", "Role", capabilities=["b2b_sales", "legal", "bogus"]),
         fact("b", "Negotiation private note", "Preference", "style", capabilities=["b2b_sales"]))
     svc, router, client = make(reply)
-    for f in client.post("/v1/profile/import", json={"text": GOOD}).json()["facts"]:
+    for f in run_import(client, GOOD)["facts"]:
         client.post(f"/v1/profile/facts/{f['id']}/confirm")
     assert "b2b_sales: " in router.prompts() and "legal: " in router.prompts()  # ids come from graph.capabilities
     tagged = [n for n in svc.store.graph()["nodes"] if n.get("props", {}).get("capabilities")]

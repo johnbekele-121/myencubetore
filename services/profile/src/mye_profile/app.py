@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from typing import Any
 
 from pydantic import ValidationError
@@ -11,12 +12,12 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
-from .extract import ExtractionError
 from .models import MAX_IMPORT_CHARS, ImportRequest, MergeRequest
-from .service import EngineMissing, MergeRefused, ProfileService, TooManyPending
+from .service import EngineMissing, MergeRefused, ProfileService, TooManyDocuments, TooManyPending
 
 log = logging.getLogger(__name__)
 MAX_BODY = MAX_IMPORT_CHARS * 4 + 4096  # JSON escaping headroom
+_DOC_ID = re.compile(r"d_[a-f0-9]{8,32}")
 _MARKETS = {"PL", "US", "UK", "EU", "*"}
 _FUNDING = {"bootstrapped", "angel", "vc", "grant"}
 
@@ -53,19 +54,44 @@ def create_profile_app(service: ProfileService | None = None) -> Starlette:
             return _err(422, "invalid_request", "invalid import request: " + ", ".join(
                 ".".join(str(p) for p in x["loc"]) + " " + x["type"] for x in e.errors()))
         try:
-            return JSONResponse(await svc.import_text(req))
+            outcome, doc = await svc.submit(req)
         except TooManyPending:
             return _err(409, "too_many_pending", "review or remove pending facts before importing more")
-        except ExtractionError:
-            return _err(502, "extraction_failed", "the model returned no usable facts; nothing was stored")
-        except Exception as e:
-            name = type(e).__name__
-            if name in ("NoProviderAvailable", "AuthError"):
-                return _err(503, "no_provider", "no model provider is available for the fast tier")
-            if name == "BudgetExceeded":
-                return _err(429, "budget", "daily token budget reached")
-            log.warning("profile import failed: %s", name)
-            return _err(500, "internal", "import failed")
+        except TooManyDocuments:
+            return _err(409, "too_many_documents", "wait for queued documents to finish first")
+        reused = outcome != "created"
+        status = 200 if outcome == "reused" else 202
+        return JSONResponse({"document": doc, "reused": reused}, status_code=status)
+
+    def _doc_id(request: Request) -> str | None:
+        did = request.path_params["doc_id"]
+        return did if _DOC_ID.fullmatch(did) else None
+
+    async def list_documents(request: Request) -> JSONResponse:
+        return JSONResponse({"documents": svc.store.documents()})
+
+    async def get_document(request: Request) -> JSONResponse:
+        did = _doc_id(request)
+        doc = svc.store.document(did, text=True) if did else None
+        return JSONResponse(doc) if doc else _err(404, "not_found", "no such document")
+
+    async def retry_document(request: Request) -> JSONResponse:
+        did = _doc_id(request)
+        if did is None or svc.store.document(did) is None:
+            return _err(404, "not_found", "no such document")
+        doc = svc.retry(did)
+        if doc is None:
+            return _err(409, "not_retryable", "only failed documents can be retried")
+        return JSONResponse({"document": doc, "reused": False}, status_code=202)
+
+    async def delete_document(request: Request) -> JSONResponse:
+        did = _doc_id(request)
+        out = svc.store.delete_document(did) if did else "missing"
+        if out == "missing":
+            return _err(404, "not_found", "no such document")
+        if out == "busy":
+            return _err(409, "document_busy", "the document is still being processed")
+        return JSONResponse({"ok": True})
 
     async def list_facts(request: Request) -> JSONResponse:
         status = request.query_params.get("status")
@@ -125,6 +151,10 @@ def create_profile_app(service: ProfileService | None = None) -> Starlette:
     return Starlette(routes=[
         Route("/v1/profile/health", liveness, methods=["GET"]),
         Route("/v1/profile/import", import_route, methods=["POST"]),
+        Route("/v1/profile/documents", list_documents, methods=["GET"]),
+        Route("/v1/profile/documents/{doc_id}/retry", retry_document, methods=["POST"]),
+        Route("/v1/profile/documents/{doc_id}", get_document, methods=["GET"]),
+        Route("/v1/profile/documents/{doc_id}", delete_document, methods=["DELETE"]),
         Route("/v1/profile/facts", list_facts, methods=["GET"]),
         Route("/v1/profile/facts/merge", merge, methods=["POST"]),
         Route("/v1/profile/facts/{fact_id}/confirm", confirm, methods=["POST"]),

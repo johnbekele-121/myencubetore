@@ -11,6 +11,7 @@ All numbers come from engine ops; nothing here adds, compares or rounds.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import os
 from collections.abc import Callable
@@ -28,6 +29,7 @@ _METRIC_KEY = {"net_monthly": "netMonthlyPln", "expenses_monthly": "expensesMont
 
 
 MAX_PENDING = 200
+MAX_ACTIVE_DOCUMENTS = 20
 AGENT_PROPS = ("capabilities", "blocking")  # the only node props agents may see (level is a node field)
 
 
@@ -37,6 +39,35 @@ class EngineMissing(RuntimeError):
 
 class TooManyPending(RuntimeError):
     pass
+
+
+class TooManyDocuments(RuntimeError):
+    pass
+
+
+_ERRORS = {
+    "extraction_failed": "the model returned no usable facts; nothing was stored",
+    "no_provider": "no model provider is available for the fast tier",
+    "budget_exceeded": "daily token budget reached",
+    "too_many_pending": "review or remove pending facts before importing more",
+    "internal": "processing failed",
+}
+
+
+def error_for(e: BaseException) -> tuple[str, str]:
+    """Stable (code, generic message) for a processing failure. Never includes model output or text."""
+    name = type(e).__name__
+    if isinstance(e, ExtractionError):
+        code = "extraction_failed"
+    elif isinstance(e, TooManyPending):
+        code = "too_many_pending"
+    elif name in ("NoProviderAvailable", "AuthError"):
+        code = "no_provider"
+    elif name == "BudgetExceeded":
+        code = "budget_exceeded"
+    else:
+        code = "internal"
+    return code, _ERRORS[code]
 
 
 class MergeRefused(ValueError):
@@ -59,6 +90,8 @@ class ProfileService:
         self._router, self._engine = router, engine
         self._db_path, self._user = db_path, user_id
         self._store = store
+        self._task: asyncio.Task[None] | None = None
+        self._again = False
 
     @property
     def store(self) -> ProfileStore:
@@ -75,34 +108,115 @@ class ProfileService:
         return self.engine_call if self._engine is not None else None
 
     # ---------- import ----------
-    async def import_text(self, req: ImportRequest) -> dict[str, Any]:
-        """Filter first (engine, no model), then extract on the fast tier, then store facts as pending."""
-        if await asyncio.to_thread(self.store.pending_count) >= MAX_PENDING:
-            raise TooManyPending("too many unreviewed facts")
-        chars = len(req.text)
+    async def submit(self, req: ImportRequest) -> tuple[str, dict[str, Any]]:
+        """Filter first (engine, no model), save the kept sentences as a document, queue it for the worker.
+
+        Returns (outcome, document) with outcome created | reused | requeued. Raises TooManyPending and
+        TooManyDocuments. Dropped text is counted and discarded here: it is never stored or logged."""
         res = await asyncio.to_thread(filter_text, req.text, self.filter_engine())
-        dropped = dict(res.dropped)
-        log.info("profile import: %d chars, %d sentences kept, dropped %s", chars, len(res.kept), dropped)
-        if not res.kept or self._router is None:
-            await asyncio.to_thread(self.store.log_import, req.source, chars, len(res.kept), dropped)
-            return {"dropped": dropped, "facts": [], "invalid": 0}
-        router = self._router()
+        dropped = dict(sorted(res.dropped.items()))
+        text = "\n".join(res.kept)
+        log.info("profile import: %d chars, %d sentences kept, dropped %s", len(req.text), len(res.kept), dropped)
+        digest = hashlib.sha256(text.encode()).hexdigest()
+        if res.kept:
+            known = await asyncio.to_thread(self.store.documents_by_hash, digest)
+            if not any(d["status"] != "failed" for d in known) and \
+                    await asyncio.to_thread(self.store.pending_count) >= MAX_PENDING:
+                raise TooManyPending("too many unreviewed facts")
+        elif await asyncio.to_thread(self.store.pending_count) >= MAX_PENDING:
+            raise TooManyPending("too many unreviewed facts")
+        outcome, doc = await asyncio.to_thread(
+            lambda: self.store.add_document(source=req.source, text=text, sha256=digest, kept=len(res.kept),
+                                            dropped=dropped, max_active=MAX_ACTIVE_DOCUMENTS, done=not res.kept))
+        if doc is None:
+            raise TooManyDocuments("too many documents are waiting to be processed")
+        if outcome == "created" and not res.kept:
+            await asyncio.to_thread(self.store.log_import, req.source, len(text), 0, dropped)
+        if doc["status"] == "queued":
+            self._kick()
+        log.info("profile document %s: %s (%s)", doc["id"], doc["status"], outcome)
+        return outcome, doc
+
+    def retry(self, did: str) -> dict[str, Any] | None:
+        doc = self.store.retry_document(did)
+        if doc:
+            self._kick()
+        return doc
+
+    # ---------- background worker ----------
+    def start(self) -> None:
+        """Startup: resume documents left queued or processing by a previous run."""
+        if self.store.resume_documents():
+            self._kick()
+
+    def _kick(self) -> None:
+        self._again = True
+        if self._task is None or self._task.done():
+            self._task = asyncio.get_running_loop().create_task(self._work(), name="profile-documents")
+
+    async def drain(self) -> None:
+        """Wait until no document is queued or being processed (tests and shutdown paths)."""
+        while self._task is not None and not self._task.done():
+            await asyncio.wait([self._task])
+
+    async def stop(self) -> None:
+        """Cancel the worker; an interrupted document goes back to queued for the next start."""
+        t, self._task = self._task, None
+        if t is not None and not t.done():
+            t.cancel()
+            await asyncio.gather(t, return_exceptions=True)
+            self.store.resume_documents()  # a claim cut off mid-flight must not stay 'processing'
+
+    async def _work(self) -> None:
+        while True:
+            self._again = False
+            doc = await asyncio.to_thread(self.store.claim_document)
+            if doc is None:
+                if self._again:
+                    continue
+                return
+            try:
+                await self._process(doc)
+            except asyncio.CancelledError:
+                self.store.requeue_document(doc["id"])  # sync on purpose: runs while being cancelled
+                log.info("profile document %s: queued (interrupted)", doc["id"])
+                raise
+
+    async def _process(self, doc: dict[str, Any]) -> None:
+        did, source, kept = doc["id"], doc["source"], doc["text"].split("\n")
+        dropped = dict(doc["dropped"])
         try:
-            ex = await extract(router, res.kept, clean_source(req.source), user_id=self._user,
-                               engine_call=self.filter_engine())
-        except ExtractionError:
-            await asyncio.to_thread(self.store.log_import, req.source, chars, len(res.kept), dropped)
+            if await asyncio.to_thread(self.store.pending_count) >= MAX_PENDING:
+                raise TooManyPending("too many unreviewed facts")
+            if self._router is None:
+                await asyncio.to_thread(self.store.log_import, source, doc["chars"], doc["kept"], dropped)
+                await asyncio.to_thread(lambda: self.store.finish_document(did, dropped=dropped))
+                log.info("profile document %s: done", did)
+                return
+            router = self._router()
+            try:
+                ex = await extract(router, kept, clean_source(source), user_id=self._user,
+                                   engine_call=self.filter_engine())
+            finally:
+                forget = getattr(router, "forget", None)  # per-run usage entry must not accumulate per import
+                if forget is not None:
+                    forget("profile-import")
+            for c, n in (ex.dropped or {}).items():
+                dropped[c] = dropped.get(c, 0) + n
+            dropped = dict(sorted(dropped.items()))
+            facts = await asyncio.to_thread(self.store.add_extraction, ex.facts, ex.edges, source, doc["chars"],
+                                            doc["kept"], dropped)
+            await asyncio.to_thread(lambda: self.store.finish_document(
+                did, facts=len(facts), invalid=ex.invalid, dropped=dropped))
+            log.info("profile document %s: done", did)
+        except asyncio.CancelledError:
             raise
-        finally:
-            forget = getattr(router, "forget", None)  # per-run usage entry must not accumulate per import
-            if forget is not None:
-                forget("profile-import")
-        for c, n in (ex.dropped or {}).items():
-            dropped[c] = dropped.get(c, 0) + n
-        dropped = dict(sorted(dropped.items()))
-        facts = await asyncio.to_thread(self.store.add_extraction, ex.facts, ex.edges, req.source, chars,
-                                        len(res.kept), dropped)
-        return {"dropped": dropped, "facts": facts, "invalid": ex.invalid}
+        except Exception as e:
+            code, message = error_for(e)
+            if isinstance(e, ExtractionError):
+                await asyncio.to_thread(self.store.log_import, source, doc["chars"], doc["kept"], dropped)
+            await asyncio.to_thread(lambda: self.store.finish_document(did, error=(code, message)))
+            log.warning("profile document %s: failed (%s)", did, code)
 
     # ---------- derived numbers ----------
     def _finance_derived(self, private_nodes: list[dict[str, Any]]) -> dict[str, Any]:

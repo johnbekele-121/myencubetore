@@ -9,7 +9,7 @@ import time
 import pytest
 from mye_kit.engine import default_engine
 from mye_profile.sensitivity import filter_text
-from profile_helpers import GOOD, extraction, fact
+from profile_helpers import GOOD, extraction, fact, run_import
 
 ENGINE = default_engine().call
 
@@ -95,7 +95,7 @@ def test_oversize_sentence_counted():
 # ---------- server-side tier ----------
 def import_confirm(make, *facts, edges=None):
     svc, router, client = make(extraction(*facts, edges=edges))
-    body = client.post("/v1/profile/import", json={"text": GOOD}).json()
+    body = run_import(client, GOOD)
     for f in body["facts"]:
         client.post(f"/v1/profile/facts/{f['id']}/confirm")
     return svc, client, body
@@ -152,7 +152,7 @@ def test_nan_and_infinity_rejected(make):
            '{"ref":"c","text":"Python","nodeType":"Skill","level":NaN},'
            '{"ref":"d","text":"Rust","nodeType":"Skill","level":2}],"edges":[]}')
     _, router, client = make(raw)
-    body = client.post("/v1/profile/import", json={"text": GOOD}).json()
+    body = run_import(client, GOOD)
     assert [f["text"] for f in body["facts"]] == ["Rust"] and body["invalid"] == 3
 
 
@@ -200,9 +200,9 @@ def test_pending_cap_returns_409(make):
     from mye_profile import service
     service.MAX_PENDING = 1
     try:
-        assert client.post("/v1/profile/import", json={"text": GOOD}).status_code == 200
+        assert run_import(client, GOOD)["status"] == "done"
         n = len(router.requests)
-        assert client.post("/v1/profile/import", json={"text": GOOD}).status_code == 409
+        assert client.post("/v1/profile/import", json={"text": GOOD + " More."}).status_code == 409
         assert len(router.requests) == n
     finally:
         service.MAX_PENDING = 200
@@ -212,7 +212,7 @@ def test_router_usage_key_is_forgotten(make):
     svc, router, client = make(extraction(fact("a", "Python")))
     forgotten = []
     router.forget = forgotten.append
-    client.post("/v1/profile/import", json={"text": GOOD})
+    run_import(client, GOOD)
     assert forgotten == ["profile-import"]
 
 

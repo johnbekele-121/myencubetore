@@ -49,3 +49,33 @@ def extraction(*facts: dict[str, Any], edges: list[dict[str, Any]] | None = None
 
 def fact(ref: str, text: str, node_type: str = "Skill", tier: str = "profile", **kw: Any) -> dict[str, Any]:
     return {"ref": ref, "text": text, "nodeType": node_type, "tier": tier, "confidence": "high", **kw}
+
+
+def run_import(client, text: str, source: str | None = None) -> dict[str, Any]:
+    """Import, wait for the worker; return the document (detail), dropped counts and new pending facts."""
+    before = {f["id"] for f in client.get("/v1/profile/facts").json()["facts"]}
+    body: dict[str, Any] = {"text": text}
+    if source:
+        body["source"] = source
+    r = client.post("/v1/profile/import", json=body)
+    assert r.status_code in (200, 202), r.text
+    client.drain()
+    doc = client.get(f"/v1/profile/documents/{r.json()['document']['id']}").json()
+    facts = [f for f in client.get("/v1/profile/facts").json()["facts"] if f["id"] not in before]
+    return {"document": doc, "dropped": doc["dropped"], "facts": facts, "invalid": doc["invalid"],
+            "status": doc["status"]}
+
+
+class GateRouter(FakeRouter):
+    """Blocks every model call until `release` is set; `entered` is set when a call starts."""
+
+    def __init__(self, *replies: str) -> None:
+        super().__init__(*replies)
+        import asyncio
+        self.release = asyncio.Event()
+        self.entered = asyncio.Event()
+
+    async def complete(self, tier, req, *, user_id, run_id, agent_id=""):
+        self.entered.set()
+        await self.release.wait()
+        return await super().complete(tier, req, user_id=user_id, run_id=run_id, agent_id=agent_id)
