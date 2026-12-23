@@ -6,10 +6,12 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   size?: "sm" | "md";
   /** Shows a spinner and blocks clicks; keeps the button width stable. */
   loading?: boolean;
+  /** Square button for a lone icon. Pass an aria-label. */
+  iconOnly?: boolean;
   ref?: Ref<HTMLButtonElement>;
 }
 
-export function Button({ variant = "secondary", size = "md", loading = false, type = "button", disabled, children, className = "", ref, ...rest }: ButtonProps) {
+export function Button({ variant = "secondary", size = "md", loading = false, iconOnly = false, type = "button", disabled, children, className = "", ref, ...rest }: ButtonProps) {
   return (
     <button
       ref={ref}
@@ -17,6 +19,7 @@ export function Button({ variant = "secondary", size = "md", loading = false, ty
       className={`mye-btn ${className}`.trim()}
       data-variant={variant}
       data-size={size}
+      data-icon-only={iconOnly ? "true" : undefined}
       disabled={disabled || loading}
       aria-busy={loading || undefined}
       {...rest}

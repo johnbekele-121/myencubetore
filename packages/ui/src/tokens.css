@@ -1,49 +1,81 @@
-/* myencubetore design tokens. Light on bare :root, dark via OS preference unless the user forced light, or forced dark. */
-:root {
-  --bg: #f1f3ef; --panel: #ffffff; --ink: #13201c; --muted: #56655f; --line: #d5dcd7;
-  --accent: #0b7a6b; --accent-soft: #dcefea; --heat: #a86300; --hl: #fff4cf;
-  --good: #1d7f46; --warn: #a86300; --crit: #b83426;
-  --good-bg: #e2f3e8; --warn-bg: #fbefd9; --crit-bg: #f8e1de;
-  --shadow: 0 1px 2px rgba(19, 32, 28, 0.05), 0 2px 8px rgba(19, 32, 28, 0.04);
-  --shadow-lg: 0 2px 4px rgba(19, 32, 28, 0.05), 0 12px 32px rgba(19, 32, 28, 0.08);
-  --display: "Bricolage Grotesque", "Avenir Next", system-ui, sans-serif;
-  --body: "IBM Plex Sans", system-ui, -apple-system, sans-serif;
-  --mono: "IBM Plex Mono", ui-monospace, Menlo, monospace;
-  --radius: 12px;
-  --on-accent: #ffffff; --on-color: #ffffff; --overlay: rgba(19, 32, 28, 0.45); --focus: #0b7a6b;
-  --space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px; --space-5: 24px; --space-6: 32px;
-  --radius-sm: 8px; --radius-pill: 99px; --tap: 44px;
-}
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    --bg: #0e1513; --panel: #16201d; --ink: #e4ece8; --muted: #9aaaa3; --line: #2a3833;
-    --accent: #3fc2ac; --accent-soft: #163a33; --heat: #e9a23b; --hl: #2e2914;
-    --good: #5bcb89; --warn: #e9a23b; --crit: #f0776a;
-    --good-bg: #17301f; --warn-bg: #352812; --crit-bg: #3a1c19;
-    --shadow: 0 1px 2px rgba(0, 0, 0, 0.35); --shadow-lg: 0 2px 4px rgba(0, 0, 0, 0.35), 0 12px 32px rgba(0, 0, 0, 0.35);
-    --on-accent: #08130f; --on-color: #ffffff; --overlay: rgba(0, 0, 0, 0.6); --focus: #3fc2ac;
-    color-scheme: dark;
-  }
-}
-:root[data-theme="dark"] {
-  --bg: #0e1513; --panel: #16201d; --ink: #e4ece8; --muted: #9aaaa3; --line: #2a3833;
-  --accent: #3fc2ac; --accent-soft: #163a33; --heat: #e9a23b; --hl: #2e2914;
-  --good: #5bcb89; --warn: #e9a23b; --crit: #f0776a;
-  --good-bg: #17301f; --warn-bg: #352812; --crit-bg: #3a1c19;
-  --shadow: 0 1px 2px rgba(0, 0, 0, 0.35); --shadow-lg: 0 2px 4px rgba(0, 0, 0, 0.35), 0 12px 32px rgba(0, 0, 0, 0.35);
-  --on-accent: #08130f; --on-color: #ffffff; --overlay: rgba(0, 0, 0, 0.6); --focus: #3fc2ac;
-  color-scheme: dark;
-}
+/* myencubetore design tokens. See docs/ui/DESIGN.md.
+   One source for both themes: every colour is light-dark(light, dark). The theme follows the OS
+   (prefers-color-scheme) unless the app sets data-theme="light" | "dark" on <html>. */
+@import "@fontsource-variable/inter/wght.css";
 
-.mye-box { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 18px; min-width: 0; box-shadow: var(--shadow); }
-.mye-pill { font: 500 11px/1 var(--mono); padding: 5px 8px; border-radius: 99px; white-space: nowrap; text-transform: uppercase; letter-spacing: 0.05em; display: inline-block; }
-.mye-pill[data-tone="good"] { background: var(--good-bg); color: var(--good); }
-.mye-pill[data-tone="warn"] { background: var(--warn-bg); color: var(--warn); }
-.mye-pill[data-tone="crit"] { background: var(--crit-bg); color: var(--crit); }
-.mye-pill[data-tone="neutral"] { background: var(--bg); color: var(--muted); }
-.mye-kpi { background: var(--panel); padding: 14px 16px; }
-.mye-kpi b { display: block; font: 700 21px/1.2 var(--display); font-variant-numeric: tabular-nums; }
-.mye-kpi span { font-size: 13px; color: var(--muted); }
-.mye-kpi.is-new { background: var(--hl); }
-.mye-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 1px; background: var(--line); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
-.mye-label { font: 500 11.5px/1.2 var(--mono); text-transform: uppercase; letter-spacing: 0.09em; color: var(--muted); margin: 0 0 10px; }
+:root {
+  color-scheme: light dark;
+
+  /* Neutral ramp (cool grey): canvas, two surface layers, two borders, text, muted text */
+  --canvas: light-dark(#f6f7f9, #0d1014);
+  --surface: light-dark(#ffffff, #14181e);
+  --surface-2: light-dark(#eef0f3, #1a1f26);
+  --border: light-dark(#dde1e7, #262c35);
+  --border-strong: light-dark(#c3c9d2, #343b46);
+  --text: light-dark(#14181f, #e6e9ee);
+  --text-muted: light-dark(#5a6472, #9aa3b0);
+  --hover: light-dark(rgb(20 24 31 / 0.05), rgb(230 233 238 / 0.07));
+
+  /* Accent: one desaturated teal. Primary actions, selection, focus. */
+  --accent: light-dark(#0f6f66, #4cb5a8);
+  --accent-hover: light-dark(#0b5c54, #6cc5ba);
+  --accent-soft: light-dark(#e3f0ee, #15302d);
+  --on-accent: light-dark(#ffffff, #06201c);
+  --focus: light-dark(#0f6f66, #6cc5ba);
+
+  /* Status: verdict, grounding and run state only */
+  --good: light-dark(#1f7a4a, #5cc48a);
+  --warn: light-dark(#9a5b00, #e0a64a);
+  --crit: light-dark(#b42d22, #ef7b70);
+  --good-bg: light-dark(#e6f2ea, #14291d);
+  --warn-bg: light-dark(#f8eddb, #2c2210);
+  --crit-bg: light-dark(#f8e3e0, #31191a);
+
+  --on-color: #ffffff;
+  --overlay: light-dark(rgb(20 24 31 / 0.4), rgb(0 0 0 / 0.6));
+  --highlight: light-dark(#fff4cf, #2e2914);
+
+  /* Type: one variable family (self-hosted), system mono for ids and code only */
+  --font-sans: "Inter Variable", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --text-xs: 0.75rem;    /* 12 / 16  metadata, captions */
+  --text-sm: 0.8125rem;  /* 13 / 18  tables, dense UI */
+  --text-md: 0.875rem;   /* 14 / 20  body */
+  --text-lg: 1rem;       /* 16 / 24  section heading */
+  --text-xl: 1.25rem;    /* 20 / 28  page title on phones, dialog title */
+  --text-2xl: 1.5rem;    /* 24 / 32  page title */
+  --text-3xl: 1.75rem;   /* 28 / 36  verdict number */
+  --leading-xs: 1rem; --leading-sm: 1.125rem; --leading-md: 1.25rem; --leading-lg: 1.5rem;
+  --leading-xl: 1.75rem; --leading-2xl: 2rem; --leading-3xl: 2.25rem;
+  --weight-regular: 400; --weight-medium: 500; --weight-semibold: 600;
+
+  /* Space: 4px base */
+  --space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px; --space-5: 24px; --space-6: 32px; --space-7: 48px;
+
+  /* Shape and controls */
+  --radius: 6px; --radius-sm: 4px; --radius-pill: 99px;
+  --control-h: 32px; --control-h-sm: 28px; --tap: 44px;
+  --sidebar-w: 232px; --topbar-h: 48px; --content-max: 1280px;
+
+  /* Elevation: borders first, one shadow for overlays */
+  --shadow-overlay: 0 8px 24px light-dark(rgb(20 24 31 / 0.14), rgb(0 0 0 / 0.5)), 0 1px 2px light-dark(rgb(20 24 31 / 0.08), rgb(0 0 0 / 0.4));
+
+  /* Motion: state changes only */
+  --dur-fast: 120ms; --dur: 160ms; --dur-slow: 180ms;
+  --ease: cubic-bezier(0.16, 1, 0.3, 1);
+
+  --z-sticky: 10; --z-nav: 30; --z-overlay: 50; --z-toast: 60;
+
+  /* Aliases kept for existing screens. Prefer the names above in new code. */
+  --bg: var(--canvas); --panel: var(--surface); --ink: var(--text); --muted: var(--text-muted); --line: var(--border);
+  --heat: var(--warn); --hl: var(--highlight);
+  --display: var(--font-sans); --body: var(--font-sans); --mono: var(--font-mono);
+  --shadow: none; --shadow-lg: var(--shadow-overlay);
+}
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
+
+/* Touch: 44px targets under 640px */
+@media (max-width: 639px) {
+  :root { --control-h: 44px; --control-h-sm: 44px; }
+}
