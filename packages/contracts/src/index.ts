@@ -50,6 +50,7 @@ export type {
 } from "../gen/ts/qa.js";
 export type { ChatMode, ChatTurnRequest, ChatTurnAccepted, ChatTurnForward, ReportDigest, ChatMessage, ChatSession } from "../gen/ts/chat.js";
 export type { Stage, StageChangeRequest, StageState, PrototypeSpec, BuildPlan, LaunchBundle } from "../gen/ts/stages.js";
+export type { IdeaDigestRequest, IdeaDigest, IdeaUpdate } from "../gen/ts/ideas.js";
 export type {
   Fact as ProfileFact,
   FactProps as ProfileFactProps,

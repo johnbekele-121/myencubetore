@@ -115,3 +115,29 @@ describe("privacy", () => {
     }
   });
 });
+
+describe("ideas schema", () => {
+  const digest = { title: "Inpost kind of service in Ethiopia", summary: "A parcel locker network for online shoppers in Ethiopia." };
+  it("accepts valid digest request, digest and update", () => {
+    expect(check(schemas.ideas, "IdeaDigestRequest", { raw: "create inpost kide of service in ethiopia" })).toBe(true);
+    expect(check(schemas.ideas, "IdeaDigest", digest)).toBe(true);
+    expect(check(schemas.ideas, "IdeaUpdate", { title: "New name" })).toBe(true);
+    expect(check(schemas.ideas, "IdeaUpdate", { summary: digest.summary })).toBe(true);
+  });
+  it("round-trips through JSON", () => {
+    expect(check(schemas.ideas, "IdeaDigest", JSON.parse(JSON.stringify(digest)))).toBe(true);
+  });
+  it("rejects too-long title, short raw, extra properties, empty update", () => {
+    expect(check(schemas.ideas, "IdeaDigest", { ...digest, title: "x".repeat(81) })).toBe(false);
+    expect(check(schemas.ideas, "IdeaDigest", { ...digest, summary: "x".repeat(281) })).toBe(false);
+    expect(check(schemas.ideas, "IdeaDigest", { title: "ab", summary: digest.summary })).toBe(false);
+    expect(check(schemas.ideas, "IdeaDigest", { title: digest.title })).toBe(false);
+    expect(check(schemas.ideas, "IdeaDigest", { ...digest, extra: 1 })).toBe(false);
+    expect(check(schemas.ideas, "IdeaDigestRequest", { raw: "short" })).toBe(false);
+    expect(check(schemas.ideas, "IdeaDigestRequest", { raw: "x".repeat(4001) })).toBe(false);
+    expect(check(schemas.ideas, "IdeaDigestRequest", { raw: "long enough text", extra: 1 })).toBe(false);
+    expect(check(schemas.ideas, "IdeaUpdate", {})).toBe(false);
+    expect(check(schemas.ideas, "IdeaUpdate", { title: "x".repeat(81) })).toBe(false);
+    expect(check(schemas.ideas, "IdeaUpdate", { title: "Fine", extra: 1 })).toBe(false);
+  });
+});
