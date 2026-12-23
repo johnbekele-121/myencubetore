@@ -33,3 +33,15 @@ The remaining P2 items stay in the three reports; WP8 re-runs all three audits a
 ## Direction (input to WP1)
 
 From the critique: a quiet, dense operator tool. One type family with a fixed scale, cool neutral ramp with one desaturated accent, status colours reserved for verdicts and grounding, small radius, borders over shadows, compact 32 px controls (44 px touch targets on small screens), tables for data, one icon set, motion only for state changes. Target IA: a sidebar with an idea switcher and per-idea pages, a slim top bar with breadcrumbs and run status, a page header on every screen, chat as a docked side panel on desktop and a sheet on phones.
+
+## Re-check after the overhaul (WP8)
+
+The three audits were re-run on `main` after WP4–WP8b ([recheck/](recheck/)), and every remaining P1 was then fixed in WP8c (#48).
+
+| Report | Original | Open at re-check | After WP8c (#48) |
+|---|---|---|---|
+| [recheck/design-critique.md](recheck/design-critique.md) | 36 findings | 22 closed, 12 partly closed, 2 not verifiable; new: 0 P0, 4 P1, 14 P2 | 4 new P1 closed (stat strip gap, workspace and provider tables on narrow screens, save bar overlap) |
+| [recheck/interface-guidelines.md](recheck/interface-guidelines.md) | 0 P0, 10 P1, 57 P2 | 2 P1 (no leave guard in stage editors), 39 P2; new: 3 P2 | P1 closed; focus-ring, live-region, toast and label-in-name P2s closed |
+| [recheck/react-state.md](recheck/react-state.md) | 2 P0, 9 P1, 16 P2 | 0 P0, 1 P1 (chat effect machine), 11 P2; new: 2 P1, 8 P2 | P1s closed (chat lifecycle in a reducer, score editor keeps its base version, run watcher polls instead of giving up) |
+
+Items 1–15 in the ranked backlog above are closed. The remaining P2 items are listed in [docs/delivery/progress/phase-6.md](../../delivery/progress/phase-6.md) under "Deferred".
