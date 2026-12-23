@@ -208,12 +208,12 @@ describe("build plan", () => {
   it("renders phases, stack, staffing and the finance block verbatim", async () => {
     setup("plan", { [`GET ${base}/stage`]: state({ stage: "plan" }), [`GET ${base}/plan`]: plan() });
     const fin = await screen.findByRole("region", { name: "Finance engine output" });
-    expect(within(fin).getByText("runwayMonths")).toBeInTheDocument();
+    expect(within(fin).getByText("Runway (months)")).toBeInTheDocument();
     expect(within(fin).getByText("14.5")).toBeInTheDocument(); // JSON number as stored, no formatting
     expect(within(fin).getByText("1200.00")).toBeInTheDocument();
     expect(within(fin).getByText('{"a":1}')).toBeInTheDocument();
     expect(screen.getByText("Example phase")).toBeInTheDocument();
-    expect(screen.getByText("Web: Example choice")).toBeInTheDocument();
+    expect(screen.getByText("Example choice")).toBeInTheDocument();
     expect(screen.getByText("Engineer")).toBeInTheDocument();
     expect(screen.queryByText(/newer prototype/)).not.toBeInTheDocument();
   });
@@ -296,7 +296,7 @@ describe("launch", () => {
       [`GET ${base}/launch/export`]: () => new Response("zipbytes", { headers: { "content-disposition": 'attachment; filename="example-launch.zip"', "content-type": "application/zip" } }),
     });
     expect(await screen.findByText("README.md")).toBeInTheDocument();
-    expect(screen.getByText("4096 bytes")).toBeInTheDocument();
+    expect(screen.getByText("4,096")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Download zip" }));
     await waitFor(() => expect(clicked).toEqual(["example-launch.zip"]));
     expect(revoke).not.toHaveBeenCalled();
@@ -335,10 +335,25 @@ describe("launch", () => {
 });
 
 describe("stage readiness", () => {
-  it("disables Generate until the idea reaches the stage", async () => {
+  it("explains the lock inline with a link to the report, and offers no Generate button", async () => {
     setup("prototype", { [`GET ${base}/stage`]: state({ stage: "dd" }), [`GET ${base}/prototype`]: () => err(404, "no prototype yet") });
     expect(await screen.findByText(/Generating opens once the idea reaches the Prototype stage/)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Generate prototype spec" })).toBeDisabled();
+    expect(screen.getByRole("link", { name: "Open the report" })).toHaveAttribute("href", `/ideas/${FIXTURE_IDEA_ID}/report`);
+    expect(screen.queryByRole("button", { name: "Generate prototype spec" })).not.toBeInTheDocument();
+  });
+
+  it("asks before Regenerate replaces the artefact", async () => {
+    const user = userEvent.setup();
+    const f = setup("prototype", { [`GET ${base}/stage`]: state(), [`GET ${base}/prototype`]: spec(), [`POST ${base}/prototype`]: () => spec({ version: 3 }) });
+    await user.click(await screen.findByRole("button", { name: "Regenerate" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText(/including any edits/)).toBeInTheDocument();
+    expect(f.calls.some((c) => c.method === "POST" && c.url.endsWith("/prototype"))).toBe(false);
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(f.calls.some((c) => c.method === "POST" && c.url.endsWith("/prototype"))).toBe(false);
+    await user.click(screen.getByRole("button", { name: "Regenerate" }));
+    await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Regenerate" }));
+    await waitFor(() => expect(f.calls.some((c) => c.method === "POST" && c.url.endsWith("/prototype"))).toBe(true));
   });
 });
 

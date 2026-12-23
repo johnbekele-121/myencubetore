@@ -1,14 +1,15 @@
 import { useState } from "react";
-import { Button, EmptyState, ErrorState, Spinner } from "@mye/ui";
+import { Button, EmptyState, ErrorState, Icon, PageHeader, Table, type TableColumn } from "@mye/ui";
 import type { LaunchBundle } from "@mye/contracts";
 import { api } from "../../api/client";
 import { anchorProps } from "../../anchors";
 import { useIdeaId } from "../../app/useIdeaId";
 import { useQuery } from "../../state/useQuery";
-import { Page, ProblemView, StageBar, problemOf, useAction } from "./common";
+import { ProblemView, StageHeader, StageSkeleton, problemOf, useAction } from "./common";
 
 const EXT = { zip: "zip", markdown: "md" } as const;
 export const REVOKE_AFTER_MS = 10_000;
+const BYTES = new Intl.NumberFormat("en-US");
 
 /** Save through a Blob and an object URL. The URL is revoked after a delay: revoking right after the click can cancel the download in some browsers. */
 export function saveBlob(blob: Blob, filename: string): void {
@@ -29,42 +30,45 @@ export function saveBlob(blob: Blob, filename: string): void {
   setTimeout(revoke, REVOKE_AFTER_MS);
 }
 
+type FileRow = LaunchBundle["files"][number];
+const FILE_COLUMNS: TableColumn<FileRow>[] = [
+  { id: "path", header: "File", cell: (f) => <span className="st-title">{f.path}</span>, rowHeader: true },
+  { id: "bytes", header: "Size (bytes)", cell: (f) => BYTES.format(f.bytes), numeric: true, width: "9rem" },
+];
+
 function Manifest({ ideaId }: { ideaId: string }) {
   const q = useQuery(`stages:${ideaId}:launch`, (signal) => api.stages.launch(ideaId, "zip", { signal }));
-  if (q.loading) return <Spinner label="Loading bundle" />;
+  if (q.loading) return <StageSkeleton />;
   if (q.error && !q.data) {
     const p = problemOf(q.error);
     return (
-      <div className="st-card">
-        <h2>Bundle not ready</h2>
-        <ProblemView problem={p} />
+      <div className="st-banner" data-tone="warn">
         <div>
-          <Button size="sm" onClick={q.refetch}>
-            Retry
-          </Button>
+          <h2>Bundle not ready</h2>
+          <ProblemView problem={p} />
         </div>
+        <Button size="sm" onClick={q.refetch}>
+          Retry
+        </Button>
       </div>
     );
   }
   if (!q.data) return <ErrorState title="Could not load the bundle" message="" onRetry={q.refetch} />;
   const b: LaunchBundle = q.data;
   return (
-    <section className="st-card" aria-label="Bundle files">
-      <h2>Bundle files</h2>
-      <ul className="st-list">
-        {b.files.map((f) => (
-          <li key={f.path} className="st-item">
-            <p className="st-title">{f.path}</p>
-            <p className="st-muted">{f.bytes} bytes</p>
-          </li>
-        ))}
-      </ul>
-    </section>
+    <article className="st-doc">
+      <section>
+        <h2>Bundle files</h2>
+        <Table label="Bundle files" columns={FILE_COLUMNS} rows={b.files} rowKey={(f) => f.path} empty="The bundle has no files yet." />
+      </section>
+    </article>
   );
 }
 
-function Downloads({ ideaId }: { ideaId: string }) {
+export default function LaunchPage() {
+  const ideaId = useIdeaId();
   const dl = (format: LaunchBundle["format"]) => async () => {
+    if (!ideaId) return;
     const { blob, filename } = await api.stages.download(ideaId, format);
     saveBlob(blob, filename ?? `${ideaId}.${EXT[format]}`);
   };
@@ -72,34 +76,32 @@ function Downloads({ ideaId }: { ideaId: string }) {
   const md = useAction(dl("markdown"));
   // Show the problem of whichever download ran last, so a later success clears an earlier failure.
   const [last, setLast] = useState<LaunchBundle["format"] | null>(null);
-  return (
-    <>
-      <div className="st-actions">
-        <Button variant="primary" loading={zip.pending} disabled={md.pending} onClick={() => { setLast("zip"); void zip.run(); }} {...anchorProps("btn", "export-zip")}>
-          Download zip
-        </Button>
-        <Button loading={md.pending} disabled={zip.pending} onClick={() => { setLast("markdown"); void md.run(); }} {...anchorProps("btn", "export-markdown")}>
-          Download markdown
-        </Button>
-      </div>
-      <ProblemView problem={last === "zip" ? zip.problem : last === "markdown" ? md.problem : null} />
-    </>
-  );
-}
-
-export default function LaunchPage() {
-  const ideaId = useIdeaId();
-  return (
-    <Page title="Launch">
-      {ideaId ? (
-        <>
-          <StageBar ideaId={ideaId} />
-          <Manifest ideaId={ideaId} />
-          <Downloads ideaId={ideaId} />
-        </>
-      ) : (
+  if (!ideaId)
+    return (
+      <div className="st">
+        <PageHeader title="Launch" />
         <EmptyState title="No idea selected" description="Pick an idea from the workspace." />
-      )}
-    </Page>
+      </div>
+    );
+  return (
+    <div className="st">
+      <StageHeader
+        ideaId={ideaId}
+        title="Launch"
+        description="Export the plan, prototype and report as a bundle."
+        actions={
+          <>
+            <Button variant="primary" loading={zip.pending} disabled={md.pending} onClick={() => { setLast("zip"); void zip.run(); }} {...anchorProps("btn", "export-zip")}>
+              <Icon name="download" /> Download zip
+            </Button>
+            <Button loading={md.pending} disabled={zip.pending} onClick={() => { setLast("markdown"); void md.run(); }} {...anchorProps("btn", "export-markdown")}>
+              <Icon name="download" /> Download markdown
+            </Button>
+          </>
+        }
+      />
+      <ProblemView problem={last === "zip" ? zip.problem : last === "markdown" ? md.problem : null} />
+      <Manifest key={ideaId} ideaId={ideaId} />
+    </div>
   );
 }

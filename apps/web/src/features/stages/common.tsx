@@ -1,7 +1,7 @@
 import { useCallback, useRef, useState, type InputHTMLAttributes, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import type { Stage, StageState } from "@mye/contracts";
-import { Badge, Button, ErrorState, Spinner } from "@mye/ui";
+import { Button, ErrorState, Icon, Input, PageHeader, Skeleton, StatusDot } from "@mye/ui";
 import { ApiError, api } from "../../api/client";
 import { anchorProps } from "../../anchors";
 import { onStageChanged } from "../../state/invalidate";
@@ -23,7 +23,7 @@ export function IntInput({ value, min, max, onChange, ...rest }: { value: number
   const [text, setText] = useState(String(value));
   const clamp = (raw: string) => Math.min(max, Math.max(min, Math.trunc(Number(raw)) || min));
   return (
-    <input
+    <Input
       {...rest}
       type="number"
       min={min}
@@ -80,7 +80,10 @@ export function ProblemView({ problem }: { problem: Problem | null }) {
   if (!problem) return null;
   return (
     <div className="st-err" role="alert">
-      <p>{problem.text}</p>
+      <p className="st-err-text">
+        <Icon name="alert-circle" />
+        {problem.text}
+      </p>
       {problem.lines.length ? (
         <ul>
           {problem.lines.map((l, i) => (
@@ -169,8 +172,9 @@ export function useEditGuard<T extends { version: number }>(current: number | un
 
 export function ChangedBanner({ kind, base, current, onReload }: { kind: string; base: number | null; current: number | undefined; onReload: () => void }) {
   return (
-    <div className="st-warn" role="alert">
+    <div className="st-banner" data-tone="warn" role="alert">
       <p>
+        <Icon name="alert-triangle" />
         This {kind} changed on the server since you opened the editor (version {base ?? "?"}, now {current ?? "?"}). Saving will overwrite it.
       </p>
       <Button size="sm" onClick={onReload}>
@@ -196,79 +200,106 @@ export function ArtifactBasis({ ideaId, kind, version }: { ideaId: string; kind:
     : [];
   return (
     <>
-      <p className="st-muted">{parts.length ? `Version ${v}, built from ${parts.join(" and ")}.` : `Version ${v}`}</p>
+      <p className="st-muted st-basis">{parts.length ? `Version ${v}, built from ${parts.join(" and ")}.` : `Version ${v}`}</p>
       {same && info.stale ? (
-        <p className="st-warn" role="status">
-          A newer {kind === "plan" ? "prototype or report" : "report"} exists. Regenerate to bring this up to date.
+        <p className="st-banner" data-tone="warn" role="status">
+          <Icon name="alert-triangle" />A newer {kind === "plan" ? "prototype or report" : "report"} exists. Regenerate to bring this up to date.
         </p>
       ) : null}
     </>
   );
 }
 
-/** Stage, gate and the move button. Reasons from the gate and from a 409 refusal are shown inline. */
-export function StageBar({ ideaId }: { ideaId: string }) {
-  const q = useQuery(`stages:${ideaId}:state`, (signal) => api.stages.state(ideaId, { signal }));
+export function useStageState(ideaId: string) {
+  return useQuery(`stages:${ideaId}:state`, (signal) => api.stages.state(ideaId, { signal }));
+}
+
+/**
+ * PageHeader for a stage screen: the stage and gate as status, the artefact actions, and the move button.
+ * The reasons that block the move and a refused move (409) are shown inline under the header.
+ * `moveIsPrimary` is true when the artefact exists and nothing else on the screen is the main action.
+ */
+export function StageHeader({ ideaId, title, description, actions, moveIsPrimary = false }: { ideaId: string; title: string; description: string; actions?: ReactNode; moveIsPrimary?: boolean }) {
+  const q = useStageState(ideaId);
   const state: StageState | undefined = q.data;
   const next = state ? nextStage(state.stage) : undefined;
   const move = useAction(async () => {
     if (next) await api.ideas.setStage(ideaId, next);
   }, () => refreshArtefacts(ideaId));
-  if (q.loading) return <Spinner label="Loading stage" />;
-  if (!state) return <ErrorState title="Could not load the stage" message={q.error?.message ?? ""} onRetry={q.refetch} />;
-  const { gate } = state;
+  const gate = state?.gate;
   return (
-    <section className="st-bar" aria-label="Stage">
-      <p className="st-line">
-        <Badge tone="accent">Stage: {STAGE_LABEL[state.stage]}</Badge>
-        {gate.overall !== undefined ? (
-          <span>
-            Gate: overall {gate.overall}
-            {gate.threshold !== undefined ? ` of ${gate.threshold} needed` : ""}
-          </span>
-        ) : null}
-      </p>
-      {next ? (
-        <>
-          {gate.reasons.length ? (
-            <div className="st-reasons">
-              <p>Blocking the move to {STAGE_LABEL[next]}:</p>
-              <ul>
-                {gate.reasons.map((r, i) => (
-                  <li key={i}>{r}</li>
-                ))}
-              </ul>
-            </div>
-          ) : null}
+    <>
+      <PageHeader
+        title={title}
+        description={
+          state && gate ? (
+            <span className="st-status">
+              <StatusDot tone="accent">{`Stage: ${STAGE_LABEL[state.stage]}`}</StatusDot>
+              {gate.overall !== undefined ? (
+                <StatusDot tone={gate.passed ? "good" : "warn"}>{`Gate: overall ${gate.overall}${gate.threshold !== undefined ? ` of ${gate.threshold} needed` : ""}`}</StatusDot>
+              ) : null}
+              {description}
+            </span>
+          ) : q.loading ? (
+            <Skeleton width="16rem" height="1rem" />
+          ) : (
+            description
+          )
+        }
+        actions={
+          <>
+            {actions}
+            {next ? (
+              <Button variant={moveIsPrimary && gate?.passed ? "primary" : "secondary"} loading={move.pending} onClick={() => void move.run()} {...anchorProps("btn", "move-stage")}>
+                {`Move to ${STAGE_LABEL[next]}`}
+              </Button>
+            ) : null}
+          </>
+        }
+      />
+      {!q.loading && !state ? <ErrorState title="Could not load the stage" message={q.error?.message ?? ""} onRetry={q.refetch} /> : null}
+      {state && next && gate && gate.reasons.length ? (
+        <div className="st-banner" data-tone="warn">
           <div>
-            <Button variant="primary" loading={move.pending} onClick={() => void move.run()} {...anchorProps("btn", "move-stage")}>
-              Move to {STAGE_LABEL[next]}
-            </Button>
+            <p>Blocking the move to {STAGE_LABEL[next]}:</p>
+            <ul>
+              {gate.reasons.map((r, i) => (
+                <li key={i}>{r}</li>
+              ))}
+            </ul>
           </div>
-          <ProblemView problem={move.problem} />
-        </>
-      ) : (
-        <p className="st-note">Final stage.</p>
-      )}
-    </section>
+        </div>
+      ) : null}
+      {state && !next ? <p className="st-note">Final stage.</p> : null}
+      <ProblemView problem={move.problem} />
+    </>
   );
 }
 
-export function Page({ title, children }: { title: string; children: ReactNode }) {
+/** The stage is not reached yet: say why and where to unlock it, instead of a disabled button. */
+export function LockedNotice({ ideaId, stage }: { ideaId: string; stage: Stage }) {
   return (
-    <section aria-labelledby="page-title" className="st">
-      <h1 id="page-title">{title}</h1>
-      {children}
-    </section>
+    <div className="st-locked" role="status">
+      <Icon name="lock" />
+      <div>
+        <p>Generating opens once the idea reaches the {STAGE_LABEL[stage]} stage.</p>
+        <p className="st-muted">Review the due diligence and approve it from the report to unlock this stage.</p>
+        <Link to={`/ideas/${ideaId}/report`}>Open the report</Link>
+      </div>
+    </div>
   );
 }
 
-export function Field({ label, children }: { label: string; children: ReactNode }) {
+/** Edit mode footer: stays at the bottom of the screen while the form scrolls. */
+export function SaveBar({ children }: { children: ReactNode }) {
+  return <div className="st-savebar">{children}</div>;
+}
+
+export function StageSkeleton() {
   return (
-    <label className="st-field">
-      <span>{label}</span>
-      {children}
-    </label>
+    <div className="st-doc" aria-busy="true">
+      <Skeleton lines={4} />
+    </div>
   );
 }
 

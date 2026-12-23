@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { UiAction } from "@mye/contracts";
-import { Button } from "@mye/ui";
+import { Button, Icon } from "@mye/ui";
 import { describeAction, useAnchor } from "../../../anchors";
 import { planSteps, runSteps, type ExecutorHooks, type StepStatus } from "./executor";
 
@@ -143,6 +143,10 @@ export function ConfirmCard({ action, onAnswer }: { action: UiAction; onAnswer(a
         }
       }}
     >
+      <p className="chat-confirm-title">
+        <Icon name="alert-triangle" />
+        Confirmation needed
+      </p>
       <p id="chat-confirm-text">
         <b>The navigator wants to: {describeAction(action)}</b>
       </p>

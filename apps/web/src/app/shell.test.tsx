@@ -189,7 +189,7 @@ describe("shell", () => {
       stubMedia(WIDE);
       const { user, toggle } = await openChat();
       const panel = await screen.findByTestId("chat-panel");
-      expect(panel).toHaveTextContent("example-idea");
+      expect(panel).toHaveTextContent("A marketplace for renting spare studio time");
       expect(toggle).toHaveAttribute("aria-expanded", "true");
       await user.click(screen.getByRole("button", { name: "Close chat" }));
       expect(document.getElementById("chat-dock")).toHaveAttribute("hidden");
