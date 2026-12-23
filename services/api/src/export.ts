@@ -15,6 +15,9 @@ export interface BundleInput {
   report: Report;
   overall: number;
   passesGate: boolean;
+  verdict?: string;
+  assessed?: number;
+  total?: number;
   prototype: PrototypeSpec;
   plan: BuildPlan;
   /** Versions the stored prototype and plan were generated from, and the latest versions now. */
@@ -110,7 +113,7 @@ function grounding(r: Report, f: Report["findings"][number]): string {
 
 function reportDoc(i: BundleInput): string {
   const r = i.report;
-  const dims = r.dimensions.map((d) => `| ${esc(d.label)} | ${esc(d.score)} | ${esc(d.weight)} | ${esc(d.owner)} |`);
+  const dims = r.dimensions.map((d) => `| ${esc(d.label)} | ${d.assessed === false ? "Not assessed" : esc(d.score)} | ${esc(d.weight)} | ${esc(d.owner)} |`);
   const findings = r.findings.map((f) => `- ${code(f.id)} (${esc(f.persona)}${f.dimension ? `, ${esc(f.dimension)}` : ""}): ${esc(f.text)}\n  - Grounding: ${grounding(r, f)}`);
   return [
     "# Due-diligence report",

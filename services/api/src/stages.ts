@@ -3,7 +3,7 @@ import addFormats from "ajv-formats";
 import type { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { schemas, type BuildPlan, type LaunchBundle, type PrototypeSpec, type Report, type StageState } from "@mye/contracts";
-import type { OverallResult, EngineClient } from "./engine.js";
+import { incompleteMessage, passesGate, type OverallOutput, type EngineClient } from "./engine.js";
 import { buildBundleFiles, concatMarkdown, manifest } from "./export.js";
 import type { QaRepo } from "./qa-repo.js";
 import type { Repo } from "./repo.js";
@@ -144,13 +144,15 @@ export function registerStageRoutes(app: Hono<StageEnv, any, any>, ctx: StageCtx
   const saved = (idea: Idea, kind: ArtifactKind) => ctx.stages?.latest(idea.id, kind) ?? null;
 
   /** Reasons the idea cannot move to `to` (empty = allowed), plus the score numbers when a report exists. */
-  async function blockers(idea: Idea, to: Stage): Promise<{ reasons: string[]; overall?: number; threshold?: number; passes?: boolean }> {
+  async function blockers(idea: Idea, to: Stage): Promise<{ reasons: string[]; overall?: number; threshold?: number; passes?: boolean; counts?: Pick<OverallOutput, "verdict" | "assessed" | "total"> }> {
     if (to === "prototype") {
       const report = await latestReport(idea);
       if (!report) return { reasons: ["no report yet"] };
-      const o: OverallResult = await ctx.engineOr502(() => engine.overall(report), true);
+      const o: OverallOutput = await ctx.engineOr502(() => engine.overall(report), true);
       const threshold = report.gate ?? DEFAULT_GATE;
-      return { reasons: o.passesGate ? [] : [`overall ${o.overall} is below the gate ${threshold}`], overall: o.overall, threshold, passes: o.passesGate };
+      const counts = { verdict: o.verdict, assessed: o.assessed, total: o.total };
+      const reasons = o.verdict === "incomplete" ? [incompleteMessage(o)] : passesGate(o) ? [] : [`overall ${o.overall} is below the gate ${threshold}`];
+      return { reasons, overall: o.overall, threshold, passes: passesGate(o), counts };
     }
     if (to === "plan") return { reasons: saved(idea, "prototype") ? [] : ["no saved prototype spec"] };
     if (to === "launch") return { reasons: saved(idea, "plan") ? [] : ["no saved build plan"] };
@@ -161,11 +163,13 @@ export function registerStageRoutes(app: Hono<StageEnv, any, any>, ctx: StageCtx
   async function stageState(idea: Idea): Promise<StageState> {
     const next = STAGES[STAGES.indexOf(idea.stage) + 1];
     const b = next ? await blockers(idea, next) : { reasons: ["final stage"] };
-    let { overall, threshold } = b;
+    let { overall, threshold, counts } = b;
     if (overall === undefined) {
       const report = await latestReport(idea);
       if (report) {
-        overall = (await ctx.engineOr502(() => engine.overall(report), true)).overall;
+        const o = await ctx.engineOr502(() => engine.overall(report), true);
+        overall = o.overall;
+        counts = { verdict: o.verdict, assessed: o.assessed, total: o.total };
         threshold = report.gate ?? DEFAULT_GATE;
       }
     }
@@ -173,7 +177,7 @@ export function registerStageRoutes(app: Hono<StageEnv, any, any>, ctx: StageCtx
     return {
       ideaId: idea.id,
       stage: idea.stage,
-      gate: { ...(overall !== undefined ? { overall } : {}), ...(threshold !== undefined ? { threshold } : {}), passed: b.reasons.length === 0, reasons: b.reasons },
+      gate: { ...(overall !== undefined ? { overall } : {}), ...(threshold !== undefined ? { threshold } : {}), ...(counts ?? {}), passed: b.reasons.length === 0, reasons: b.reasons },
       ...(artifacts ? { artifacts } : {}),
     } as StageState;
   }
@@ -211,7 +215,7 @@ export function registerStageRoutes(app: Hono<StageEnv, any, any>, ctx: StageCtx
     const b = await blockers(idea, to);
     if (b.reasons.length) {
       // gate refusals keep the fields the web app reads (overall, gate as a number, reason)
-      const gateFields = to === "prototype" && b.overall !== undefined ? { ok: false, overall: b.overall, gate: b.threshold, reason: "below gate" } : {};
+      const gateFields = to === "prototype" && b.overall !== undefined ? { ok: false, overall: b.overall, gate: b.threshold, reason: b.counts?.verdict === "incomplete" ? "incomplete" : "below gate", ...(b.counts ?? {}) } : {};
       return c.json({ error: b.reasons[0], violations: b.reasons, ...gateFields }, 409);
     }
     if (!(await repo.setStage(idea.userId, idea.id, to, idea.stage))) throw new HTTPException(409, { message: "the stage changed concurrently; reload and retry" });
@@ -365,7 +369,10 @@ export function registerStageRoutes(app: Hono<StageEnv, any, any>, ctx: StageCtx
       raw: idea.raw,
       report: report!,
       overall: o.overall,
-      passesGate: o.passesGate,
+      passesGate: passesGate(o),
+      verdict: o.verdict,
+      assessed: o.assessed,
+      total: o.total,
       prototype: proto!.json as unknown as PrototypeSpec,
       plan: plan!.json as unknown as BuildPlan,
       prototypeBasis: proto!.basis,

@@ -11,7 +11,7 @@ import { createServer } from "../src/server.js";
 import { InMemoryStageRepo, MAX_ARTIFACT_VERSIONS, SqliteStageRepo } from "../src/stage-repo.js";
 import { GeneratorError, httpStageGenerator, type StageGenerator } from "../src/stages.js";
 import { zip } from "../src/zip.js";
-import { fakeEngine, report1 } from "./fixtures.js";
+import { fakeEngine, report1, seedReport } from "./fixtures.js";
 
 const TOKEN = "fake-token-0000000000000000000000000000";
 const H = { authorization: `Bearer ${TOKEN}`, "x-mye-user": "u1", "content-type": "application/json" };
@@ -74,8 +74,7 @@ async function setup(report: Report = high(report1), withQa = true) {
   gen = new FakeGenerator();
   app = createApp({ repo, engine: fakeEngine, internalToken: TOKEN, newId: () => "shiftplate", ...(withQa ? { qa } : {}), stages, generator: gen, now: () => new Date(TS) });
   await post("/ideas", { raw: "Hospital canteen surplus for night-shift staff" });
-  const res = await post("/reports/shiftplate/versions", report);
-  if (res.status !== 201) throw new Error(`setup report rejected: ${await res.text()}`);
+  await seedReport(repo, "u1", report);
 }
 const moveTo = (stage: "prototype" | "plan" | "launch") => repo.setStage("u1", "shiftplate", stage);
 
@@ -107,6 +106,23 @@ describe("stage state and transitions", () => {
     expect(b).toMatchObject({ reason: "below gate", gate: 6.5 });
     expect(typeof b.overall).toBe("number");
     expect(b.violations[0]).toMatch(/below the gate/);
+  });
+
+  it("refuses dd -> prototype when too few dimensions were assessed, and says so in the state", async () => {
+    const r = high(report1);
+    await setup({ ...r, dimensions: r.dimensions.map((d) => ({ ...d, assessed: false })) });
+    const s = await json<StageState & { gate: { verdict: string; assessed: number; total: number } }>(await call("/ideas/shiftplate/stage"));
+    expect(s.gate).toMatchObject({ passed: false, verdict: "incomplete", assessed: 0, total: 2 });
+    expect(s.gate.reasons).toEqual(["Report incomplete: 0 of 2 dimensions assessed. Re-run due diligence."]);
+    const res = await post("/ideas/shiftplate/stage", { to: "prototype" });
+    expect(res.status).toBe(409);
+    expect(await json<{ error: string; reason: string }>(res)).toMatchObject({ error: "Report incomplete: 0 of 2 dimensions assessed. Re-run due diligence.", reason: "incomplete" });
+    expect((await repo.getIdea("u1", "shiftplate"))!.stage).toBe("dd");
+  });
+
+  it("GET carries verdict, assessed and total on a passing report", async () => {
+    const s = await json<{ gate: Record<string, unknown> }>(await call("/ideas/shiftplate/stage"));
+    expect(s.gate).toMatchObject({ passed: true, verdict: "go", assessed: 2, total: 2 });
   });
 
   it("walks dd -> prototype -> plan -> launch, each step needing its artefact", async () => {
@@ -639,7 +655,7 @@ describe("stage repo and wiring", () => {
     const hdr = { ...H, host: "127.0.0.1:4500" };
     const call2 = (m: string, p: string, b?: unknown) => server.app.request(p, { method: m, headers: hdr, ...(b ? { body: JSON.stringify(b) } : {}) });
     await call2("POST", "/v1/ideas", { raw: "Hospital canteen surplus for night-shift staff", id: "shiftplate" });
-    await call2("POST", "/v1/reports/shiftplate/versions", high(report1));
+    await seedReport(repo, "u1", high(report1));
     expect((await call2("POST", "/v1/ideas/shiftplate/stage", { to: "prototype" })).status).toBe(200);
     expect((await call2("POST", "/v1/ideas/shiftplate/prototype")).status).toBe(201);
     expect((await call2("POST", "/v1/ideas/shiftplate/stage", { to: "plan" })).status).toBe(200);

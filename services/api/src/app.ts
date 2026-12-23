@@ -4,7 +4,7 @@ import type { AnswerRecord, AnswerVerdict, Question, QuestionList, Report, Repor
 import { API_SEQ_BASE, Sequencer, type Publisher } from "@mye/events";
 import { EvaluatorError, type AnswerEvaluator } from "./answers.js";
 import { diffReports } from "./diff.js";
-import { EngineError, type EngineClient } from "./engine.js";
+import { EngineError, passesGate, type EngineClient } from "./engine.js";
 import { groundingViolations } from "./grounding.js";
 import { isInternal, LOCAL_USER_ID } from "./auth.js";
 import { founderViolations, ownershipViolations } from "./ownership.js";
@@ -182,7 +182,10 @@ export function createApp(deps: ApiDeps) {
       ...(idea.summary ? { summary: idea.summary } : {}),
       report: stored.report,
       overall: o.overall,
-      passesGate: o.passesGate,
+      passesGate: passesGate(o),
+      verdict: o.verdict,
+      assessed: o.assessed,
+      total: o.total,
       gate: stored.report.gate ?? DEFAULT_GATE,
       questions: deps.qa?.listQuestions(idea.id) ?? [],
     });
@@ -224,7 +227,8 @@ export function createApp(deps: ApiDeps) {
     if (idea.currentVersion !== 0) throw new HTTPException(409, { message: "report already initialised; send a patch" });
     const checked = checkReport(await readJson(c));
     if (!checked.ok) throw new Rejection(400, "invalid report", checked.violations);
-    const report: Report = checked.value;
+    // every dimension starts unassessed; a persona or the founder setting a score marks it assessed
+    const report: Report = { ...checked.value, dimensions: checked.value.dimensions.map((d) => ({ ...d, assessed: false })) };
     if (report.ideaId !== idea.id || report.version !== 1) throw new HTTPException(400, { message: "expected version 1 of this idea" });
     const { overall } = await engineOr502(() => deps.engine.overall(report));
     await appendOr409(idea, { report, summary: { version: 1, author: "system:pipeline", reason: "Initial report", overall, createdAt: now().toISOString() } });
