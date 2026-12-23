@@ -1,19 +1,4 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-
-function useNarrow(): boolean {
-  const q = "(max-width: 639px)";
-  const get = () => typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia(q).matches;
-  const [narrow, setNarrow] = useState(get);
-  useEffect(() => {
-    if (typeof window.matchMedia !== "function") return;
-    const m = window.matchMedia(q);
-    const on = () => setNarrow(m.matches);
-    m.addEventListener("change", on);
-    return () => m.removeEventListener("change", on);
-  }, []);
-  return narrow;
-}
-
 import type { Finding } from "@mye/contracts";
 import { Button, EmptyState, ErrorState, PageHeader, Skeleton, StatusDot, Table, type TableColumn } from "@mye/ui";
 import { api, type PersonaCard, type ReportDiff, type VersionSummary } from "../../api/client";
@@ -22,7 +7,7 @@ import { useIdeaId } from "../../app/useIdeaId";
 import { useSetUrlParams, useUrlParam } from "../../state/useUrlState";
 import { useQuery } from "../../state/useQuery";
 import { fmt } from "../report/parts";
-import { exactTime, relativeTime } from "./format";
+import { exactTime, relativeTime } from "../../lib/time";
 import "./versions.css";
 
 function authorName(author: string, cards: PersonaCard[]): string {
@@ -132,7 +117,6 @@ function VersionsView({ ideaId, versions, cards }: { ideaId: string; versions: V
   const from = Math.min(...selection);
   const to = Math.max(...selection);
   const canCompare = selection.length === 2 && from !== to;
-  const toggle = (v: number) => setPicked(selection.includes(v) ? selection.filter((n) => n !== v) : [...selection.slice(-1), v]);
   // a new latest version resets the picks and the shown diff (the compare defaults follow the list)
   const seenLatest = useRef(latest.version);
   useEffect(() => {
@@ -144,24 +128,12 @@ function VersionsView({ ideaId, versions, cards }: { ideaId: string; versions: V
   const diff = useQuery<ReportDiff>(asked ? `report:${ideaId}:diff:${asked.from}:${asked.to}` : null, (signal) => api.reports.diff(ideaId, (asked as { from: number }).from, (asked as { to: number }).to, { signal }));
 
   const columns: TableColumn<VersionSummary>[] = [
-    {
-      id: "pick",
-      header: <span className="vs-sub">Compare</span>,
-      width: "5rem",
-      cell: (v) => (
-        <label className="vs-check">
-          <input type="checkbox" checked={selection.includes(v.version)} onChange={() => toggle(v.version)} aria-label={`Select version ${v.version} to compare`} />
-        </label>
-      ),
-    },
     { id: "version", header: "Version", rowHeader: true, width: "6rem", cell: (v) => `Version ${v.version}` },
     { id: "when", header: "When", cell: (v) => <span title={exactTime(v.createdAt)}>{relativeTime(v.createdAt)}</span> },
     { id: "author", header: "Author", cell: (v) => authorName(v.author, cards) },
     { id: "what", header: "What changed", cell: (v) => <span className="vs-text">{v.reason}</span> },
     { id: "overall", header: "Overall", numeric: true, cell: (v) => fmt(v.overall) },
   ];
-  const selected = (v: VersionSummary) => selection.includes(v.version);
-  const narrow = useNarrow();
 
   return (
     <>
@@ -174,27 +146,20 @@ function VersionsView({ ideaId, versions, cards }: { ideaId: string; versions: V
           </Button>
         }
       />
-      {narrow ? (
-        <ul className="vs-list" aria-label="Versions">
-          {[...sorted].reverse().map((v) => (
-            <li key={v.version} className="vs-item" data-selected={selected(v) ? "true" : undefined}>
-              <label className="vs-check">
-                <input type="checkbox" checked={selected(v)} onChange={() => toggle(v.version)} aria-label={`Select version ${v.version} to compare`} />
-              </label>
-              <div className="vs-item-body">
-                <p className="vs-item-head">
-                  <b>Version {v.version}</b> <span title={exactTime(v.createdAt)}>{relativeTime(v.createdAt)}</span>
-                  <span className="vs-item-score">{fmt(v.overall)}</span>
-                </p>
-                <p className="vs-sub">{authorName(v.author, cards)}</p>
-                <p className="vs-text">{v.reason}</p>
-              </div>
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <Table columns={columns} rows={[...sorted].reverse()} rowKey={(v) => String(v.version)} label="Versions" isSelected={selected} />
-      )}
+      <Table
+        columns={columns}
+        rows={[...sorted].reverse()}
+        rowKey={(v) => String(v.version)}
+        label="Versions"
+        stack
+        selection={{
+          selected: selection.map(String),
+          // at most two versions: a third pick replaces the oldest
+          onChange: (keys) => setPicked(keys.map(Number).slice(-2)),
+          rowLabel: (v) => `Select version ${v.version} to compare`,
+          header: <span className="vs-sub">Compare</span>,
+        }}
+      />
       {asked && diff.loading ? <Skeleton lines={4} /> : null}
       {asked && diff.error && !diff.data ? <ErrorState title="Could not load the diff" message={diff.error.message} onRetry={diff.refetch} /> : null}
       {asked && diff.data ? <DiffView diff={diff.data} cards={cards} /> : null}

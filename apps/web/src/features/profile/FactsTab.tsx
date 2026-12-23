@@ -47,13 +47,6 @@ export function FactsTab({ api }: { api: Api }) {
 
   const counts = { pending: all.filter((f) => f.status === "pending").length, confirmed: all.filter((f) => f.status === "confirmed").length };
   const chosen = all.filter((f) => selected.has(f.id) && f.status === "pending");
-  const toggle = (id: string, on: boolean) =>
-    setSelected((s) => {
-      const n = new Set(s);
-      if (on) n.add(id);
-      else n.delete(id);
-      return n;
-    });
   const resetPage = () => setPage(1);
 
   async function run(ids: string[], fn: (id: string) => Promise<unknown>, done: string) {
@@ -98,31 +91,6 @@ export function FactsTab({ api }: { api: Api }) {
   if (!facts.data) return <ErrorState title="Could not load facts" message={profileProblem(facts.error).detail} onRetry={facts.refetch} />;
 
   const columns: TableColumn<ProfileFact>[] = [
-    {
-      id: "pick",
-      width: "3rem",
-      header: (
-        <label className="pf-check">
-          <input
-            type="checkbox"
-            aria-label="Select all pending facts on this page"
-            disabled={pendingVisible.length === 0}
-            checked={pendingVisible.length > 0 && pendingVisible.every((f) => selected.has(f.id))}
-            onChange={(e) => setSelected((s) => {
-              const n = new Set(s);
-              for (const f of pendingVisible) e.target.checked ? n.add(f.id) : n.delete(f.id);
-              return n;
-            })}
-          />
-        </label>
-      ),
-      cell: (f) =>
-        f.status === "pending" ? (
-          <label className="pf-check">
-            <input type="checkbox" checked={selected.has(f.id)} onChange={(e) => toggle(f.id, e.target.checked)} aria-label={`Select for merge: ${f.text}`} />
-          </label>
-        ) : null,
-    },
     {
       id: "text",
       header: "Fact",
@@ -222,7 +190,13 @@ export function FactsTab({ api }: { api: Api }) {
             rows={visible}
             rowKey={(f) => f.id}
             label="Facts"
-            isSelected={(f) => selected.has(f.id)}
+            selection={{
+              selected,
+              onChange: (keys) => setSelected(new Set(keys)),
+              rowLabel: (f) => `Select for merge: ${f.text}`,
+              selectAllLabel: "Select all pending facts on this page",
+              isDisabled: (f) => f.status !== "pending",
+            }}
             empty={filtering ? "No facts match these filters." : "No facts."}
           />
           <Pager page={current} pages={pages} total={filtered.length} from={from} to={Math.min(filtered.length, current * PAGE_SIZE)} onPage={setPage} label="Facts pages" />

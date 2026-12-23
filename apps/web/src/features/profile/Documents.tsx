@@ -6,7 +6,7 @@ import { dropQuery, invalidate, invalidatePrefix, useQuery } from "../../state/u
 import { KEYS, ProblemView } from "./common";
 import { profileProblem } from "./errors";
 import { droppedSummary } from "./dropped";
-import { exactTime, relativeTime } from "../versions/format";
+import { exactTime, relativeTime } from "../../lib/time";
 
 export const POLL_MS = 1500;
 

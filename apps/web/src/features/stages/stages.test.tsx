@@ -288,10 +288,20 @@ describe("launch", () => {
     vi.restoreAllMocks();
   });
 
+  it("does not fetch the bundle before the launch stage; shows the locked notice", async () => {
+    const f = setup("launch", {
+      [`GET ${base}/stage`]: state({ stage: "plan" }, { passed: true, reasons: [] }),
+      [`GET ${base}/launch`]: manifest,
+    });
+    expect(await screen.findByText(/Exporting opens once the idea reaches the Launch stage/)).toBeInTheDocument();
+    expect(f.calls.some((c) => c.url.startsWith(`${base}/launch`))).toBe(false);
+    expect(screen.getByRole("button", { name: /Download zip/ })).toBeDisabled();
+  });
+
   it("lists the manifest and downloads zip with the server filename, revoking the URL", async () => {
     const user = userEvent.setup();
     const f = setup("launch", {
-      [`GET ${base}/stage`]: state({ stage: "plan" }),
+      [`GET ${base}/stage`]: state({ stage: "launch" }),
       [`GET ${base}/launch`]: manifest,
       [`GET ${base}/launch/export`]: () => new Response("zipbytes", { headers: { "content-disposition": 'attachment; filename="example-launch.zip"', "content-type": "application/zip" } }),
     });
@@ -309,7 +319,7 @@ describe("launch", () => {
   it("downloads markdown and falls back to <idea>.md", async () => {
     const user = userEvent.setup();
     const f = setup("launch", {
-      [`GET ${base}/stage`]: state({ stage: "plan" }),
+      [`GET ${base}/stage`]: state({ stage: "launch" }),
       [`GET ${base}/launch`]: manifest,
       [`GET ${base}/launch/export`]: () => new Response("# md"),
     });
@@ -323,7 +333,7 @@ describe("launch", () => {
   it("shows why the bundle is not ready and download errors", async () => {
     const user = userEvent.setup();
     setup("launch", {
-      [`GET ${base}/stage`]: state(),
+      [`GET ${base}/stage`]: state({ stage: "launch" }),
       [`GET ${base}/launch`]: () => err(409, "launch bundle is not ready", { violations: ["no saved build plan"] }),
       [`GET ${base}/launch/export`]: () => err(409, "launch bundle is not ready", { violations: ["no saved build plan"] }),
     });

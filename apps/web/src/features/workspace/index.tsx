@@ -10,7 +10,7 @@ import { trackRun } from "../../state/runWatcher";
 import { useDraft } from "../../state/useDraft";
 import { invalidate, useQuery } from "../../state/useQuery";
 import { COUNTRIES, countryName } from "./countries";
-import { exactTime, relativeTime } from "./time";
+import { exactTime, relativeTime } from "../../lib/time";
 import "./workspace.css";
 
 export { IDEAS_KEY };

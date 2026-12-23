@@ -112,19 +112,13 @@ describe("Versions", () => {
   });
 });
 
-describe("Versions on a phone", () => {
-  it("stacks each version as a list item with the full summary", async () => {
-    const mm = (q: string) => ({ matches: true, media: q, addEventListener() {}, removeEventListener() {} }) as unknown as MediaQueryList;
-    window.matchMedia = mm as typeof window.matchMedia;
-    try {
-      setup({ [`GET ${base}/versions`]: makeVersions() });
-      const list = await screen.findByRole("list", { name: "Versions" });
-      expect(list).toHaveTextContent("Example reason: marked an assumption as passed");
-      expect(list).toHaveTextContent("You");
-      expect(screen.getByLabelText("Select version 2 to compare")).toBeChecked();
-    } finally {
-      // @ts-expect-error restore jsdom default (no matchMedia)
-      delete window.matchMedia;
-    }
+describe("Versions as cards on a phone", () => {
+  it("labels each cell for the stacked layout and keeps the data once", async () => {
+    setup({ [`GET ${base}/versions`]: makeVersions() });
+    const table = await screen.findByRole("table");
+    expect(table).toHaveAttribute("data-stack", "true");
+    expect(screen.getAllByText("Example reason: marked an assumption as passed")).toHaveLength(1);
+    expect(table.querySelector('td[data-label="What changed"]')).not.toBeNull();
+    expect(screen.getByLabelText("Select version 2 to compare")).toBeChecked();
   });
 });

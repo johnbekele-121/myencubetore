@@ -23,7 +23,8 @@ import { useIdeaId } from "../../app/useIdeaId";
 import { keys, onStageChanged } from "../../state/invalidate";
 import { useQuery } from "../../state/useQuery";
 import { useUrlParam } from "../../state/useUrlState";
-import { countGrounding, ideaTitle, relativeTime } from "./format";
+import { countGrounding, ideaTitle } from "./format";
+import { relativeTime } from "../../lib/time";
 import { previewOverall } from "./engine";
 import { fmt, indexFindings, slug } from "./parts";
 import { ScoreEditor, type Engine } from "./ScoreEditor";
@@ -182,7 +183,7 @@ function ReportView({ ideaId, idea, stored }: { ideaId: string; idea: Idea | und
       header: "Dimension",
       rowHeader: true,
       cell: ({ dim }) => (
-        <div className="rp-dimcell" {...anchorProps("dim", dim.key)}>
+        <div className="rp-dimcell">
           <button type="button" className="rp-link rp-dimname" onClick={() => setTab(slug(dim.label))} aria-label={`Show findings for ${dim.label}`}>
             {dim.label}
           </button>
@@ -340,6 +341,7 @@ function ReportView({ ideaId, idea, stored }: { ideaId: string; idea: Idea | und
             columns={dimColumns}
             rows={rows}
             rowKey={(r) => r.dim.key}
+            rowProps={(r) => ({ anchor: anchorProps("dim", r.dim.key)["data-anchor"] })}
             isSelected={(r) => slug(r.dim.label) === tab}
             empty="No dimensions scored yet."
           />
