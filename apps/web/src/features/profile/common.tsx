@@ -1,5 +1,5 @@
 import { Link } from "react-router-dom";
-import { Badge, ErrorState } from "@mye/ui";
+import { Badge, Button, ErrorState } from "@mye/ui";
 import type { ProfileTier } from "../../api/client";
 import { profileProblem } from "./errors";
 
@@ -52,3 +52,30 @@ export const KEYS = {
   coverage: (idea: string, market: string, funding: string) => `profile:coverage:${idea}:${market}:${funding}`,
   context: (idea: string | undefined, market: string, funding: string) => `profile:context:${idea ?? "-"}:${market}:${funding}`,
 };
+
+export const PAGE_SIZE = 50;
+
+/** Previous/next controls under a long table. Renders nothing when everything fits on one page. */
+export function Pager({ page, pages, total, from, to, onPage, label }: { page: number; pages: number; total: number; from: number; to: number; onPage: (p: number) => void; label: string }) {
+  if (total === 0) return null;
+  return (
+    <nav className="pf-pager" aria-label={label}>
+      <span className="pf-muted" aria-live="polite">
+        Showing {from}–{to} of {total}
+      </span>
+      {pages > 1 ? (
+        <span className="pf-pager-btns">
+          <Button size="sm" disabled={page <= 1} onClick={() => onPage(page - 1)}>
+            Previous
+          </Button>
+          <span className="pf-muted">
+            Page {page} of {pages}
+          </span>
+          <Button size="sm" disabled={page >= pages} onClick={() => onPage(page + 1)}>
+            Next
+          </Button>
+        </span>
+      ) : null}
+    </nav>
+  );
+}

@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import type { AnswerVerdict, Question } from "@mye/contracts";
-import { Avatar, Badge, Button, EmptyState, ErrorState, Spinner } from "@mye/ui";
+import { Avatar, Button, EmptyState, ErrorState, Field, PageHeader, Skeleton, StatusDot, Table, Textarea, type TableColumn } from "@mye/ui";
 import { ApiError, api, type AnswerResult, type PersonaCard } from "../../api/client";
 import { anchorProps } from "../../anchors";
 import { useIdeaId } from "../../app/useIdeaId";
@@ -32,24 +32,22 @@ function describeError(e: unknown): string {
 function VerdictView({ verdict }: { verdict: AnswerVerdict }) {
   return (
     <div className="qa-verdict">
-      <p className="qa-head">
-        <Badge tone={VERDICT_TONE[verdict.verdict]}>Verdict: {verdict.verdict}</Badge>
-      </p>
+      <StatusDot tone={VERDICT_TONE[verdict.verdict]}>Verdict: {verdict.verdict}</StatusDot>
+      <p>{verdict.summary}</p>
       <ul className="qa-checks" aria-label="Checks">
         {verdict.checks.map((c, i) => (
           <li key={i}>
-            <Badge tone={c.passed ? "good" : "crit"}>{c.passed ? "Pass" : "Fail"}</Badge>
+            <StatusDot tone={c.passed ? "good" : "crit"}>{c.passed ? "Pass" : "Fail"}</StatusDot>
             <span>{c.check}</span>
             {c.note ? <span className="qa-note">{c.note}</span> : null}
           </li>
         ))}
       </ul>
-      <p>{verdict.summary}</p>
     </div>
   );
 }
 
-function AnswerCard({ ideaId, question }: { ideaId: string; question: Question }) {
+function AnswerPanel({ ideaId, question, card }: { ideaId: string; question: Question; card: PersonaCard | undefined }) {
   const [text, setText, clearText] = useDraft(`qa:${ideaId}:${question.id}`);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -82,23 +80,34 @@ function AnswerCard({ ideaId, question }: { ideaId: string; question: Question }
 
   const stored = question.answer;
   return (
-    <li className="qa-card" {...anchorProps("qa", aid)}>
-      <div className="qa-head">
-        <Badge tone={STATUS_TONE[question.status]}>{question.status}</Badge>
-        <span className="qa-note">{question.dimension}</span>
+    <div className="qa-panel" role="region" aria-label="Question detail">
+      <div className="qa-meta">
+        <span className="qa-persona">
+          <Avatar initials={card?.initials ?? question.by.slice(0, 2).toUpperCase()} color={card?.color} />
+          {card?.name ?? question.by}
+        </span>
+        <span>{question.dimension}</span>
+        <StatusDot tone={STATUS_TONE[question.status]}>{question.status}</StatusDot>
       </div>
-      <p className="qa-question">{question.question}</p>
-      <p className="qa-why">Why: {question.why}</p>
-      <ol className="qa-rubric" aria-label="Rubric">
-        {question.rubric.map((r, i) => (
-          <li key={i}>{r}</li>
-        ))}
-      </ol>
+      <h2>{question.question}</h2>
+      <div className="qa-block">
+        <h3>Why it matters</h3>
+        <p>{question.why}</p>
+      </div>
+      <div className="qa-block">
+        <h3>A good answer covers</h3>
+        <ol className="qa-rubric" aria-label="Rubric">
+          {question.rubric.map((r, i) => (
+            <li key={i}>{r}</li>
+          ))}
+        </ol>
+      </div>
       {stored && !result ? (
-        <>
+        <div className="qa-block">
+          <h3>Your answer</h3>
           <p className="qa-answer">{stored.answer}</p>
           {stored.verdict ? <VerdictView verdict={stored.verdict} /> : null}
-        </>
+        </div>
       ) : null}
       {!readOnly ? (
         <form
@@ -108,13 +117,14 @@ function AnswerCard({ ideaId, question }: { ideaId: string; question: Question }
             void submit();
           }}
         >
-          <label htmlFor={inputId}>{question.status === "open" ? "Your answer" : "Answer again"}</label>
-          <textarea id={inputId} value={text} onChange={(e) => setText(e.target.value)} disabled={pending} aria-invalid={over || undefined} {...anchorProps("qa-input", aid)} />
+          <Field label={question.status === "open" ? "Your answer" : "Answer again"}>
+            <Textarea id={inputId} rows={6} value={text} onChange={(e) => setText(e.target.value)} disabled={pending} invalid={over} {...anchorProps("qa-input", aid)} />
+          </Field>
           <div className="qa-form-row">
             <span className="qa-count" data-over={over} aria-label="Characters used">
               {text.length}/{MAX_ANSWER}
             </span>
-            <Button type="submit" variant="primary" size="sm" loading={pending} disabled={pending || !text.trim() || over} {...anchorProps("qa-submit", aid)}>
+            <Button type="submit" variant="primary" loading={pending} disabled={pending || !text.trim() || over} {...anchorProps("qa-submit", aid)}>
               Submit answer
             </Button>
           </div>
@@ -138,35 +148,73 @@ function AnswerCard({ ideaId, question }: { ideaId: string; question: Question }
           </>
         ) : null}
       </div>
-    </li>
+    </div>
   );
 }
 
 function QaView({ ideaId, questions, cards }: { ideaId: string; questions: Question[]; cards: PersonaCard[] }) {
-  const groups = useMemo(() => {
+  const sorted = useMemo(() => {
     const order = new Map(cards.map((c, i) => [c.id as string, i]));
-    const by = new Map<string, Question[]>();
-    for (const q of questions) by.set(q.by, [...(by.get(q.by) ?? []), q]);
-    return [...by.entries()].sort(([a], [b]) => (order.get(a) ?? 999) - (order.get(b) ?? 999) || a.localeCompare(b));
+    return [...questions].sort((a, b) => (order.get(a.by) ?? 999) - (order.get(b.by) ?? 999) || a.by.localeCompare(b.by));
   }, [questions, cards]);
+  const [chosen, setChosen] = useState<string | null>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const current = sorted.find((q) => q.id === chosen) ?? sorted.find((q) => q.status === "open") ?? (sorted[0] as Question);
+  const count = (s: Question["status"]) => questions.filter((q) => q.status === s).length;
+  const rejected = count("rejected");
+  const persona = (id: string) => cards.find((c) => c.id === id);
+  const columns: TableColumn<Question>[] = [
+    {
+      id: "by",
+      header: "Asked by",
+      width: "11rem",
+      cell: (q) => (
+        <span className="qa-persona">
+          <Avatar initials={persona(q.by)?.initials ?? q.by.slice(0, 2).toUpperCase()} color={persona(q.by)?.color} />
+          {persona(q.by)?.name ?? q.by}
+        </span>
+      ),
+    },
+    { id: "dim", header: "Dimension", width: "8rem", cell: (q) => q.dimension },
+    { id: "status", header: "Status", width: "8rem", cell: (q) => <StatusDot tone={STATUS_TONE[q.status]}>{q.status}</StatusDot> },
+    {
+      id: "q",
+      header: "Question",
+      rowHeader: true,
+      cell: (q) => (
+        <button
+          type="button"
+          className="qa-pick"
+          aria-pressed={q.id === current.id}
+          onClick={() => {
+            setChosen(q.id);
+            panelRef.current?.scrollIntoView?.({ block: "nearest" });
+          }}
+          {...anchorProps("qa", anchorId(q.id))}
+        >
+          {q.question}
+        </button>
+      ),
+    },
+  ];
   return (
     <>
-      {groups.map(([persona, qs]) => {
-        const card = cards.find((c) => c.id === persona);
-        return (
-          <section key={persona} className="qa-group" aria-label={`Questions from ${card?.name ?? persona}`}>
-            <div className="qa-group-head">
-              <Avatar initials={card?.initials ?? persona.slice(0, 2).toUpperCase()} color={card?.color} />
-              <h2>{card?.name ?? persona}</h2>
-            </div>
-            <ul className="qa-list">
-              {qs.map((q) => (
-                <AnswerCard key={q.id} ideaId={ideaId} question={q} />
-              ))}
-            </ul>
-          </section>
-        );
-      })}
+      <PageHeader title="Q&A" description={`${count("open")} open, ${count("answered")} answered, ${count("accepted")} accepted${rejected ? `, ${rejected} rejected` : ""}. Pick a question to answer it.`} />
+      <div className="qa-split">
+        <Table columns={columns} rows={sorted} rowKey={(q) => q.id} label="Questions" isSelected={(q) => q.id === current.id} />
+        <div ref={panelRef}>
+          <AnswerPanel key={current.id} ideaId={ideaId} question={current} card={persona(current.by)} />
+        </div>
+      </div>
+    </>
+  );
+}
+
+function Plain({ children }: { children: React.ReactNode }) {
+  return (
+    <>
+      <PageHeader title="Q&A" description="Questions the personas want you to answer." />
+      {children}
     </>
   );
 }
@@ -175,17 +223,16 @@ function QaBody() {
   const ideaId = useIdeaId();
   const q = useQuery(ideaId ? `questions:${ideaId}` : null, (signal) => api.qa.questions(ideaId as string, { signal }));
   const personas = useQuery("personas", (signal) => api.personas.list({ signal }));
-  if (!ideaId) return <EmptyState title="No idea selected" description="Pick an idea from the workspace." />;
-  if (q.loading) return <Spinner label="Loading questions" />;
-  if (q.error && !q.data) return <ErrorState title="Could not load questions" message={q.error.message} onRetry={q.refetch} />;
-  if (!q.data || q.data.questions.length === 0) return <EmptyState title="No questions yet" description="Questions appear after a run, when personas want to grill you." />;
+  if (!ideaId) return <Plain><EmptyState title="No idea selected" description="Pick an idea from the workspace." /></Plain>;
+  if (q.loading) return <Plain><Skeleton lines={5} /></Plain>;
+  if (q.error && !q.data) return <Plain><ErrorState title="Could not load questions" message={q.error.message} onRetry={q.refetch} /></Plain>;
+  if (!q.data || q.data.questions.length === 0) return <Plain><EmptyState title="No questions yet" description="Questions appear after a run, when personas want to grill you." /></Plain>;
   return <QaView ideaId={ideaId} questions={q.data.questions} cards={personas.data ?? []} />;
 }
 
 export default function QaPage() {
   return (
-    <section aria-labelledby="page-title" className="qa">
-      <h1 id="page-title">Q&A</h1>
+    <section aria-label="Q&A page" className="qa">
       <QaBody />
     </section>
   );

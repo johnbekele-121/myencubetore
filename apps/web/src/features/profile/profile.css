@@ -1,51 +1,47 @@
-.profile { display: grid; gap: var(--space-4); max-width: 980px; min-width: 0; }
-.profile .pf-stack { display: grid; gap: var(--space-4); min-width: 0; }
+.profile { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); min-width: 0; }
+.profile .pf-stack { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); min-width: 0; }
+.profile .pf-block { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2); min-width: 0; }
+.profile h2, .profile h3 { margin: 0; font-size: var(--text-lg); line-height: var(--leading-lg); font-weight: var(--weight-semibold); }
+.profile h4 { margin: 0; font-size: var(--text-md); font-weight: var(--weight-semibold); }
+.profile p { margin: 0; }
+.profile .pf-muted { color: var(--text-muted); font-size: var(--text-sm); }
 .profile .row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); min-width: 0; }
 .profile .row.between { justify-content: space-between; }
-.profile .muted { color: var(--muted); font-size: 13px; }
-.profile h3, .profile h4 { margin: 0 0 var(--space-2); font: 600 16px/1.3 var(--display); }
 .profile ul.plain { margin: 0; padding: 0; list-style: none; display: grid; gap: var(--space-2); }
-.profile .pf-legend li { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
-.profile .pf-fact { display: grid; grid-template-columns: auto 1fr auto; gap: var(--space-3); align-items: start; padding: var(--space-3) 0; border-top: 1px solid var(--line); min-width: 0; }
-.profile .pf-fact:first-child { border-top: 0; }
-.profile .pf-fact:not(:has(input[type="checkbox"])) { grid-template-columns: 1fr auto; }
-.profile .pf-fact-body { min-width: 0; display: grid; gap: var(--space-1); }
-.profile .pf-fact-text { margin: 0; overflow-wrap: anywhere; }
-.profile .pf-fact input[type="checkbox"] { width: 20px; height: 20px; margin-top: 2px; }
-.profile .pf-merge { border: 1px solid var(--line); border-radius: var(--radius-sm); padding: var(--space-3); margin: var(--space-3) 0; background: var(--bg); }
-.profile .result { background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius-sm); padding: var(--space-3); margin-top: var(--space-3); display: grid; gap: var(--space-1); }
-.profile .result p { margin: 0; }
-.profile .field { display: grid; gap: var(--space-1); min-width: 0; margin-bottom: var(--space-3); }
-.profile .field > label { font: 600 13px/1.3 var(--body); }
-.profile .field input, .profile .field select, .profile .field textarea { width: 100%; min-width: 0; box-sizing: border-box; padding: var(--space-2); min-height: 36px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--panel); color: var(--ink); font: 400 14px/1.4 var(--body); }
-.profile .field .hint { color: var(--muted); font-size: 12px; }
-.profile .field .hint[data-over] { color: var(--crit); }
-.profile .field .err { color: var(--crit); font-size: 13px; margin: 0; }
-.profile .grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: var(--space-2); }
-.profile .pf-svg { width: 100%; height: auto; max-height: 70vh; background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius-sm); }
-.profile .pf-edge { stroke: var(--line); stroke-width: 1.5; }
-.profile .pf-node { cursor: pointer; outline: none; }
-.profile .pf-node circle { stroke: var(--panel); stroke-width: 2; }
-.profile .pf-node text { fill: var(--ink); font: 400 11px var(--body); paint-order: stroke; stroke: var(--bg); stroke-width: 3px; }
-.profile .pf-node:focus-visible circle, .profile .pf-node[data-selected] circle { stroke: var(--focus); stroke-width: 3; }
-.profile .pf-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; }
-.profile .pf-key { font-size: 13px; gap: var(--space-3); }
-.profile .pf-scroll { overflow-x: auto; margin-bottom: var(--space-3); }
-.profile .pf-table { width: 100%; border-collapse: collapse; font-size: 14px; }
-.profile .pf-table th, .profile .pf-table td { text-align: left; padding: var(--space-2); border-bottom: 1px solid var(--line); vertical-align: top; overflow-wrap: anywhere; }
-.profile .pf-table thead th { font: 600 12px var(--body); color: var(--muted); }
-.profile .pf-table tbody th { font-weight: 500; }
-.profile .pf-big { font: 700 32px/1 var(--display); margin: 0 0 var(--space-2); }
-.profile .pf-dl { display: grid; gap: var(--space-2); margin: 0; }
-.profile .pf-dl dt { color: var(--muted); font-size: 13px; }
-.profile .pf-dl dd { margin: 0; font: 600 18px var(--display); }
-.profile .pf-pre { overflow: auto; max-height: 360px; background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius-sm); padding: var(--space-3); font: 12px var(--mono); }
+.profile .pf-text { overflow-wrap: anywhere; min-width: 12rem; display: grid; gap: 2px; }
+.profile .pf-filters { display: grid; grid-template-columns: minmax(0, 2fr) repeat(2, minmax(0, 1fr)); gap: var(--space-2); align-items: end; }
+.profile .pf-picker { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: var(--space-2); }
+.profile .pf-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
+.profile .pf-pager { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; justify-content: space-between; }
+.profile .pf-pager-btns { display: inline-flex; gap: var(--space-2); align-items: center; }
+.profile .pf-merge { border: 1px solid var(--border); border-radius: var(--radius); padding: var(--space-3); background: var(--surface); display: grid; gap: var(--space-2); }
+.profile .pf-check { display: inline-flex; align-items: center; justify-content: center; min-width: 24px; min-height: 24px; }
+.profile .pf-check input { width: 16px; height: 16px; accent-color: var(--accent); }
 .profile .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-.profile .pf-doc { display: grid; gap: var(--space-2); padding: var(--space-3) 0; border-top: 1px solid var(--line); min-width: 0; }
-.profile .pf-doc:first-child { border-top: 0; }
-.profile .pf-doc-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 240px; overflow: auto; background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius-sm); padding: var(--space-3); font: 13px/1.5 var(--body); }
-@media (max-width: 480px) {
-  .profile .pf-fact { grid-template-columns: auto 1fr; }
-  .profile .pf-fact:not(:has(input[type="checkbox"])) { grid-template-columns: 1fr; }
-  .profile .pf-fact > .row:last-child { grid-column: 1 / -1; }
+.profile .pf-result { background: var(--surface-2); border-radius: var(--radius); padding: var(--space-3); display: grid; gap: var(--space-1); }
+.profile .pf-count { font-size: var(--text-xs); color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.profile .pf-count[data-over] { color: var(--crit); }
+.profile .pf-err { color: var(--crit); font-size: var(--text-sm); }
+.profile .pf-svg { width: 100%; height: auto; max-height: 70vh; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); touch-action: none; cursor: grab; }
+.profile .pf-edge { stroke: var(--border-strong); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+.profile .pf-node { cursor: pointer; outline: none; }
+.profile .pf-node circle { stroke: var(--surface); stroke-width: 2; }
+.profile .pf-node text { fill: var(--text); font: 500 14px var(--font-sans); paint-order: stroke; stroke: var(--surface); stroke-width: 4px; stroke-linejoin: round; }
+.profile .pf-node:focus-visible circle, .profile .pf-node[data-selected] circle { stroke: var(--focus); stroke-width: 3; }
+.profile .pf-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; }
+.profile .pf-key { font-size: var(--text-sm); gap: var(--space-3); }
+.profile .pf-big { font-size: var(--text-2xl); line-height: var(--leading-2xl); font-weight: var(--weight-semibold); font-variant-numeric: tabular-nums; }
+.profile .pf-dl { display: grid; gap: var(--space-2); margin: 0; }
+.profile .pf-dl dt { color: var(--text-muted); font-size: var(--text-sm); }
+.profile .pf-dl dd { margin: 0; font-size: var(--text-lg); font-weight: var(--weight-semibold); font-variant-numeric: tabular-nums; }
+.profile .pf-pre { overflow: auto; max-height: 360px; background: var(--surface-2); border-radius: var(--radius); padding: var(--space-3); font: var(--text-xs)/1.5 var(--font-mono); }
+.profile .pf-doc-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 280px; overflow: auto; background: var(--surface-2); border-radius: var(--radius); padding: var(--space-3); font: var(--text-sm)/1.5 var(--font-sans); }
+.profile .pf-panel { border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); padding: var(--space-4); display: grid; gap: var(--space-2); min-width: 0; overflow-wrap: anywhere; }
+.profile .pf-group { display: grid; gap: var(--space-2); }
+@media (max-width: 640px) {
+  .profile .pf-filters { grid-template-columns: 1fr; }
+  .profile .pf-check { min-width: 44px; min-height: 44px; }
 }
+.profile .pf-link { all: unset; cursor: pointer; color: var(--accent); border-radius: var(--radius-sm); }
+.profile .pf-link:hover { text-decoration: underline; }
+.profile .pf-link:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }

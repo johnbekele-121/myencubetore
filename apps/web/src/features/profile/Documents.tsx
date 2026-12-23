@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from "react";
-import { Badge, Button, Card, EmptyState, ErrorState, Spinner, useToast } from "@mye/ui";
+import { Button, ConfirmDialog, EmptyState, ErrorState, Skeleton, StatusDot, Table, useToast, type TableColumn } from "@mye/ui";
 import { anchorProps } from "../../anchors";
 import type { Api, ProfileDocument, ProfileDocumentList, ProfileDocumentStatus } from "../../api/client";
 import { dropQuery, invalidate, invalidatePrefix, useQuery } from "../../state/useQuery";
 import { KEYS, ProblemView } from "./common";
 import { profileProblem } from "./errors";
 import { droppedSummary } from "./dropped";
+import { exactTime, relativeTime } from "../versions/format";
 
 export const POLL_MS = 1500;
 
@@ -19,75 +20,20 @@ export function formatWhen(iso: string): string {
 
 function DocumentText({ api, id }: { api: Api; id: string }) {
   const q = useQuery(KEYS.document(id), (signal) => api.profile.document(id, { signal }));
-  if (q.loading) return <Spinner label="Loading text" />;
+  if (q.loading) return <Skeleton lines={3} />;
   if (!q.data) return <ErrorState title="Could not load the text" message={profileProblem(q.error).detail} onRetry={q.refetch} />;
   // plain text only: React escapes it, and whitespace is preserved by CSS
-  return q.data.text ? <pre className="pf-doc-text">{q.data.text}</pre> : <p className="muted">No text was kept.</p>;
-}
-
-function DocumentRow({ api, doc, onChanged, onProblem }: { api: Api; doc: ProfileDocument; onChanged: () => void; onProblem: (e: unknown) => void }) {
-  const toast = useToast();
-  const [busy, setBusy] = useState(false);
-  const [open, setOpen] = useState(false);
-
-  async function act(fn: () => Promise<unknown>, done: string, removes = false) {
-    setBusy(true);
-    onProblem(null);
-    try {
-      await fn();
-      toast.push({ message: done, tone: "good" });
-      invalidatePrefix("profile:");
-      if (removes) dropQuery(KEYS.document(doc.id));
-      onChanged();
-    } catch (e) {
-      onProblem(e);
-      invalidate(KEYS.documents);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  const label = `${doc.source} (${formatWhen(doc.createdAt)})`;
-  return (
-    <li className="pf-doc" data-status={doc.status}>
-      <div className="row between">
-        <div className="row">
-          <strong>{doc.source}</strong>
-          <Badge tone={TONE[doc.status]} live={isActive(doc)}>
-            {doc.status}
-          </Badge>
-        </div>
-        <span className="muted">{formatWhen(doc.createdAt)}</span>
-      </div>
-      <p className="muted">
-        {doc.kept} {doc.kept === 1 ? "sentence" : "sentences"} kept. {droppedSummary(doc.dropped)}
-        {doc.status === "done" ? ` ${doc.facts} ${doc.facts === 1 ? "fact" : "facts"} proposed.` : ""}
-      </p>
-      {doc.status === "failed" ? <p className="err" role="alert">{doc.error?.message ?? "Processing failed."}</p> : null}
-      <div className="row">
-        <Button size="sm" variant="ghost" aria-expanded={open} aria-label={`${open ? "Hide" : "Show"} text: ${label}`} onClick={() => setOpen((o) => !o)} {...anchorProps("btn", "show-document", doc.id)}>
-          {open ? "Hide text" : "Show text"}
-        </Button>
-        {doc.status === "failed" ? (
-          <Button size="sm" variant="primary" disabled={busy} aria-label={`Retry: ${label}`} onClick={() => void act(() => api.profile.retryDocument(doc.id), "Retrying in the background")} {...anchorProps("btn", "retry-document", doc.id)}>
-            Retry
-          </Button>
-        ) : null}
-        {doc.status === "done" || doc.status === "failed" ? (
-          <Button size="sm" variant="ghost" disabled={busy} aria-label={`Delete: ${label}`} onClick={() => void act(() => api.profile.deleteDocument(doc.id), "Document deleted", true)} {...anchorProps("btn", "delete-document", doc.id)}>
-            Delete
-          </Button>
-        ) : null}
-      </div>
-      {open ? <DocumentText api={api} id={doc.id} /> : null}
-    </li>
-  );
+  return q.data.text ? <pre className="pf-doc-text">{q.data.text}</pre> : <p className="pf-muted">No text was kept.</p>;
 }
 
 /** Saved imports. Loaded from the server, so it survives a reload; polls while anything is queued or processing. */
 export function DocumentsSection({ api }: { api: Api }) {
+  const toast = useToast();
   const q = useQuery<ProfileDocumentList>(KEYS.documents, (signal) => api.profile.documents({ signal }));
   const [problem, setProblem] = useState<unknown>(null);
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState<ProfileDocument | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
   const docs = q.data?.documents ?? [];
   const active = docs.some(isActive);
 
@@ -122,24 +68,99 @@ export function DocumentsSection({ api }: { api: Api }) {
     if (finished) invalidate(KEYS.facts);
   }, [q.data]);
 
+  async function act(doc: ProfileDocument, fn: () => Promise<unknown>, done: string, removes = false) {
+    setBusyId(doc.id);
+    setProblem(null);
+    try {
+      await fn();
+      toast.push({ message: done, tone: "good" });
+      invalidatePrefix("profile:");
+      if (removes) {
+        dropQuery(KEYS.document(doc.id));
+        setOpenId((o) => (o === doc.id ? null : o));
+      }
+      q.refetch();
+    } catch (e) {
+      setProblem(e);
+      invalidate(KEYS.documents);
+    } finally {
+      setBusyId(null);
+      setDeleting(null);
+    }
+  }
+
+  const label = (d: ProfileDocument) => `${d.source} (${formatWhen(d.createdAt)})`;
+  const columns: TableColumn<ProfileDocument>[] = [
+    { id: "source", header: "Source", rowHeader: true, cell: (d) => d.source },
+    { id: "status", header: "Status", cell: (d) => <StatusDot tone={TONE[d.status]} pulse={isActive(d)}>{d.status}</StatusDot> },
+    { id: "when", header: "Imported", cell: (d) => <span title={formatWhen(d.createdAt)}>{relativeTime(d.createdAt)}<span className="sr-only"> {exactTime(d.createdAt)}</span></span> },
+    {
+      id: "detail",
+      header: "What happened",
+      cell: (d) => (
+        <span className="pf-text">
+          <span>
+            {d.kept} {d.kept === 1 ? "sentence" : "sentences"} kept. {droppedSummary(d.dropped)}
+            {d.status === "done" ? ` ${d.facts} ${d.facts === 1 ? "fact" : "facts"} proposed.` : ""}
+          </span>
+          {d.status === "failed" ? <span className="pf-err" role="alert">{d.error?.message ?? "Processing failed."}</span> : null}
+        </span>
+      ),
+    },
+    {
+      id: "actions",
+      header: "Actions",
+      cell: (d) => (
+        <span className="pf-actions">
+          <Button size="sm" variant="ghost" aria-expanded={openId === d.id} aria-label={`${openId === d.id ? "Hide" : "Show"} text: ${label(d)}`} onClick={() => setOpenId((o) => (o === d.id ? null : d.id))} {...anchorProps("btn", "show-document", d.id)}>
+            {openId === d.id ? "Hide text" : "Show text"}
+          </Button>
+          {d.status === "failed" ? (
+            <Button size="sm" variant="primary" disabled={busyId === d.id} aria-label={`Retry: ${label(d)}`} onClick={() => void act(d, () => api.profile.retryDocument(d.id), "Retrying in the background")} {...anchorProps("btn", "retry-document", d.id)}>
+              Retry
+            </Button>
+          ) : null}
+          {d.status === "done" || d.status === "failed" ? (
+            <Button size="sm" variant="ghost" disabled={busyId === d.id} aria-label={`Delete: ${label(d)}`} onClick={() => setDeleting(d)} {...anchorProps("btn", "delete-document", d.id)}>
+              Delete
+            </Button>
+          ) : null}
+        </span>
+      ),
+    },
+  ];
+  const opened = docs.find((d) => d.id === openId);
+
   return (
-    <Card>
+    <section className="pf-block" aria-label="Documents section">
       <h3>Documents</h3>
-      <p className="muted">Imported text is saved first and processed in the background. Only the kept sentences are stored.</p>
+      <p className="pf-muted">Imported text is saved first and processed in the background. Only the kept sentences are stored.</p>
       {problem ? <ProblemView error={problem} /> : null}
       {q.loading ? (
-        <Spinner label="Loading documents" />
+        <Skeleton lines={3} />
       ) : !q.data ? (
         <ErrorState title="Could not load documents" message={profileProblem(q.error).detail} onRetry={q.refetch} />
       ) : docs.length === 0 ? (
         <EmptyState title="No documents yet" description="Imported text appears here with its processing status." />
       ) : (
-        <ul className="plain pf-docs" aria-label="Documents">
-          {docs.map((d) => (
-            <DocumentRow key={d.id} api={api} doc={d} onChanged={q.refetch} onProblem={setProblem} />
-          ))}
-        </ul>
+        <Table columns={columns} rows={docs} rowKey={(d) => d.id} label="Documents" isSelected={(d) => d.id === openId} />
       )}
-    </Card>
+      {opened ? (
+        <div className="pf-panel" role="region" aria-label="Document text">
+          <h4>Kept text from {opened.source}</h4>
+          <DocumentText api={api} id={opened.id} />
+        </div>
+      ) : null}
+      <ConfirmDialog
+        open={deleting !== null}
+        title="Delete this document?"
+        description="The saved text is removed. Facts already extracted from it stay in your profile. This cannot be undone."
+        confirmLabel="Delete document"
+        tone="danger"
+        busy={busyId !== null}
+        onConfirm={() => deleting && void act(deleting, () => api.profile.deleteDocument(deleting.id), "Document deleted", true)}
+        onCancel={() => setDeleting(null)}
+      />
+    </section>
   );
 }
