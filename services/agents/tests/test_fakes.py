@@ -83,3 +83,17 @@ def test_offline_scripts_cover_all_personas_and_validate():
                         assert [o.op for o in patch.ops] == ["setThesis"] + ["setAssumption"] * 3
                     else:
                         assert len(patch.ops) == max(1, len(spec.owns))
+
+
+def test_fake_engine_coverage_is_shape_valid():
+    from mye_agents.fakes import fake_engine
+
+    run = fake_engine()
+    graph = {"version": 3, "nodes": [], "edges": []}
+    out = run("graph.coverage", {"graph": graph, "financeDerived": {"runwayMonths": 6}})
+    assert set(out) == {"rows", "founderFit", "agentContext"}
+    assert out["rows"] == [] and 0 <= out["founderFit"] <= 10
+    assert out["agentContext"]["graphVersion"] == 3
+    assert out["agentContext"]["financeDerived"] == {"runwayMonths": 6}
+    assert run("other.op", {}) == {"op": "other.op", "ok": True}
+    assert fake_engine({"graph.coverage": {"x": 1}})("graph.coverage", {}) == {"x": 1}

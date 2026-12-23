@@ -132,10 +132,32 @@ class FakeGraph:
         return self._graph
 
 
+def _fake_coverage(inp: dict[str, Any]) -> dict[str, Any]:
+    """Shape-valid empty `graph.coverage` (profile.schema.json CoverageResult): no rows, fit 0."""
+    graph = inp.get("graph")
+    version = graph.get("version") if isinstance(graph, dict) else None
+    fd = inp.get("financeDerived")
+    return {
+        "rows": [],
+        "founderFit": 0.0,
+        "agentContext": {
+            "graphVersion": version if isinstance(version, int) and version >= 1 else 1,
+            "covered": [], "gaps": [], "constraints": [],
+            "capacity": {"hoursPerWeek": 0, "hoursConfirmed": False},
+            "financeDerived": dict(fd) if isinstance(fd, dict) else {},
+            "planningStyle": [], "neverUsed": [],
+        },
+    }
+
+
 def fake_engine(outputs: dict[str, Any] | None = None):
     outputs = outputs or {}
 
     def run(op: str, inp: dict[str, Any]) -> Any:
-        return outputs.get(op, {"op": op, "ok": True})
+        if op in outputs:
+            return outputs[op]
+        if op == "graph.coverage":
+            return _fake_coverage(inp)
+        return {"op": op, "ok": True}
 
     return run
