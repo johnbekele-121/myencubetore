@@ -70,8 +70,7 @@ pub fn dispatch(call: EngineCall) -> Result<Value, EngineError> {
     match call.op {
         EngineOp::ScoreOverall => {
             let i: OverallIn = parse(call.input)?;
-            let o = score_engine::overall(&i.dimensions);
-            Ok(json!({"overall": o, "verdict": score_engine::verdict(o, i.gate)}))
+            Ok(to(&score_engine::summarize(&i.dimensions, i.gate)))
         }
         EngineOp::ScoreApplyPatch => {
             let i: PatchIn = parse(call.input)?;
@@ -95,6 +94,12 @@ pub fn dispatch(call: EngineCall) -> Result<Value, EngineError> {
         EngineOp::FinancePlan => {
             let i: finance_engine::FinanceInput = parse(call.input)?;
             Ok(to(&finance_engine::plan(&i)))
+        }
+        EngineOp::FinanceUnitEconomics => {
+            let i: finance_engine::UnitEconomicsInput = parse(call.input)?;
+            let o =
+                finance_engine::unit_economics(&i).map_err(|e| EngineError::new(e.code(), e))?;
+            Ok(to(&o))
         }
         EngineOp::SearchQuery => {
             let i: search_engine::Query = parse(call.input)?;
@@ -149,6 +154,8 @@ mod tests {
         let r = dispatch_value(json!({"op":"score.overall","input":{"dimensions":dims}}));
         assert_eq!(r["ok"], true);
         assert_eq!(r["output"]["verdict"], "go");
+        assert_eq!(r["output"]["assessed"], 1);
+        assert_eq!(r["output"]["total"], 1);
 
         let r = dispatch_value(
             json!({"op":"sensitivity.filter","input":{"text":"I build APIs. I feel stressed."}}),
@@ -200,5 +207,58 @@ mod tests {
             "bad_input"
         );
         assert!(dispatch_json("not json").contains("bad_call"));
+    }
+
+    #[test]
+    fn overall_reports_incomplete_and_assessed_counts() {
+        let dim = |k: &str, score: f64, assessed: Option<bool>| {
+            let mut d = json!({"key":k,"label":k,"weight":1.0,"score":score,"owner":"cfo"});
+            if let Some(a) = assessed {
+                d["assessed"] = json!(a);
+            }
+            d
+        };
+        // 3 of 4 assessed is enough: ceil(4 * 3 / 4) = 3.
+        let dims = json!([
+            dim("a", 8.0, Some(true)),
+            dim("b", 6.0, None),
+            dim("c", 7.0, Some(true)),
+            dim("d", 5.0, Some(false))
+        ]);
+        let r = dispatch_value(json!({"op":"score.overall","input":{"dimensions":dims}}));
+        assert_eq!(r["output"]["overall"], 7.0);
+        assert_eq!(r["output"]["verdict"], "go");
+        assert_eq!(r["output"]["assessed"], 3);
+        assert_eq!(r["output"]["total"], 4);
+        // 2 of 4 is not.
+        let dims = json!([
+            dim("a", 8.0, Some(true)),
+            dim("b", 6.0, Some(false)),
+            dim("c", 7.0, Some(true)),
+            dim("d", 5.0, Some(false))
+        ]);
+        let r = dispatch_value(json!({"op":"score.overall","input":{"dimensions":dims}}));
+        assert_eq!(r["output"]["overall"], 7.5);
+        assert_eq!(r["output"]["verdict"], "incomplete");
+        assert_eq!(r["output"]["assessed"], 2);
+    }
+
+    #[test]
+    fn unit_economics_op() {
+        let r = dispatch_value(json!({"op":"finance.unitEconomics","input":{
+            "currency":"USD","unitPrice":50,"unitVariableCost":10,"customers":300,
+            "cacPerCustomer":100,"monthlyChurn":0.05,"fixedCostsMonthly":6000,"label":"base"}}));
+        assert_eq!(r["ok"], true, "{r}");
+        assert_eq!(r["output"]["ltv"], 800.0);
+        assert_eq!(r["output"]["ltvToCac"], 8.0);
+        assert_eq!(r["output"]["breakEvenCustomers"], 150);
+        assert_eq!(r["output"]["label"], "base");
+        assert_eq!(r["output"]["warnings"], json!([]));
+        let r = dispatch_value(json!({"op":"finance.unitEconomics","input":{
+            "currency":"USD","unitPrice":0,"unitVariableCost":10,"customers":3,
+            "cacPerCustomer":1,"monthlyChurn":0.05,"fixedCostsMonthly":1}}));
+        assert_eq!(r["error"]["code"], "bad_input");
+        let r = dispatch_value(json!({"op":"finance.unitEconomics","input":{"currency":"USD"}}));
+        assert_eq!(r["error"]["code"], "bad_input");
     }
 }
