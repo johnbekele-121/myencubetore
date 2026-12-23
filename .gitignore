@@ -28,3 +28,16 @@ coverage.xml
 coverage/
 playwright-report/
 test-results/
+
+# third-party agent skills: installed locally from skills-lock.json (npx skills), not vendored,
+# so their helper scripts stay out of the repo and out of the app's security scans
+.agents/skills/
+.claude/skills/grill-me
+.claude/skills/grilling
+.claude/skills/impeccable
+.claude/skills/vercel-react-best-practices
+.claude/skills/web-artifacts-builder
+.claude/skills/web-design-guidelines
+
+# agent worktrees
+.claude/worktrees/
