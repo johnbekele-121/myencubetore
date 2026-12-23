@@ -9,4 +9,7 @@ description = "Founder cash-flow and pilot funding paths in integer PLN"
 
 [dependencies]
 serde.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
 serde_json.workspace = true

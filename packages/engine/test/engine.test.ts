@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Report, ReportPatch } from "@mye/contracts";
-import { EngineError, applyPatch, call, overall } from "../src/index.js";
+import { EngineError, applyPatch, call, overall, unitEconomics } from "../src/index.js";
 
 const report: Report = {
   ideaId: "shiftplate",
@@ -36,6 +36,55 @@ describe("@mye/engine", () => {
     const r = overall(report);
     expect(r.overall).toBeCloseTo((6.5 * 1.25 + 5.5) / 2.25, 6);
     expect(r.passesGate).toBe(false);
+    expect(r.verdict).toBe("conditional");
+    expect([r.assessed, r.total]).toEqual([2, 2]);
+  });
+
+  it("score.overall counts only assessed dimensions and reports incomplete", () => {
+    const dims = ["a", "b", "c", "d"].map((key, i) => ({
+      key,
+      label: key,
+      weight: 1,
+      score: 8 - i,
+      owner: "cfo" as const,
+      assessed: i < 2,
+    }));
+    const r = overall({ dimensions: dims, gate: 6.5 });
+    expect(r.overall).toBeCloseTo(7.5, 9);
+    expect(r.verdict).toBe("incomplete");
+    expect(r.passesGate).toBe(false);
+    expect([r.assessed, r.total]).toEqual([2, 4]);
+  });
+
+  it("unitEconomics returns the golden numbers", () => {
+    const o = unitEconomics({
+      currency: "USD",
+      unitPrice: 50,
+      unitVariableCost: 10,
+      customers: 300,
+      cacPerCustomer: 100,
+      monthlyChurn: 0.05,
+      fixedCostsMonthly: 6000,
+    });
+    expect(o.ltv).toBeCloseTo(800, 9);
+    expect(o.ltvToCac).toBeCloseTo(8, 9);
+    expect(o.breakEvenCustomers).toBe(150);
+    expect(o.capexPaybackMonths).toBeNull();
+    expect(o.warnings).toEqual([]);
+  });
+
+  it("unitEconomics rejects bad input with bad_input", () => {
+    expect(() =>
+      unitEconomics({
+        currency: "USD",
+        unitPrice: 0,
+        unitVariableCost: 1,
+        customers: 1,
+        cacPerCustomer: 1,
+        monthlyChurn: 0.1,
+        fixedCostsMonthly: 1,
+      }),
+    ).toThrowError(expect.objectContaining({ code: "bad_input" }));
   });
 
   it("applyPatch adjustScore changes the overall", () => {

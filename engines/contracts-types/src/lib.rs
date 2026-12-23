@@ -357,6 +357,8 @@ pub enum EngineOp {
     GraphCapabilities,
     #[serde(rename = "finance.plan")]
     FinancePlan,
+    #[serde(rename = "finance.unitEconomics")]
+    FinanceUnitEconomics,
     #[serde(rename = "search.query")]
     SearchQuery,
     #[serde(rename = "sensitivity.filter")]
