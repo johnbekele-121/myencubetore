@@ -15,6 +15,9 @@ export interface ReportPdfInput {
   ideaId: string;
   /** The idea as the founder wrote it. */
   raw: string;
+  /** Clean title and one-sentence summary of the idea, when it has them. */
+  title?: string;
+  summary?: string;
   report: Report;
   /** From the score engine (never computed here). */
   overall: number;
@@ -173,7 +176,7 @@ export async function buildReportPdf(input: ReportPdfInput): Promise<Uint8Array>
   for (const k of ["regular", "bold", "italic"] as const) fonts[k] = await pdf.embedFont(bytes[k], { subset: true, customName: `NotoSans-${k}` });
   const sets = Object.fromEntries((Object.keys(fonts) as FontKey[]).map((k) => [k, new Set(fonts[k].getCharacterSet())])) as Record<FontKey, Set<number>>;
 
-  const title = ideaTitle(input.raw);
+  const title = input.title ? truncate(flat(input.title), 72) : ideaTitle(input.raw);
   const created = new Date(report.createdAt);
   const stamp = Number.isNaN(created.getTime()) ? new Date(0) : created;
   pdf.setTitle(`Due diligence report: ${title}`);
@@ -265,12 +268,18 @@ export async function buildReportPdf(input: ReportPdfInput): Promise<Uint8Array>
 
   /* ---------- title block ---------- */
   doc.draw(doc.wrap([seg("Due diligence report", "bold", 24, C.accent)], W), X);
-  doc.draw(doc.wrap([seg(truncate(flat(input.raw.split("\n").find((l) => l.trim()) ?? ""), 200) || title, "bold", 13, C.text)], W), X);
+  doc.draw(doc.wrap([seg(input.title ? truncate(flat(input.title), 200) : truncate(flat(input.raw.split("\n").find((l) => l.trim()) ?? ""), 200) || title, "bold", 13, C.text)], W), X);
   doc.draw(doc.wrap([muted(`Version ${report.version} · ${dateText(report.createdAt)}`, 9.5)], W), X);
 
   /* ---------- 1 The idea ---------- */
   section("The idea");
   let budget = IDEA_MAX;
+  if (input.summary) {
+    doc.draw(doc.wrap([body(truncate(flat(input.summary), 400))], W), X);
+    doc.y += 6;
+    doc.draw(doc.wrap([muted("As submitted:", 9, "bold")], W), X);
+    doc.y += 2;
+  }
   for (const para of input.raw.split(/\r?\n/).map(flat).filter(Boolean)) {
     if (budget <= 0) break;
     doc.draw(doc.wrap([body(truncate(para, budget))], W), X, { keepTogether: false });

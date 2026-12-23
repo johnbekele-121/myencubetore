@@ -24,9 +24,12 @@ export interface StoredEvent {
   [k: string]: unknown;
 }
 
-interface IdeaRow { user_id: string; id: string; raw: string; stage: Stage; current_version: number; created_at: string }
+interface IdeaRow { user_id: string; id: string; raw: string; stage: Stage; current_version: number; created_at: string; title?: string | null; summary?: string | null }
 
-const toIdea = (r: IdeaRow): Idea => ({ id: r.id, userId: r.user_id, raw: r.raw, stage: r.stage, currentVersion: r.current_version, createdAt: r.created_at });
+const toIdea = (r: IdeaRow): Idea => ({ id: r.id, userId: r.user_id, raw: r.raw, stage: r.stage, currentVersion: r.current_version, createdAt: r.created_at,
+  ...(r.title ? { title: r.title } : {}),
+  ...(r.summary ? { summary: r.summary } : {}),
+});
 
 export class SqliteRepo implements Repo {
   readonly db: Database.Database;
@@ -61,13 +64,18 @@ export class SqliteRepo implements Repo {
 
   async createIdea(idea: Idea) {
     try {
-      this.q("INSERT INTO ideas (user_id, id, raw, stage, current_version, created_at) VALUES (?, ?, ?, ?, ?, ?)").run(
-        idea.userId, idea.id, idea.raw, idea.stage, idea.currentVersion, idea.createdAt,
+      this.q("INSERT INTO ideas (user_id, id, raw, stage, current_version, created_at, title, summary) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run(
+        idea.userId, idea.id, idea.raw, idea.stage, idea.currentVersion, idea.createdAt, idea.title ?? null, idea.summary ?? null,
       );
     } catch (e) {
       if (isConstraint(e)) throw new ConflictError(`idea ${idea.id} already exists`);
       throw e;
     }
+  }
+
+  async updateIdea(userId: string, ideaId: string, fields: { title?: string; summary?: string }) {
+    this.q("UPDATE ideas SET title = COALESCE(?, title), summary = COALESCE(?, summary) WHERE user_id = ? AND id = ?").run(fields.title ?? null, fields.summary ?? null, userId, ideaId);
+    return this.getIdea(userId, ideaId);
   }
 
   async getIdea(userId: string, ideaId: string) {

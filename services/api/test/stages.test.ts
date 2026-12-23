@@ -624,7 +624,7 @@ describe("stage repo and wiring", () => {
   it("the migration creates stage_artifacts and is idempotent", () => {
     expect(MIGRATIONS.some((m) => m.includes("stage_artifacts"))).toBe(true);
     const sqlite = new SqliteRepo(":memory:");
-    expect(() => sqlite.db.exec(MIGRATIONS.at(-1)!)).not.toThrow();
+    expect(() => sqlite.db.exec(MIGRATIONS.find((m) => m.includes("stage_artifacts"))!)).not.toThrow();
   });
 
   it("createServer wires the routes onto SQLite (generation via the agents URL)", async () => {

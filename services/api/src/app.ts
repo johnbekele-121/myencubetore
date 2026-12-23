@@ -12,10 +12,11 @@ import { buildReportPdf, ideaTitle, slugify } from "./pdf/report-pdf.js";
 import { MAX_ANSWER_ATTEMPTS, type QaRepo } from "./qa-repo.js";
 import { sanitizeEvaluatorPatch } from "./qa-rules.js";
 import { ConflictError, type Repo } from "./repo.js";
+import { IdeaDigestError, type IdeaDigester } from "./idea-digest.js";
 import { registerStageRoutes, type StageGenerator } from "./stages.js";
 import type { StageRepo } from "./stage-repo.js";
 import { DEFAULT_GATE, type Idea } from "./types.js";
-import { checkAnswerRequest, checkPatch, checkReport } from "./validate.js";
+import { checkAnswerRequest, checkIdeaUpdate, checkPatch, checkReport } from "./validate.js";
 
 export interface ApiDeps {
   repo: Repo;
@@ -28,6 +29,8 @@ export interface ApiDeps {
   stages?: StageRepo;
   /** Generates prototype specs and build plans (services/agents). Unset: generation answers 501. */
   generator?: StageGenerator;
+  /** Produces an idea title and summary from the raw text. Unset: ideas are stored without them. */
+  digester?: IdeaDigester;
   now?: () => Date;
   newId?: () => string;
   /** Bearer token of the trusted local processes (Python agents). Unset: nobody is internal. */
@@ -104,6 +107,16 @@ export function createApp(deps: ApiDeps) {
     const id = typeof body.id === "string" ? body.id : newId();
     if (!IDEA_ID.test(id)) throw new Rejection(400, "id must match ^[a-z0-9-]{3,64}$", ["id must match ^[a-z0-9-]{3,64}$"]);
     const idea: Idea = { id, userId: c.get("userId"), raw, stage: "dd", currentVersion: 0, createdAt: now().toISOString() };
+    // The digest is best effort: any failure still creates the idea. Only the status or error type is logged, never the text.
+    if (deps.digester) {
+      try {
+        const d = await deps.digester.digest(raw);
+        idea.title = d.title;
+        idea.summary = d.summary;
+      } catch (e) {
+        console.warn(JSON.stringify({ level: "warn", msg: "idea digest failed on create", ...(e instanceof IdeaDigestError ? { status: e.status } : { type: e instanceof Error ? e.name : "unknown" }) }));
+      }
+    }
     try {
       await deps.repo.createIdea(idea);
     } catch (e) {
@@ -111,6 +124,30 @@ export function createApp(deps: ApiDeps) {
       throw e;
     }
     return c.json(idea, 201);
+  });
+  app.patch("/ideas/:id", async (c) => {
+    const body = await objectBody(c);
+    const checked = checkIdeaUpdate(body);
+    if (!checked.ok) throw new Rejection(422, `invalid idea update: ${checked.violations.join("; ")}`, checked.violations);
+    const updated = await deps.repo.updateIdea(c.get("userId"), c.req.param("id"), checked.value);
+    if (!updated) throw new HTTPException(404, { message: `idea ${c.req.param("id")} not found` });
+    return c.json(updated);
+  });
+  /** Regenerates the title and summary from the stored raw text. */
+  app.post("/ideas/:id/digest", async (c) => {
+    const idea = await ideaOr404(c.get("userId"), c.req.param("id"));
+    if (!deps.digester) throw new HTTPException(501, { message: "idea digest is not configured" });
+    let d;
+    try {
+      d = await deps.digester.digest(idea.raw);
+    } catch (e) {
+      const status = e instanceof IdeaDigestError ? e.status : 502;
+      console.warn(JSON.stringify({ level: "warn", msg: "idea digest failed", status }));
+      return jsonError(status, "idea digest failed");
+    }
+    const updated = await deps.repo.updateIdea(idea.userId, idea.id, { title: d.title, summary: d.summary });
+    if (!updated) throw new HTTPException(404, { message: `idea ${idea.id} not found` });
+    return c.json(updated);
   });
   app.get("/ideas", async (c) => c.json(await deps.repo.listIdeas(c.get("userId"))));
   app.get("/ideas/:id", async (c) => c.json(await ideaOr404(c.get("userId"), c.req.param("id"))));
@@ -141,13 +178,15 @@ export function createApp(deps: ApiDeps) {
     const data = await buildReportPdf({
       ideaId: idea.id,
       raw: idea.raw,
+      ...(idea.title ? { title: idea.title } : {}),
+      ...(idea.summary ? { summary: idea.summary } : {}),
       report: stored.report,
       overall: o.overall,
       passesGate: o.passesGate,
       gate: stored.report.gate ?? DEFAULT_GATE,
       questions: deps.qa?.listQuestions(idea.id) ?? [],
     });
-    const name = `${slugify(ideaTitle(idea.raw))}-report-v${stored.report.version}.pdf`;
+    const name = `${slugify(idea.title ?? ideaTitle(idea.raw))}-report-v${stored.report.version}.pdf`;
     return new Response(data, {
       headers: { "content-type": "application/pdf", "content-disposition": `attachment; filename="${name}"`, "x-content-type-options": "nosniff", "cache-control": "no-store" },
     });
