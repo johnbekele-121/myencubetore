@@ -76,7 +76,9 @@ async def test_clamp_max_tokens_without_mutating():
     r, _ = make([f])
     rq = req(100_000)
     await run(r, "fast", rq)
-    assert f.calls[0][0].max_tokens == 2048 and f.calls[0][1] == "a-f"
+    fast_cap = int(ROUTING["tiers"]["fast"]["maxTokens"])
+    assert fast_cap < 100_000
+    assert f.calls[0][0].max_tokens == fast_cap and f.calls[0][1] == "a-f"
     assert rq.max_tokens == 100_000
     f2 = Fake("a", [[done()]])
     r2, _ = make([f2])

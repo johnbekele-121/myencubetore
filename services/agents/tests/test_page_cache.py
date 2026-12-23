@@ -152,8 +152,9 @@ def test_sweep_caps_total_bytes_oldest_first(tmp_path):
     keys = [c.put(f"https://a.test/{i}", os.urandom(2000).hex()) for i in range(4)]
     for i, k in enumerate(keys):
         _age(c, k, 1000 - i * 100)
-    size = (c.root / f"{keys[0]}.txt.gz").stat().st_size
-    c.sweep(max_bytes=size * 2 + 10)
+    sizes = [(c.root / f"{k}.txt.gz").stat().st_size for k in keys]
+    # Exactly the two newest fit: compressed sizes of random data differ, so the cap comes from them.
+    c.sweep(max_bytes=sizes[2] + sizes[3])
     left = {p.name.removesuffix(".txt.gz") for p in c.root.iterdir()}
     assert left == set(keys[2:])
 

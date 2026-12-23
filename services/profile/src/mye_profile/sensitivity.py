@@ -38,7 +38,7 @@ _NATIONS = (
 _CORE: tuple[tuple[str, str], ...] = (
     ("health", r"anxi|depress|therap|insomnia|\bsleep|stress|psychiatr|medicat|prescri|mental|overthink"
                r"|diagnos|exhaust|adhd|burn-?out|panic|medical|illness|disease|disabilit|surgery|surgical|pregnan"
-               r"|cancer|diabet|\bhiv\b|bipolar|autis|epilep|chronic|remission|\bsick\b|\bhospitali[sz]"),
+               r"|cancer|diabet|\bhiv\b|bipolar|autis|epilep|\bchronic|remission|\bsick\b|\bhospitali[sz]"),
     ("body", r"\bweigh|\bkg\b|body fat|\bgym\b|muscle|\bskin\b|\bhair\b|beard|wrinkle|appearance|\bdiet\b"
              r"|\bheight\b|\btall\b|good-looking|attractive|\bfoot tall\b|\bcm tall\b|\bobese|\boverweight"),
     ("faith", r"christian|muslim|jewish|hindu|buddhis|\bfaith\b|relig|\bgod\b|church|mosque|\bpray"

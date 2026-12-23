@@ -50,6 +50,8 @@ POLISH = [
 ]
 
 KEPT = [
+    "Wolę pracę zdalną i asynchroniczną z pisemnymi specyfikacjami.",  # "chronic" inside a longer word
+    "Wole prace zdalna i asynchroniczna z pisemnymi specyfikacjami.",
     "Prowadzę sklep internetowy z odzieżą od 5 lat.",
     "Prowadze sklep internetowy z odzieza od 5 lat.",
     "Zbudowałem zespół 12 inżynierów.",
