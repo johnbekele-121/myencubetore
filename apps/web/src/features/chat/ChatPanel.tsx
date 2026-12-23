@@ -1,16 +1,17 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ChatMessage, ChatMode } from "@mye/contracts";
-import { Button, Chip, Spinner } from "@mye/ui";
+import { Button, Icon, Kbd, Menu, Select, Spinner, StatusDot, Textarea } from "@mye/ui";
 import { api, ApiError, type PersonaCard } from "../../api/client";
 import { anchorProps, useAnchor } from "../../anchors";
 import { personaList, useRun } from "../../state/runStore";
 import { useDraft } from "../../state/useDraft";
+import { useIdeas } from "../../state/ideas";
 import { invalidate, useQuery } from "../../state/useQuery";
 import { useUrlParam } from "../../state/useUrlState";
 import { clearTurn, loadSessions, loadTurn, saveSessions, saveTurn, type StoredTurn } from "./persist";
 import { ConfirmCard, CursorOverlay, useAgentCursor } from "./cursor/useAgentCursor";
 import type { ExecutorHooks } from "./cursor/executor";
-import { buildTurnRequest, MAX_MESSAGE_CHARS, MODES } from "./request";
+import { buildTurnRequest, MAX_MESSAGE_CHARS, MODES, PROMPTS } from "./request";
 import { LiveAgent, SavedMessage, Suggestions, UserBubble } from "./Transcript";
 import "./chat.css";
 
@@ -46,11 +47,13 @@ function busyMessage(e: unknown): string {
   return "Could not send the message";
 }
 
+const STEP_TONE = { pending: "neutral", running: "accent", confirm: "warn", done: "good", skipped: "neutral", missing: "crit", failed: "crit", stopped: "neutral" } as const;
+
 function StepList({ cursor }: { cursor: ReturnType<typeof useAgentCursor> }) {
   const stopAnchor = useAnchor("btn", "chat-stop-steps");
   if (cursor.actions.length === 0) return null;
   return (
-    <section className="chat-steps" aria-label="Navigator steps">
+    <section className="chat-aside" aria-label="Navigator steps">
       <div className="chat-row">
         <h3>Navigator steps</h3>
         {cursor.running ? (
@@ -62,9 +65,13 @@ function StepList({ cursor }: { cursor: ReturnType<typeof useAgentCursor> }) {
       <ol>
         {cursor.actions.map((a) => {
           const st = cursor.statuses[a.step];
+          const status = st?.status ?? "pending";
           return (
-            <li key={a.step} data-status={st?.status ?? "pending"}>
-              <span>{a.label}</span> <em>{st?.status ?? "pending"}</em>
+            <li key={a.step} data-status={status}>
+              <StatusDot tone={STEP_TONE[status]} pulse={status === "running"}>
+                {a.label}
+              </StatusDot>{" "}
+              <em className="chat-muted">{status}</em>
               {st?.note ? <span className="chat-muted"> ({st.note})</span> : null}
             </li>
           );
@@ -104,6 +111,10 @@ export function ChatPanel({ ideaId, onClose, open = true, onRequestOpen, executo
   const scope = turn && !turn.settled ? turn.scope : routeScope;
   const sessionId = turn && turn.scope === scope ? turn.sessionId : sessions[scope];
   const cursor = useAgentCursor(executor);
+  const ideas = useIdeas();
+  const ideaRaw = ideaId ? ideas.data?.find((i) => i.id === ideaId)?.raw : undefined;
+  const logRef = useRef<HTMLDivElement>(null);
+  const boxRef = useRef<HTMLTextAreaElement>(null);
 
   // keep sessionStorage and ?session= in step with the pointer of the current scope
   useEffect(() => saveSessions(sessions), [sessions]);
@@ -269,66 +280,88 @@ export function ChatPanel({ ideaId, onClose, open = true, onRequestOpen, executo
   const cancelAnchor = useAnchor("btn", "cancel-chat");
   const closeAnchor = useAnchor("btn", "close-chat");
 
+  // the composer grows with its text; CSS max-height stops it at six lines
+  useLayoutEffect(() => {
+    const el = boxRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    if (el.scrollHeight > 0) el.style.height = `${el.scrollHeight}px`;
+  }, [text]);
+
+  // keep the newest content in view while a turn streams
+  const liveChars = turn ? personaList(run).reduce((n, p) => n + p.text.length, 0) : 0;
+  useEffect(() => {
+    const el = logRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [messages.length, liveChars, cursor.actions.length]);
+
+  const personaLabel =
+    mode === "agent"
+      ? `Persona: ${cards.find((c) => c.id === persona)?.name ?? "Auto"}`
+      : multi.length === 0
+        ? "Personas: Auto"
+        : `Personas: ${multi.length} selected`;
+  const personaItems =
+    mode === "agent"
+      ? [{ id: "", name: "Auto (pick by topic)" }, ...cards.map((c) => ({ id: c.id, name: c.name }))].map((c) => ({
+          id: `persona-${c.id || "auto"}`,
+          label: c.name,
+          ...(persona === c.id ? { icon: "check" as const } : {}),
+          onSelect: () => setPersona(c.id),
+        }))
+      : cards.map((c) => ({
+          id: `persona-${c.id}`,
+          label: c.name,
+          ...(multi.includes(c.id) ? { icon: "check" as const } : {}),
+          onSelect: () => toggleMulti(c.id),
+        }));
+
+  const empty = messages.length === 0 && !live && !interrupted;
+
   return (
     <div className="chat" data-testid="chat-panel">
       <header className="chat-head">
-        <h2>Chat</h2>
-        {ideaId ? <span className="chat-idea" title={ideaId}>{ideaId}</span> : <span className="chat-muted">no idea selected</span>}
-        <Button variant="ghost" size="sm" onClick={onClose} aria-label="Close chat" {...closeAnchor}>
-          Close
+        <div className="chat-head-text">
+          <h2>Chat</h2>
+          <span className="chat-idea">{ideaId ? (ideaRaw ?? "This idea") : "No idea selected"}</span>
+        </div>
+        <Button variant="ghost" size="sm" iconOnly onClick={onClose} aria-label="Close chat" {...closeAnchor}>
+          <Icon name="x" />
         </Button>
       </header>
 
-      <div className="chat-modes" role="group" aria-label="Chat mode">
-        {MODES.map((m) => (
-          <button key={m.id} type="button" className="chat-mode" aria-pressed={mode === m.id} title={m.hint} onClick={() => setMode(m.id)} {...anchorProps("tab", `chat-mode-${m.id}`)}>
-            {m.label}
-          </button>
-        ))}
-      </div>
-
-      {mode === "agent" ? (
-        <label className="chat-field">
-          <span>Persona</span>
-          <select value={persona} onChange={(e) => setPersona(e.target.value)}>
-            <option value="">Auto (pick by topic)</option>
-            {cards.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
-              </option>
-            ))}
-          </select>
-        </label>
-      ) : null}
-      {mode === "multi" ? (
-        <fieldset className="chat-field">
-          <legend>Personas {multi.length === 0 ? "(auto)" : `(${multi.length})`}</legend>
-          <div className="chat-chips">
-            {cards.map((c) => (
-              <Chip key={c.id} selected={multi.includes(c.id)} aria-pressed={multi.includes(c.id)} onClick={() => toggleMulti(c.id)}>
-                {c.name}
-              </Chip>
-            ))}
+      <div className="chat-controls">
+        <div className="chat-seg" role="group" aria-label="Chat mode">
+          {MODES.map((m) => (
+            <button key={m.id} type="button" className="chat-seg-btn" aria-pressed={mode === m.id} title={m.hint} onClick={() => setMode(m.id)} {...anchorProps("tab", `chat-mode-${m.id}`)}>
+              {m.label}
+            </button>
+          ))}
+        </div>
+        <p className="chat-muted">{MODES.find((m) => m.id === mode)?.hint}</p>
+        {mode === "agent" || mode === "multi" ? (
+          <div className="chat-row">
+            <Menu label={personaLabel} items={personaItems} size="sm" />
+            {mode === "multi" && multi.length > 0 ? (
+              <Button variant="ghost" size="sm" onClick={() => setMulti([])}>
+                Clear
+              </Button>
+            ) : null}
           </div>
-        </fieldset>
-      ) : null}
-      {mode === "nav" ? <p className="chat-muted">The navigator moves a cursor around the app. Anything that changes data asks you first.</p> : null}
-
-      {ideaId && (previous.data?.length ?? 0) > 0 ? (
-        <label className="chat-field">
-          <span>Session</span>
-          <select value={sessions[routeScope] ?? ""} onChange={(e) => pickSession(e.target.value)} disabled={active}>
+        ) : null}
+        {ideaId && (previous.data?.length ?? 0) > 0 ? (
+          <Select aria-label="Session" value={sessions[routeScope] ?? ""} onChange={(e) => pickSession(e.target.value)} disabled={active}>
             <option value="">New session</option>
             {previous.data!.map((s) => (
               <option key={s.id} value={s.id}>
-                {new Date(s.createdAt).toLocaleString()} ({s.id.slice(-6)})
+                {new Date(s.createdAt).toLocaleString()}
               </option>
             ))}
-          </select>
-        </label>
-      ) : null}
+          </Select>
+        ) : null}
+      </div>
 
-      <div className="chat-log" role="log" aria-live="polite" aria-label="Conversation" tabIndex={0}>
+      <div className="chat-log" ref={logRef} role="log" aria-live="polite" aria-label="Conversation" tabIndex={0}>
         {loadError ? <p className="chat-error">{loadError}</p> : null}
         <ol>
           {messages.map((m) => (
@@ -340,14 +373,34 @@ export function ChatPanel({ ideaId, onClose, open = true, onRequestOpen, executo
         </ol>
         {live && active && run.order.length === 0 ? <Spinner label="Waiting for the first answer" /> : null}
         {interrupted && !live ? (
-          <div className="chat-error" role="status" data-testid="chat-interrupted">
+          <div className="chat-notice" role="status" data-testid="chat-interrupted">
             <p>This turn was interrupted when the page reloaded. It may have finished on the server; the saved conversation above is up to date.</p>
             <Button size="sm" onClick={dismissInterrupted}>
               Dismiss
             </Button>
           </div>
         ) : null}
-        {messages.length === 0 && !live && !interrupted ? <p className="chat-muted">Ask about this idea, or pick a mode above.</p> : null}
+        {empty ? (
+          <div className="chat-empty">
+            <p className="chat-empty-title">{mode === "nav" ? "Ask the navigator to show you around" : "Ask about this idea"}</p>
+            <ul className="chat-prompts" aria-label="Example prompts">
+              {PROMPTS[mode].map((p) => (
+                <li key={p}>
+                  <button
+                    type="button"
+                    className="chat-prompt"
+                    onClick={() => {
+                      setText(p);
+                      boxRef.current?.focus();
+                    }}
+                  >
+                    {p}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
         {run.phase === "error" && run.error ? (
           <p className="chat-error" role="alert">
             {run.error.code === "cancelled" ? "Cancelled." : `The turn failed: ${run.error.message}`}
@@ -366,36 +419,42 @@ export function ChatPanel({ ideaId, onClose, open = true, onRequestOpen, executo
           </p>
         ) : null}
         {cancelError ? <p className="chat-error">{cancelError}</p> : null}
-        <textarea
-          className="chat-input"
-          rows={3}
-          value={text}
-          maxLength={MAX_MESSAGE_CHARS + 200}
-          placeholder="Message"
-          aria-label="Message"
-          aria-invalid={tooLong || undefined}
-          onChange={(e) => setText(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
-              e.preventDefault();
-              void send();
-            }
-          }}
-          {...inputAnchor}
-        />
-        <div className="chat-row">
+        <div className="chat-input-row">
+          <Textarea
+            ref={boxRef}
+            className="chat-input"
+            rows={1}
+            value={text}
+            maxLength={MAX_MESSAGE_CHARS + 200}
+            placeholder="Message"
+            aria-label="Message"
+            invalid={tooLong}
+            onChange={(e) => setText(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                void send();
+              }
+            }}
+            {...inputAnchor}
+          />
+          {active ? (
+            <Button variant="danger" onClick={() => void cancel()} {...cancelAnchor}>
+              Cancel
+            </Button>
+          ) : null}
+          <Button variant="primary" iconOnly disabled={!canSend} loading={posting} onClick={() => void send()} aria-label="Send" {...sendAnchor}>
+            <Icon name="arrow-up" />
+          </Button>
+        </div>
+        <div className="chat-row chat-foot">
           <span className={`chat-count${tooLong ? " is-over" : ""}`} aria-live="off">
             {text.length}/{MAX_MESSAGE_CHARS}
           </span>
           <span className="chat-spacer" />
-          {active ? (
-            <Button variant="danger" size="sm" onClick={() => void cancel()} {...cancelAnchor}>
-              Cancel
-            </Button>
-          ) : null}
-          <Button variant="primary" size="sm" disabled={!canSend} loading={posting} onClick={() => void send()} {...sendAnchor}>
-            Send
-          </Button>
+          <span className="chat-keys">
+            <Kbd>Enter</Kbd> send <Kbd>Shift</Kbd>+<Kbd>Enter</Kbd> new line
+          </span>
         </div>
       </footer>
       <CursorOverlay rect={cursor.rect} />
