@@ -151,14 +151,14 @@ describe("finding chips", () => {
       report: {
         findings: [
           { id: "f-customer-0", persona: "customer", dimension: "demand", text: "Zero finding.", grounding: { kind: "estimate", method: "m" } },
-          { id: "f-customer-1", persona: "customer", dimension: "demand", text: "Pull from civil servants.", grounding: { kind: "estimate", method: "m" } },
+          { id: "f-customer-1", persona: "customer", dimension: "demand", text: "Pull from night-shift workers.", grounding: { kind: "estimate", method: "m" } },
         ],
         dimensions: [{ key: "demand", label: "Customer demand", score: 5, owner: "customer" }],
       },
     });
     show("f-customer-1");
     const chip = screen.getByRole("link", { name: "Customer · 2" });
-    expect(chip.getAttribute("title")).toBe("Pull from civil servants.");
+    expect(chip.getAttribute("title")).toBe("Pull from night-shift workers.");
     await userEvent.click(chip);
     expect(screen.getByTestId("loc").textContent).toBe("/ideas/idea-1/report?tab=customer-demand");
   });

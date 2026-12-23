@@ -3,7 +3,7 @@ import { ideaTitle, shortRaw } from "./idea";
 
 describe("ideaTitle", () => {
   it("prefers the digested title", () => {
-    expect(ideaTitle({ raw: "creat inpost kide of service", title: "Parcel locker service" })).toBe("Parcel locker service");
+    expect(ideaTitle({ raw: "rent cargo bikse to courirs", title: "Cargo-bike rental" })).toBe("Cargo-bike rental");
   });
   it("falls back to the first non-empty raw line, collapsed and truncated", () => {
     expect(ideaTitle({ raw: "\n  an   idea\nsecond line" })).toBe("an idea");
