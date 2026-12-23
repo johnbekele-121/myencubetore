@@ -213,7 +213,7 @@ describe("executor", () => {
   });
 
   it("anchorWrites allowlist", () => {
-    for (const [a, k] of [["stage:report", "navigate"], ["tab:settings", "click"], ["btn:new-idea", "click"], ["btn:show-change", "click"], ["btn:edit-score-market", "click"], ["btn:merge-facts", "click"], ["btn:open-chat", "click"], ["btn:export-pdf", "click"], ["btn:show-document:d_0a1b2c3d", "click"], ["dim:market", "focus"], ["kpi:overall", "focus"], ["finding:market:1", "click"], ["source:1", "click"], ["persona:market", "click"], ["qa:q1", "click"]] as const)
+    for (const [a, k] of [["stage:report", "navigate"], ["tab:settings", "click"], ["btn:new-idea", "click"], ["btn:show-change", "click"], ["btn:edit-score-market", "click"], ["btn:merge-facts", "click"], ["btn:open-chat", "click"], ["btn:export-pdf", "click"], ["btn:edit-idea", "click"], ["btn:show-idea:idea-1", "click"], ["btn:show-original", "click"], ["btn:show-document:d_0a1b2c3d", "click"], ["dim:market", "focus"], ["kpi:overall", "focus"], ["finding:market:1", "click"], ["source:1", "click"], ["persona:market", "click"], ["qa:q1", "click"]] as const)
       expect(anchorWrites(a, k), `${a} ${k}`).toBe(false);
     for (const [a, k] of [["btn:start-run", "click"], ["btn:approve-prototype", "click"], ["btn:save-settings", "click"], ["btn:retry-document:d_0a1b2c3d", "click"], ["btn:delete-document:d_0a1b2c3d", "click"], ["btn:show-document", "type"], ["btn:show-change:x", "click"], ["qa-submit:x", "click"], ["qa-input:x", "type"], ["btn:new-idea", "type"], ["stage:report", "select"], ["bogus", "click"]] as const)
       expect(anchorWrites(a, k), `${a} ${k}`).toBe(true);

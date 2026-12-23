@@ -62,6 +62,10 @@ export type Stage = "dd" | "prototype" | "plan" | "launch";
 export interface Idea {
   id: string;
   raw: string;
+  /** Short model-written title (3..80 chars); absent until the digest ran. */
+  title?: string;
+  /** One-sentence model-written summary (10..280 chars). */
+  summary?: string;
   stage: Stage;
   /** 0 until the pipeline wrote version 1. */
   currentVersion: number;
@@ -261,6 +265,10 @@ export function createApi(opts: ApiOptions = {}) {
       get: (id: string, o: Sig = {}) => request<Idea>("GET", `/v1/ideas/${e(id)}`, o),
       /** `raw` 10..4000 chars. `id` optional (^[a-z0-9-]{3,64}$). */
       create: (body: { raw: string; id?: string }) => request<Idea>("POST", "/v1/ideas", { body }),
+      /** PATCH: at least one of `title` (3..80) and `summary` (10..280). */
+      update: (id: string, patch: { title?: string; summary?: string }) => request<Idea>("PATCH", `/v1/ideas/${e(id)}`, { body: patch }),
+      /** Regenerate title and summary (model call). 429 budget, 502, 503 no provider, 504. */
+      digest: (id: string) => request<Idea>("POST", `/v1/ideas/${e(id)}/digest`, { body: {} }),
       /** Move to the next stage. Rejects with ApiError 409 (body has overall/gate) when below the gate. */
       setStage: (id: string, to: Stage) => request<StageResult>("POST", `/v1/ideas/${e(id)}/stage`, { body: { to } }),
     },

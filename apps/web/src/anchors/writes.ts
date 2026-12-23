@@ -8,10 +8,10 @@ type Kind = UiAction["kind"];
 const VIEW_AREAS: ReadonlySet<AnchorArea> = new Set<AnchorArea>(["stage", "tab", "persona", "dim", "kpi", "finding", "flag", "source", "assumption", "graph-node", "coverage", "qa", "qa-input", "verdict", "alt", "feat"]);
 
 /** Buttons that only open, close or preview. */
-const READ_ONLY_BTN = [/^new-idea$/, /^show-change$/, /^edit-score-[A-Za-z0-9_.-]+$/, /^merge-facts$/, /^edit-(prototype|plan)$/, /^open-chat$/, /^close-chat$/, /^export-pdf$/];
+const READ_ONLY_BTN = [/^new-idea$/, /^show-change$/, /^edit-score-[A-Za-z0-9_.-]+$/, /^merge-facts$/, /^edit-(prototype|plan)$/, /^open-chat$/, /^close-chat$/, /^export-pdf$/, /^edit-idea$/, /^cancel-edit-idea$/, /^show-original$/];
 
 /** Read-only buttons that carry a sub segment (the row id), e.g. `btn:show-document:d_0a1b2c3d`. */
-const READ_ONLY_BTN_WITH_SUB = [/^show-document$/];
+const READ_ONLY_BTN_WITH_SUB = [/^show-document$/, /^show-idea$/];
 
 /** Chat's own controls: the executor never acts on them (it must not allow itself, or send a message for you). */
 const REFUSED = new Set(["btn:chat-allow", "btn:chat-skip", "btn:chat-stop-steps", "btn:chat-input", "btn:send-chat", "btn:cancel-chat"]);
@@ -50,6 +50,8 @@ const BTN_LABELS: Record<string, string> = {
   "delete-document": "Delete an imported document",
   "show-document": "Show the kept text of an imported document",
   "new-idea": "Open the new-idea form",
+  "save-idea": "Save the idea title and summary",
+  "tidy-idea": "Regenerate the idea title and summary (model call)",
 };
 
 const VERB: Record<Kind, string> = { navigate: "Go to", click: "Click", type: "Type into", focus: "Focus", select: "Select in" };

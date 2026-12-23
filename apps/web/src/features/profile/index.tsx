@@ -2,6 +2,7 @@ import { useSearchParams } from "react-router-dom";
 import { PageHeader, Field, Select, Stat, StatGroup, Tabs, type TabItem } from "@mye/ui";
 import { anchorProps } from "../../anchors";
 import { api as defaultApi, type Api, type Idea, type ProfileCoverage, type ProfileFacts, type ProfileScenario } from "../../api/client";
+import { ideaTitle } from "../../lib/idea";
 import { useQuery } from "../../state/useQuery";
 import { useSetUrlParams, useUrlParam } from "../../state/useUrlState";
 import "./profile.css";
@@ -16,7 +17,7 @@ const MARKETS = ["PL", "US", "UK", "EU", "*"];
 const FUNDING = ["bootstrapped", "angel", "vc", "grant"];
 const TABS = ["facts", "import", "graph", "coverage", "context"];
 
-const ideaLabel = (i: Idea): string => (i.raw.length > 60 ? `${i.raw.slice(0, 59)}…` : i.raw) || "Untitled idea";
+const ideaLabel = (i: Idea): string => ideaTitle(i, 60);
 
 function IdeaScenario({ ideas, ideaId, onIdea, scenario, onScenario }: {
   ideas: Idea[];
