@@ -41,6 +41,9 @@
 .profile .pf-dl dd { margin: 0; font: 600 18px var(--display); }
 .profile .pf-pre { overflow: auto; max-height: 360px; background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius-sm); padding: var(--space-3); font: 12px var(--mono); }
 .profile .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.profile .pf-doc { display: grid; gap: var(--space-2); padding: var(--space-3) 0; border-top: 1px solid var(--line); min-width: 0; }
+.profile .pf-doc:first-child { border-top: 0; }
+.profile .pf-doc-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 240px; overflow: auto; background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius-sm); padding: var(--space-3); font: 13px/1.5 var(--body); }
 @media (max-width: 480px) {
   .profile .pf-fact { grid-template-columns: auto 1fr; }
   .profile .pf-fact:not(:has(input[type="checkbox"])) { grid-template-columns: 1fr; }

@@ -25,12 +25,20 @@ const ctx = {
   planningStyle: [],
   neverUsed: ["nationality", "age"],
 };
+const doc = {
+  id: "d_0a1b2c3d", source: "paste", createdAt: "2026-12-22T10:00:00+00:00", updatedAt: "2026-12-22T10:00:05+00:00",
+  status: "done", chars: 120, kept: 3, dropped: { health: 1 }, facts: 2, invalid: 0, attempts: 1,
+};
 const importLog = { source: "paste", at: "2026-12-22T10:00:00+00:00", chars: 100, kept: 3, dropped: { health: 1 }, facts: 2 };
 
 const valid: Record<string, unknown> = {
   Fact: fact,
   ImportRequest: { text: "I build services", source: "paste" },
-  ImportResult: { dropped: { health: 1 }, facts: [fact], invalid: 0 },
+  DocumentStatus: "processing",
+  ProfileDocument: doc,
+  ProfileDocumentDetail: { ...doc, text: "I build services." },
+  DocumentList: { documents: [doc, { ...doc, id: "d_ffff0000", status: "failed", error: { code: "extraction_failed", message: "no usable facts" } }] },
+  ImportAccepted: { document: { ...doc, status: "queued", facts: 0, attempts: 0 }, reused: false },
   FactList: { facts: [fact], imports: [importLog] },
   MergeRequest: { ids: ["a1", "b2"], text: "Merged" },
   OkResponse: { ok: true },
@@ -43,7 +51,11 @@ const valid: Record<string, unknown> = {
 const invalid: Record<string, unknown> = {
   Fact: { ...fact, nodeType: "Person" },
   ImportRequest: { text: "" },
-  ImportResult: { dropped: { health: -1 }, facts: [], invalid: 0 },
+  DocumentStatus: "waiting",
+  ProfileDocument: { ...doc, id: "doc-1" },
+  ProfileDocumentDetail: doc,
+  DocumentList: { documents: [{ ...doc, text: "raw text is not part of the list" }] },
+  ImportAccepted: { document: doc },
   FactList: { facts: [], imports: [{ ...importLog, extra: 1 }] },
   MergeRequest: { ids: ["only_one"], text: "Merged" },
   OkResponse: { ok: false },

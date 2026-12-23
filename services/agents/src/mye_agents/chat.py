@@ -188,6 +188,10 @@ ANCHOR_SHAPES: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
             rf"btn:(import-profile|merge-facts|merge-submit|(confirm-fact|remove-fact):{_SEG})",
         ),
         (
+            "btn:retry-document:<id> | btn:delete-document:<id> | btn:show-document:<id>",
+            rf"btn:(retry-document|delete-document|show-document):{_SEG}",
+        ),
+        (
             "btn:generate-prototype | btn:edit-prototype | btn:save-prototype | "
             "btn:generate-plan | btn:edit-plan | btn:save-plan | btn:move-stage | "
             "btn:export-zip | btn:export-markdown",
@@ -208,6 +212,8 @@ VIEW_AREAS = frozenset({
 _FREE_BTN = re.compile(
     r"new-idea|show-change|merge-facts|open-chat|close-chat|edit-(prototype|plan)|edit-score-[A-Za-z0-9_.-]+"
 )
+# Buttons with a sub segment (a row id) that only reveal something; every other button with a sub is a write.
+_FREE_BTN_WITH_SUB = re.compile(r"show-document")
 _ANY_ANCHOR = re.compile(r"([a-z-]+):([A-Za-z0-9_.-]+)(?::([A-Za-z0-9_.-]+))?")
 _NAV_KINDS_WRITING = frozenset({"type", "select"})
 
@@ -224,7 +230,9 @@ def anchor_writes(anchor: str, kind: str) -> bool:
         return True
     area, ident, sub = m.groups()
     if area == "btn":
-        return sub is not None or not _FREE_BTN.fullmatch(ident)
+        if sub is not None:
+            return not _FREE_BTN_WITH_SUB.fullmatch(ident)
+        return not _FREE_BTN.fullmatch(ident)
     return area not in VIEW_AREAS
 
 

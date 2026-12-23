@@ -4,7 +4,7 @@ import { MemoryRouter } from "react-router-dom";
 import { ANCHOR_RE } from "@mye/contracts";
 import { ToastProvider } from "@mye/ui";
 import { describe, expect, it } from "vitest";
-import { createApi, type CoverageAgentContext, type GraphNode, type ProfileFact, type ProfileGraph } from "../../api/client";
+import { createApi, type CoverageAgentContext, type GraphNode, type ProfileDocument, type ProfileFact, type ProfileGraph } from "../../api/client";
 import { makeIdea } from "../../test/fixtures";
 import { json, mockFetch, type Handler } from "../../test/mockFetch";
 import { ProfileScreen } from "./index";
@@ -19,6 +19,19 @@ const fact = (id: string, text: string, over: Partial<ProfileFact> = {}): Profil
   confidence: "med",
   status: "pending",
   source: "paste",
+  ...over,
+});
+const doc = (id: string, over: Partial<ProfileDocument> = {}): ProfileDocument => ({
+  id,
+  source: "paste",
+  createdAt: "2026-03-01T10:00:00Z",
+  updatedAt: "2026-03-01T10:00:00Z",
+  status: "done",
+  chars: 40,
+  kept: 3,
+  dropped: {},
+  facts: 2,
+  attempts: 1,
   ...over,
 });
 const node = (id: string, label: string, over: Partial<GraphNode> = {}): GraphNode => ({ id, type: "Skill", label, tier: "profile", conf: "high", status: "confirmed", src: "import:paste", ...over });
@@ -52,6 +65,7 @@ const coverage = {
 function setup(routes: Record<string, Handler> = {}, url = "/profile") {
   const fetch = mockFetch({
     "GET /v1/profile/facts": { facts: [], imports: [] },
+    "GET /v1/profile/documents": { documents: [] },
     "GET /v1/profile/graph": graphOf(0),
     "GET /v1/ideas": [makeIdea({ id: "example-idea" })],
     ...routes,
@@ -68,28 +82,203 @@ function setup(routes: Record<string, Handler> = {}, url = "/profile") {
 const apiError = (status: number, code: string, message = "upstream text") => json({ error: { code, message } }, status);
 const tab = (name: string) => screen.getByRole("tab", { name });
 
-describe("profile import", () => {
-  it("imports text, shows dropped counts only, and lists proposed facts", async () => {
-    const SENTENCE = "my private sentence about a diagnosis";
-    let facts: ProfileFact[] = [];
-    const { fetch, user } = setup({
-      "GET /v1/profile/facts": () => ({ facts, imports: [] }),
+describe("profile documents", () => {
+  const DOCS = [
+    doc("d_00000001", { source: "cv", status: "done", kept: 5, dropped: { contact: 2 }, facts: 3 }),
+    doc("d_00000002", { source: "notes", status: "failed", facts: 0, error: { code: "extraction_failed", message: "No usable facts were found." } }),
+    doc("d_00000003", { source: "bio", status: "queued", facts: 0 }),
+    doc("d_00000004", { source: "old", status: "processing", facts: 0 }),
+  ];
+
+  it("lists each status with counts, error text and the right buttons", async () => {
+    setup({ "GET /v1/profile/documents": { documents: DOCS } });
+    const list = await screen.findByRole("list", { name: "Documents" });
+    const rows = within(list).getAllByRole("listitem");
+    expect(rows).toHaveLength(4);
+    expect(within(rows[0]!).getByText("done")).toBeInTheDocument();
+    expect(within(rows[0]!).getByText(/5 sentences kept\. 2 sentences dropped: contact 2 3 facts proposed\./)).toBeInTheDocument();
+    expect(within(rows[0]!).getByRole("button", { name: /^Delete/ })).toBeInTheDocument();
+    expect(within(rows[0]!).queryByRole("button", { name: /^Retry/ })).toBeNull();
+    expect(within(rows[1]!).getByText("failed")).toBeInTheDocument();
+    expect(within(rows[1]!).getByText("No usable facts were found.")).toBeInTheDocument();
+    expect(within(rows[1]!).getByRole("button", { name: /^Retry/ })).toBeInTheDocument();
+    expect(within(rows[2]!).getByText("queued")).toBeInTheDocument();
+    expect(within(rows[3]!).getByText("processing")).toBeInTheDocument();
+    for (const r of [rows[2]!, rows[3]!]) {
+      expect(within(r).queryByRole("button", { name: /^Delete/ })).toBeNull();
+      expect(within(r).queryByRole("button", { name: /^Retry/ })).toBeNull();
+    }
+    for (const a of ["btn:show-document:d_00000001", "btn:delete-document:d_00000001", "btn:retry-document:d_00000002", "btn:show-document:d_00000004"]) {
+      expect(ANCHOR_RE.test(a)).toBe(true);
+      expect(document.querySelector(`[data-anchor="${a}"]`)).toBeInTheDocument();
+    }
+  });
+
+  it("shows empty and error states", async () => {
+    setup({ "GET /v1/profile/documents": { documents: [] } });
+    expect(await screen.findByText("No documents yet")).toBeInTheDocument();
+  });
+
+  it("shows an error with retry when the list cannot load", async () => {
+    let fail = true;
+    const { user } = setup({ "GET /v1/profile/documents": () => (fail ? apiError(500, "internal") : { documents: [doc("d_00000001")] }) });
+    expect(await screen.findByText("Could not load documents")).toBeInTheDocument();
+    fail = false;
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByRole("list", { name: "Documents" })).toBeInTheDocument();
+  });
+
+  it("after a reload in the middle of processing, the queued document is on screen", async () => {
+    setup({ "GET /v1/profile/documents": { documents: [doc("d_00000003", { source: "bio", status: "queued", facts: 0 })] } });
+    expect(await screen.findByText("bio")).toBeInTheDocument();
+    expect(screen.getByText("queued")).toBeInTheDocument();
+    expect(screen.getByLabelText("Text to import")).toHaveValue("");
+  });
+
+  it("polls while processing, refreshes facts when done, then stops", async () => {
+    let listCalls = 0;
+    let factCalls = 0;
+    const { fetch } = setup({
+      "GET /v1/profile/documents": () => {
+        listCalls += 1;
+        return { documents: [doc("d_00000003", { status: listCalls >= 2 ? "done" : "processing", facts: listCalls >= 2 ? 1 : 0 })] };
+      },
+      "GET /v1/profile/facts": () => {
+        factCalls += 1;
+        return { facts: factCalls >= 2 ? [fact("f_0a1b", "Writes production Python")] : [], imports: [] };
+      },
+    });
+    expect(await screen.findByText("processing")).toBeInTheDocument();
+    expect(await screen.findByText("done", {}, { timeout: 5000 })).toBeInTheDocument();
+    expect(await screen.findByText("Writes production Python")).toBeInTheDocument();
+    expect(screen.getByText("Pending review (1)")).toBeInTheDocument();
+    const n = fetch.calls.filter((c) => c.url.startsWith("/v1/profile/documents")).length;
+    await new Promise((r) => setTimeout(r, 2000));
+    expect(fetch.calls.filter((c) => c.url.startsWith("/v1/profile/documents")).length).toBe(n);
+  }, 15_000);
+
+  it("refreshes facts when a document is first seen already done after an import", async () => {
+    let docs: ProfileDocument[] = [];
+    let factCalls = 0;
+    const { user } = setup({
+      "GET /v1/profile/documents": () => ({ documents: docs }),
+      "GET /v1/profile/facts": () => {
+        factCalls += 1;
+        return { facts: docs.length ? [fact("f_0a1b", "Writes production Python")] : [], imports: [] };
+      },
       "POST /v1/profile/import": () => {
-        facts = [fact("f_0a1b", "Writes production Python")];
-        return { dropped: { contact: 2, oversize: 1 }, facts, invalid: 1 };
+        docs = [doc("d_0a1b2c3d", { status: "done" })];
+        return json({ document: docs[0], reused: false }, 202);
+      },
+    });
+    await screen.findByText("No documents yet");
+    await user.type(screen.getByLabelText("Text to import"), "some text");
+    await user.click(screen.getByRole("button", { name: "Import" }));
+    expect(await screen.findByText("Writes production Python")).toBeInTheDocument();
+    expect(factCalls).toBeGreaterThanOrEqual(2);
+  });
+
+  it("retries a failed document", async () => {
+    let status: ProfileDocument["status"] = "failed";
+    const { fetch, user } = setup({
+      "GET /v1/profile/documents": () => ({ documents: [doc("d_00000002", { status, facts: 0, error: { code: "extraction_failed", message: "No usable facts were found." } })] }),
+      "POST /v1/profile/documents/d_00000002/retry": () => {
+        status = "queued";
+        return json({ document: doc("d_00000002", { status: "queued" }), reused: false }, 202);
+      },
+    });
+    await user.click(await screen.findByRole("button", { name: /^Retry/ }));
+    expect(await screen.findByText("queued")).toBeInTheDocument();
+    expect(fetch.calls.some((c) => c.method === "POST" && c.url === "/v1/profile/documents/d_00000002/retry")).toBe(true);
+  });
+
+  it("deletes a document and shows a refusal", async () => {
+    let docs = [doc("d_00000001"), doc("d_00000002", { source: "other" })];
+    const { fetch, user } = setup({
+      "GET /v1/profile/documents": () => ({ documents: docs }),
+      "DELETE /v1/profile/documents/d_00000001": () => {
+        docs = docs.slice(1);
+        return { ok: true };
+      },
+      "DELETE /v1/profile/documents/d_00000002": () => apiError(409, "document_busy"),
+    });
+    const rows = within(await screen.findByRole("list", { name: "Documents" })).getAllByRole("listitem");
+    await user.click(within(rows[0]!).getByRole("button", { name: /^Delete/ }));
+    await waitFor(() => expect(screen.queryByText("paste")).toBeNull());
+    expect(fetch.calls.some((c) => c.method === "DELETE" && c.url === "/v1/profile/documents/d_00000001")).toBe(true);
+    await user.click(screen.getByRole("button", { name: /^Delete/ }));
+    expect(await screen.findByText("Conflict")).toBeInTheDocument();
+  });
+
+  it("shows the kept text as plain text, never HTML", async () => {
+    const { user } = setup({
+      "GET /v1/profile/documents": { documents: [doc("d_00000001")] },
+      "GET /v1/profile/documents/d_00000001": { ...doc("d_00000001"), text: "I write <b>Python</b>.\nSecond line." },
+    });
+    await user.click(await screen.findByRole("button", { name: /^Show text/ }));
+    const pre = await waitFor(() => {
+      const el = document.querySelector(".pf-doc-text");
+      if (!el) throw new Error("not yet");
+      return el;
+    });
+    expect(pre.textContent).toBe("I write <b>Python</b>.\nSecond line.");
+    expect(pre.querySelector("b")).toBeNull();
+    await user.click(screen.getByRole("button", { name: /^Hide text/ }));
+    expect(document.querySelector(".pf-doc-text")).toBeNull();
+  });
+});
+
+describe("profile import", () => {
+  it("imports text, clears the box, and shows the saved message without echoing the text", async () => {
+    const SENTENCE = "my private sentence about a diagnosis";
+    let docs: ProfileDocument[] = [];
+    const { fetch, user } = setup({
+      "GET /v1/profile/documents": () => ({ documents: docs }),
+      "POST /v1/profile/import": () => {
+        docs = [doc("d_0a1b2c3d", { status: "queued", facts: 0 })];
+        return json({ document: docs[0], reused: false }, 202);
       },
     });
     await screen.findByText("Pending review (0)");
     await user.type(screen.getByLabelText("Text to import"), SENTENCE);
     expect(screen.getByText(`${SENTENCE.length} / 50,000 characters`)).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Import" }));
-    expect(await screen.findByText("3 sentences dropped: contact 2, oversize 1")).toBeInTheDocument();
-    expect(screen.getByText(/1 invalid proposal was skipped/)).toBeInTheDocument();
-    expect(await screen.findByText("Writes production Python")).toBeInTheDocument();
+    expect(await screen.findByText(/Saved\. Processing in the background/)).toBeInTheDocument();
+    expect(screen.getByLabelText("Text to import")).toHaveValue("");
+    expect(await screen.findByText("queued")).toBeInTheDocument();
     expect(fetch.calls.find((c) => c.method === "POST")?.body).toEqual({ text: SENTENCE, source: "paste" });
-    // the submitted text is cleared and never rendered back
     expect(document.body.textContent).not.toContain(SENTENCE);
     expect(document.querySelector('[data-anchor="btn:import-profile"]')).toBeInTheDocument();
+  });
+
+  it("a reused import (200) says so and processes nothing new", async () => {
+    const { user } = setup({
+      "GET /v1/profile/documents": { documents: [doc("d_0a1b2c3d")] },
+      "POST /v1/profile/import": { document: doc("d_0a1b2c3d"), reused: true },
+    });
+    await screen.findByText("Pending review (0)");
+    await user.type(screen.getByLabelText("Text to import"), "some text");
+    await user.click(screen.getByRole("button", { name: "Import" }));
+    expect(await screen.findByText(/Already imported on Mar 1, 2026.*nothing new to process\./)).toBeInTheDocument();
+    expect(screen.getByLabelText("Text to import")).toHaveValue("");
+  });
+
+  it("a 202 with reused:false shows Saved, not Already imported", async () => {
+    const { user } = setup({ "POST /v1/profile/import": () => json({ document: doc("d_0a1b2c3d", { status: "queued" }), reused: false }, 202) });
+    await screen.findByText("Pending review (0)");
+    await user.type(screen.getByLabelText("Text to import"), "some text");
+    await user.click(screen.getByRole("button", { name: "Import" }));
+    expect(await screen.findByText(/Saved\. Processing in the background/)).toBeInTheDocument();
+    expect(screen.queryByText(/Already imported/)).toBeNull();
+  });
+
+  it("keeps the text when the import is rejected", async () => {
+    const { user } = setup({ "POST /v1/profile/import": () => apiError(409, "too_many_documents") });
+    await screen.findByText("Pending review (0)");
+    await user.type(screen.getByLabelText("Text to import"), "keep me");
+    await user.click(screen.getByRole("button", { name: "Import" }));
+    expect(await screen.findByText("Too many imported documents")).toBeInTheDocument();
+    expect(screen.getByLabelText("Text to import")).toHaveValue("keep me");
   });
 
   it("droppedSummary renders counts only and neutralises odd category keys", () => {

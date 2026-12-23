@@ -779,8 +779,14 @@ def create_app(
             except Exception:  # settings unreadable at startup must not stop the server
                 _log.warning("could not determine the web search backend at startup")
         try:
+            state.profile.start()  # resume documents left queued or processing by the previous run
+        except Exception:  # an unreadable profile.db must not stop the server
+            _log.warning("could not resume profile documents at startup")
+        try:
             yield
         finally:
+            with contextlib.suppress(Exception):
+                await state.profile.stop()  # interrupted documents stay queued for the next start
             await state.chat_service.aclose()
             tasks = [r.task for r in state.runs.values() if r.active and r.task is not None]
             for t in tasks:

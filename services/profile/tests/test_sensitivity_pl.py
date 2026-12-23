@@ -4,7 +4,7 @@
 import pytest
 from mye_kit.engine import default_engine
 from mye_profile.sensitivity import MAX_SENTENCE, classify, filter_text
-from profile_helpers import extraction, fact
+from profile_helpers import extraction, fact, run_import
 
 
 def dump_db(svc) -> str:
@@ -125,9 +125,7 @@ def test_extracted_polish_labels_are_dropped_and_counted(make, caplog):
         fact("f5", "Katolik", "Goal"),
         fact("f6", "Mam 34 lata", "Goal"),
     ))
-    r = client.post("/v1/profile/import", json={"text": "Buduję API w Rust i FastAPI."})
-    assert r.status_code == 200, r.text
-    body = r.json()
+    body = run_import(client, "Buduję API w Rust i FastAPI.")
     assert [f["text"] for f in body["facts"]] == ["Python i FastAPI"]
     assert body["dropped"] == {"age": 1, "faith": 1, "family": 1, "health": 1, "nationality": 1}
     stored = dump_db(svc) + repr(svc.store.import_log())

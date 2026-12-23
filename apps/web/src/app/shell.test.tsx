@@ -2,7 +2,7 @@ import { render, screen } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { ToastProvider } from "@mye/ui";
 import { MemoryRouter } from "react-router-dom";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { AppRoutes } from "./routes";
 
 const at = (path: string) =>
@@ -15,6 +15,24 @@ const at = (path: string) =>
   );
 
 describe("shell", () => {
+  beforeEach(() => localStorage.clear());
+
+  it("remembers the last idea across a reload (a fresh mount on /profile)", async () => {
+    const first = at("/ideas/example-idea/report");
+    await screen.findByRole("heading", { name: "Report" });
+    first.unmount();
+    at("/settings");
+    expect(await screen.findByRole("heading", { name: "Settings" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Report" })).toHaveAttribute("href", "/ideas/example-idea/report");
+  });
+
+  it("ignores a malformed remembered idea", async () => {
+    localStorage.setItem("mye.lastIdea", "../evil/path");
+    at("/");
+    expect(await screen.findByRole("heading", { name: "Workspace" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Agent desk/ })).toBeDisabled();
+  });
+
   it("renders the workspace at / with idea-scoped nav disabled", async () => {
     at("/");
     expect(await screen.findByRole("heading", { name: "Workspace" })).toBeInTheDocument();

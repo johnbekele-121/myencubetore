@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Hono } from "hono";
 import { createServer } from "../src/server.js";
 import { SqliteRepo } from "../src/repo-sqlite.js";
-import { profileProxy, PROFILE_IMPORT_TIMEOUT_MS, PROFILE_TIMEOUT_MS } from "../src/profile-proxy.js";
+import { profileProxy, PROFILE_TIMEOUT_MS } from "../src/profile-proxy.js";
 import { fakeEngine } from "./fixtures.js";
 
 const TOKEN = "fake-token-0000000000000000000000000000";
@@ -79,6 +79,10 @@ describe("profile proxy", () => {
     ["GET", "/v1/profile/facts?status=pending", "/v1/profile/facts?status=pending"],
     ["POST", "/v1/profile/facts/f_0a1b/confirm", "/v1/profile/facts/f_0a1b/confirm"],
     ["DELETE", "/v1/profile/facts/f_0a1b", "/v1/profile/facts/f_0a1b"],
+    ["GET", "/v1/profile/documents", "/v1/profile/documents"],
+    ["GET", "/v1/profile/documents/d_0a1b2c3d", "/v1/profile/documents/d_0a1b2c3d"],
+    ["POST", "/v1/profile/documents/d_0a1b2c3d/retry", "/v1/profile/documents/d_0a1b2c3d/retry"],
+    ["DELETE", "/v1/profile/documents/d_0a1b2c3d", "/v1/profile/documents/d_0a1b2c3d"],
     ["GET", "/v1/profile/graph", "/v1/profile/graph"],
     ["GET", "/v1/profile/coverage?ideaId=example&market=PL&funding=angel", "/v1/profile/coverage?ideaId=example&market=PL&funding=angel"],
     ["GET", "/v1/profile/agent-context?ideaId=example", "/v1/profile/agent-context?ideaId=example"],
@@ -111,6 +115,56 @@ describe("profile proxy", () => {
       expect((await res.json()) as { error: { code: string } }).toMatchObject({ error: { code: "invalid_request" } });
     }
     expect(seen).toHaveLength(0);
+  });
+
+  it("422 for a malformed document id, without forwarding", async () => {
+    const call = mk(await startPython());
+    for (const [method, path] of [
+      ["GET", "/v1/profile/documents/BAD"],
+      ["GET", "/v1/profile/documents/d_xyz"],
+      ["GET", "/v1/profile/documents/d_0a1b"],
+      ["POST", "/v1/profile/documents/f_0a1b2c3d/retry"],
+      ["DELETE", "/v1/profile/documents/D_0A1B2C3D"],
+    ] as const) {
+      const res = await call(path, { method });
+      expect(res.status).toBe(422);
+      expect((await res.json()) as { error: { code: string } }).toMatchObject({ error: { code: "invalid_request" } });
+    }
+    expect(seen).toHaveLength(0);
+  });
+
+  it("passes 202 and 200 through for import and retry", async () => {
+    const doc = { document: { id: "d_0a1b2c3d" }, reused: false };
+    const f = upstream(202, doc);
+    const call = mk("http://127.0.0.1:1", { fetch: f });
+    const imp = await call("/v1/profile/import", { method: "POST", body: JSON.stringify({ text: "hi", source: "paste" }) });
+    expect(imp.status).toBe(202);
+    expect(await imp.json()).toEqual(doc);
+    const retry = await call("/v1/profile/documents/d_0a1b2c3d/retry", { method: "POST" });
+    expect(retry.status).toBe(202);
+    const reused = await mk("http://127.0.0.1:1", { fetch: upstream(200, { ...doc, reused: true }) })("/v1/profile/import", { method: "POST", body: "{}" });
+    expect(reused.status).toBe(200);
+    expect(((await reused.json()) as { reused: boolean }).reused).toBe(true);
+  });
+
+  it("maps document error codes to fixed messages", async () => {
+    const secret = "profile-text-that-must-not-leak";
+    for (const [status, code, msg] of [
+      [409, "too_many_documents", "Too many imported documents"],
+      [409, "too_many_pending", "pending facts"],
+      [409, "not_retryable", "only failed"],
+      [409, "document_busy", "still being processed"],
+      [404, "not_found", "not found"],
+    ] as const) {
+      const call = mk("http://127.0.0.1:1", { fetch: upstream(status, { error: { code, message: secret } }) });
+      const res = await call("/v1/profile/documents/d_0a1b2c3d", { method: "DELETE" });
+      expect(res.status).toBe(status);
+      const text = await res.text();
+      expect(text).not.toContain(secret);
+      const body = JSON.parse(text) as { error: { code: string; message: string } };
+      expect(body.error.code).toBe(code);
+      expect(body.error.message).toContain(msg);
+    }
   });
 
   it("maps upstream errors to a fixed code and message, never echoing upstream text", async () => {
@@ -179,20 +233,19 @@ describe("profile proxy", () => {
     expect(seen[0]!.path).toBe("/v1/profile/facts");
   });
 
-  it("504 on timeout; import has its own, longer budget", async () => {
+  it("504 on timeout, import included", async () => {
     delayMs = 300;
     const url = await startPython();
-    const app = new Hono().route("/", profileProxy({ agentsUrl: url, internalToken: TOKEN, timeoutMs: 50, importTimeoutMs: 2000 }));
+    const app = new Hono().route("/", profileProxy({ agentsUrl: url, internalToken: TOKEN, timeoutMs: 50 }));
     const slow = await app.request("/v1/profile/graph");
     expect(slow.status).toBe(504);
     expect(await slow.json()).toMatchObject({ error: { code: "upstream_timeout" } });
     const imp = await app.request("/v1/profile/import", { method: "POST", body: JSON.stringify({ text: "hi" }), headers: { "content-type": "application/json" } });
-    expect(imp.status).toBe(200);
+    expect(imp.status).toBe(504);
   });
 
-  it("default timeouts: 15 s ordinary, 90 s import", () => {
+  it("default timeout is 15 s, import included", () => {
     expect(PROFILE_TIMEOUT_MS).toBe(15_000);
-    expect(PROFILE_IMPORT_TIMEOUT_MS).toBe(90_000);
   });
 
   it("sends no authorization header without an internal token", async () => {

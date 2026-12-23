@@ -47,6 +47,8 @@ export function ProblemView({ error, onRetry }: { error: unknown; onRetry?: () =
 export const KEYS = {
   facts: "profile:facts",
   graph: "profile:graph",
+  documents: "profile:documents",
+  document: (id: string) => `profile:document:${id}`,
   coverage: (idea: string, market: string, funding: string) => `profile:coverage:${idea}:${market}:${funding}`,
   context: (idea: string | undefined, market: string, funding: string) => `profile:context:${idea ?? "-"}:${market}:${funding}`,
 };

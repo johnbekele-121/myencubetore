@@ -19,6 +19,13 @@ export type FactNodeType =
   | "Idea"
   | "Preference"
   | "Unknown";
+/**
+ * queued and processing run in the background; failed can be retried without pasting again.
+ *
+ * This interface was referenced by `ProfilePayloads`'s JSON-Schema
+ * via the `definition` "DocumentStatus".
+ */
+export type DocumentStatus = "queued" | "processing" | "done" | "failed";
 
 /**
  * Builder-profile payloads for /v1/profile/* (Python services/profile -> Node proxy -> web). Only the $defs are used. Graph responses are graph.schema.json BuilderGraph. No identity attributes exist in any shape here.
@@ -82,16 +89,102 @@ export interface ImportRequest {
   source?: string;
 }
 /**
+ * Imported text saved before processing. Holds only sentences that passed the sensitivity filter; dropped text is never stored.
+ *
  * This interface was referenced by `ProfilePayloads`'s JSON-Schema
- * via the `definition` "ImportResult".
+ * via the `definition` "ProfileDocument".
  */
-export interface ImportResult {
+export interface ProfileDocument {
+  id: string;
+  source: string;
+  /**
+   * ISO-8601 UTC timestamp
+   */
+  createdAt: string;
+  /**
+   * ISO-8601 UTC timestamp
+   */
+  updatedAt: string;
+  status: DocumentStatus;
+  /**
+   * Characters of kept (filtered) text stored in the document
+   */
+  chars: number;
+  /**
+   * Sentences kept after the sensitivity filter
+   */
+  kept: number;
   dropped: DroppedCounts;
   /**
-   * @maxItems 60
+   * Facts proposed when processing finished
    */
-  facts: Fact[];
-  invalid: number;
+  facts: number;
+  invalid?: number;
+  attempts: number;
+  error?: {
+    code: string;
+    message: string;
+  };
+}
+/**
+ * This interface was referenced by `ProfilePayloads`'s JSON-Schema
+ * via the `definition` "ProfileDocumentDetail".
+ */
+export interface ProfileDocumentDetail {
+  id: string;
+  source: string;
+  /**
+   * ISO-8601 UTC timestamp
+   */
+  createdAt: string;
+  /**
+   * ISO-8601 UTC timestamp
+   */
+  updatedAt: string;
+  status: DocumentStatus;
+  /**
+   * Characters of kept (filtered) text stored in the document
+   */
+  chars: number;
+  /**
+   * Sentences kept after the sensitivity filter
+   */
+  kept: number;
+  dropped: DroppedCounts;
+  /**
+   * Facts proposed when processing finished
+   */
+  facts: number;
+  invalid?: number;
+  attempts: number;
+  error?: {
+    code: string;
+    message: string;
+  };
+  /**
+   * The kept (filtered) sentences, one per line
+   */
+  text: string;
+}
+/**
+ * This interface was referenced by `ProfilePayloads`'s JSON-Schema
+ * via the `definition` "DocumentList".
+ */
+export interface DocumentList {
+  /**
+   * @maxItems 50
+   */
+  documents: ProfileDocument[];
+}
+/**
+ * POST /v1/profile/import: 202 with a new document queued for processing, or 200 with reused=true when the same filtered text was already imported.
+ *
+ * This interface was referenced by `ProfilePayloads`'s JSON-Schema
+ * via the `definition` "ImportAccepted".
+ */
+export interface ImportAccepted {
+  document: ProfileDocument;
+  reused: boolean;
 }
 /**
  * This interface was referenced by `ProfilePayloads`'s JSON-Schema

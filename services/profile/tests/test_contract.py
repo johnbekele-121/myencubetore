@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 from mye_kit.schemas import def_errors
-from profile_helpers import GOOD, extraction, fact
+from profile_helpers import GOOD, extraction, fact, run_import
 
 REPLY = extraction(
     fact("a", "Python in production", level=3),
@@ -23,15 +23,44 @@ def ok(definition: str, payload) -> None:
 @pytest.fixture
 def seeded(make):
     _svc, _router, client = make(REPLY)
-    res = client.post("/v1/profile/import", json={"text": GOOD, "source": "paste"})
-    return client, res
+    return client, run_import(client, GOOD, "paste")
+
+
+def test_import_accepted_and_documents(make):
+    _svc, _router, client = make(REPLY)
+    r = client.post("/v1/profile/import", json={"text": GOOD, "source": "paste"})
+    assert r.status_code == 202
+    ok("ImportAccepted", r.json())
+    assert r.json()["reused"] is False and r.json()["document"]["status"] == "queued"
+    client.drain()
+    did = r.json()["document"]["id"]
+    ok("DocumentList", client.get("/v1/profile/documents").json())
+    ok("ProfileDocumentDetail", client.get(f"/v1/profile/documents/{did}").json())
+    again = client.post("/v1/profile/import", json={"text": GOOD, "source": "paste"})
+    assert again.status_code == 200
+    ok("ImportAccepted", again.json())
+    ok("OkResponse", client.delete(f"/v1/profile/documents/{did}").json())
+
+
+def test_failed_document_and_retry_validate(make):
+    from profile_helpers import FakeRouter
+    _svc, _router, client = make(router=FakeRouter("nope"))
+    r = client.post("/v1/profile/import", json={"text": GOOD})
+    client.drain()
+    doc = client.get(f"/v1/profile/documents/{r.json()['document']['id']}").json()
+    assert doc["status"] == "failed"
+    ok("ProfileDocumentDetail", doc)
+    retry = client.post(f"/v1/profile/documents/{doc['id']}/retry")
+    assert retry.status_code == 202
+    ok("ImportAccepted", retry.json())
+    client.drain()
+    ok("DocumentList", client.get("/v1/profile/documents").json())
 
 
 def test_import_result_and_facts(seeded):
-    client, res = seeded
-    body = res.json()
+    client, body = seeded
     assert body["facts"]
-    ok("ImportResult", body)
+    ok("ProfileDocumentDetail", body["document"])
     for f in body["facts"]:
         ok("Fact", f)
     ok("FactList", client.get("/v1/profile/facts").json())
@@ -40,20 +69,21 @@ def test_import_result_and_facts(seeded):
 
 def test_dropped_counts_are_validated(make):
     _svc, _r, client = make(REPLY)
-    body = client.post("/v1/profile/import", json={"text": "Notes about medication zqhealth. " + GOOD}).json()
+    body = run_import(client, "Notes about medication zqhealth. " + GOOD)
     assert body["dropped"]
-    ok("ImportResult", body)
+    ok("ProfileDocumentDetail", body["document"])
 
 
 def test_import_with_no_kept_sentences(make):
     _svc, _r, client = make(REPLY)
-    ok("ImportResult", client.post("/v1/profile/import", json={"text": "My home address is zqaddress."}).json())
+    r = client.post("/v1/profile/import", json={"text": "My home address is zqaddress."})
+    ok("ImportAccepted", r.json())
     ok("FactList", client.get("/v1/profile/facts").json())
 
 
 def test_confirm_merge_remove_graph(seeded):
     client, res = seeded
-    facts = res.json()["facts"]
+    facts = res["facts"]
     skills = [f["id"] for f in facts if f["nodeType"] == "Skill"]
     for f in facts:
         c = client.post(f"/v1/profile/facts/{f['id']}/confirm")
@@ -67,7 +97,7 @@ def test_confirm_merge_remove_graph(seeded):
 
 def test_coverage_and_agent_context(seeded):
     client, res = seeded
-    for f in res.json()["facts"]:
+    for f in res["facts"]:
         client.post(f"/v1/profile/facts/{f['id']}/confirm")
     cov = client.get("/v1/profile/coverage?ideaId=shiftplate")
     assert cov.status_code == 200, cov.text
@@ -85,6 +115,7 @@ def test_empty_state(make):
 def test_errors_match_error_shape(make):
     _svc, _r, client = make(REPLY)
     for r in (client.get("/v1/profile/facts?status=x"), client.post("/v1/profile/facts/nope/confirm"),
+              client.get("/v1/profile/documents/nope"), client.delete("/v1/profile/documents/d_00000000"),
               client.get("/v1/profile/coverage"), client.get("/v1/profile/coverage?ideaId=shiftplate&market=XX"),
               client.post("/v1/profile/import", json={"text": ""}), client.post("/v1/profile/facts/merge", json={})):
         assert r.status_code >= 400
