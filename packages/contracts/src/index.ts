@@ -37,7 +37,7 @@ export type { TierMap as TierMapWrite, Limits as LimitsWrite } from "../gen/ts/s
 export type { UiAction } from "../gen/ts/ui-action.js";
 export type { BuilderGraph, Node as GraphNode, Edge as GraphEdge, NodeType, Tier } from "../gen/ts/graph.js";
 export type { PersonaSpec } from "../gen/ts/persona.js";
-export type { EngineCall, Requirement, CoverageRow } from "../gen/ts/engine.js";
+export type { EngineCall, Requirement, CoverageRow, OverallOutput, Verdict } from "../gen/ts/engine.js";
 export type {
   Question,
   ProposedQuestion,

@@ -6,7 +6,7 @@ import { InMemoryRepo } from "../src/repo.js";
 import { answerParas, buildReportPdf, slugify, splitLead, truncate } from "../src/pdf/report-pdf.js";
 import { wrapSegments } from "../src/pdf/layout.js";
 import { defaultEngine } from "../src/engine.js";
-import { fakeEngine } from "./fixtures.js";
+import { fakeEngine, seedReport } from "./fixtures.js";
 import { input, questions, report, richInput, sources } from "./pdf-fixtures.js";
 import { extract } from "./pdf-text.js";
 
@@ -19,9 +19,10 @@ const get = (path: string) => app.request(`/v1${path}`, { headers: H });
 
 beforeEach(async () => {
   const qa = new InMemoryQaRepo();
-  app = createApp({ repo: new InMemoryRepo(), engine: fakeEngine, qa, internalToken: TOKEN, newId: () => "shiftplate" });
+  const repo = new InMemoryRepo();
+  app = createApp({ repo, engine: fakeEngine, qa, internalToken: TOKEN, newId: () => "shiftplate" });
   await app.request("/v1/ideas", { method: "POST", headers: H, body: JSON.stringify({ raw: input.raw }) });
-  await app.request("/v1/reports/shiftplate/versions", { method: "POST", headers: H, body: JSON.stringify({ ...report, version: 1 }) });
+  await seedReport(repo, "u1", report);
   qa.addQuestions("shiftplate", [{ by: "customer", dimension: "customer_pull", question: questions[0]!.question, why: "Sizes the first pilot.", rubric: ["a", "b", "c", "d"] }], "2026-12-22T00:00:00.000Z", () => "q-1");
 });
 
@@ -66,7 +67,7 @@ describe("GET /v1/ideas/:id/report.pdf", { timeout: 30_000 }, () => {
   });
 
   it("takes the overall from the engine", async () => {
-    const engine = { ...fakeEngine, overall: async () => ({ overall: 7.25, passesGate: true }) };
+    const engine = { ...fakeEngine, overall: async () => ({ overall: 7.25, verdict: "go" as const, assessed: 3, total: 4 }) };
     const a = createApp({ repo: new InMemoryRepo(), engine, internalToken: TOKEN, newId: () => "shiftplate" });
     await a.request("/v1/ideas", { method: "POST", headers: H, body: JSON.stringify({ raw: input.raw }) });
     await a.request("/v1/reports/shiftplate/versions", { method: "POST", headers: H, body: JSON.stringify({ ...report, version: 1 }) });
@@ -259,5 +260,41 @@ describe("helpers", () => {
     expect(wrapSegments([s("x".repeat(30))], 50, (t) => m(t)).length).toBe(3);
     const glued = wrapSegments([s("aaaa "), s("[1]"), s("[2]")], 40, (t) => m(t));
     expect(glued.map((l) => l.items.map((i) => i.text).join(""))).toEqual(["aaaa", "[1][2]"]);
+  });
+});
+
+describe("assessed dimensions in the PDF", { timeout: 30_000 }, () => {
+  const partial = (): typeof report => ({ ...report, dimensions: report.dimensions.map((d, i) => (i === 0 ? { ...d } : { ...d, assessed: false })) });
+
+  it("shows Not assessed, the basis line and an Incomplete chip", async () => {
+    const r = partial();
+    const t = await extract(await buildReportPdf({ ...input, report: r, overall: 6.2, passesGate: false, verdict: "incomplete", assessed: 1, total: r.dimensions.length }));
+    const all = norm(t.pages.join(" "));
+    expect(t.pages[0]).toContain("Incomplete");
+    expect(t.pages[0]).toContain(`6.2 / 10`);
+    expect(t.pages[0]).toContain(`based on 1 of ${r.dimensions.length} dimensions`);
+    expect(t.pages[0]).not.toContain("Below the gate");
+    expect(all).toContain("Not assessed");
+    expect(all.match(/Not assessed/g)!.length).toBeGreaterThanOrEqual(2 * (r.dimensions.length - 1));
+  });
+
+  it("legacy reports (no flags, no verdict) render as before", async () => {
+    const t = await extract(await buildReportPdf(input));
+    const all = norm(t.pages.join(" "));
+    expect(all).not.toContain("Not assessed");
+    expect(all).not.toContain("Incomplete");
+    expect(t.pages[0]).toContain("Below the gate");
+    expect(t.pages[0]).toContain("gate 6.5");
+  });
+
+  it("the route passes the engine's verdict and counts through", async () => {
+    const repo = new InMemoryRepo();
+    const engine = { ...fakeEngine, overall: async () => ({ overall: 4.4, verdict: "incomplete" as const, assessed: 1, total: 3 }) };
+    const a = createApp({ repo, engine, internalToken: TOKEN, newId: () => "shiftplate" });
+    await a.request("/v1/ideas", { method: "POST", headers: H, body: JSON.stringify({ raw: input.raw }) });
+    await seedReport(repo, "u1", partial());
+    const t = await extract(new Uint8Array(await (await a.request("/v1/ideas/shiftplate/report.pdf", { headers: H })).arrayBuffer()));
+    expect(t.pages[0]).toContain("based on 1 of 3 dimensions");
+    expect(t.pages[0]).toContain("Incomplete");
   });
 });
