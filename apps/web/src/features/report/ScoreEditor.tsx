@@ -5,8 +5,9 @@ import { api, ApiError } from "../../api/client";
 import { onReportWritten } from "../../state/invalidate";
 import { invalidatePrefix } from "../../state/useQuery";
 import { fmt } from "./parts";
+import type { Verdict } from "../../lib/verdict";
 
-export type Engine = { state: "loading" } | { state: "unavailable" } | ({ state: "ready" } & { overall: number; passesGate: boolean });
+export type Engine = { state: "loading" } | { state: "unavailable" } | ({ state: "ready" } & { overall: number; passesGate: boolean; verdict?: Verdict | undefined; assessed?: number | undefined; total?: number | undefined });
 
 /** Dimension edit dialog: engine preview of the overall, then a manual `setScore` patch (the API stays the only writer). */
 export function ScoreEditor({
@@ -61,7 +62,7 @@ export function ScoreEditor({
   const note = !valid
     ? "Enter a score between 0 and 10."
     : preview.state === "ready"
-      ? `Preview: ${fmt(preview.overall)} (${preview.passesGate ? "passes" : "below"} the gate)`
+      ? `Preview: ${fmt(preview.overall)} (${preview.verdict === "incomplete" ? "incomplete: too few dimensions assessed" : preview.passesGate ? "passes the gate" : "below the gate"})`
       : preview.state === "loading"
         ? "Preview: computing..."
         : "Preview unavailable; you can still save.";
