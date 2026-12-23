@@ -13,3 +13,12 @@
 .ws-seg { display: flex; flex-wrap: wrap; gap: var(--space-1); }
 .ws-seg .mye-chip { min-height: var(--control-h); }
 .ws-hint { color: var(--text-muted); font-size: var(--text-xs); margin: 0; }
+/* Secondary line (version, updated) replaces those two columns below 1024px; the stacked card under 640px shows them as labelled rows instead. */
+.ws-meta { display: none; color: var(--text-muted); font-size: var(--text-xs); line-height: var(--leading-xs); }
+@media (max-width: 1023px) and (min-width: 640px) {
+  .ws-meta { display: block; }
+  .ws-table .mye-table th:nth-child(3), .ws-table .mye-table td:nth-child(3),
+  .ws-table .mye-table th:nth-child(5), .ws-table .mye-table td:nth-child(5) { display: none; }
+}
+.ws-table .mye-table td:first-child .ws-open { max-width: 100%; }
+@media (max-width: 639px) { .ws-table .ws-open { white-space: normal; text-align: right; display: block; } }

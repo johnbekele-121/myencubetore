@@ -6,7 +6,7 @@
 :where(.mye-btn, .mye-chip, .mye-tab, .mye-input, .mye-nav-item, .mye-menu-item, .mye-table-sort, .mye-crumb, .mye-skip, .mye-table-wrap, .mye-tabpanel, .mye-dialog, .mye-drawer, .mye-toast-x, .mye-frame-main):focus-visible {
   outline: 2px solid var(--focus); outline-offset: 2px;
 }
-.mye-frame-main:focus-visible { outline: none; }
+.mye-frame-main:focus-visible { outline: none; } /* tabIndex -1: focus target only, not keyboard-reachable */
 
 /* ---- Button ---- */
 .mye-btn { display: inline-flex; align-items: center; justify-content: center; gap: var(--space-2); min-height: var(--control-h); padding: 0 var(--space-3); border-radius: var(--radius); border: 1px solid var(--border-strong); background: var(--surface); color: var(--text); font: var(--weight-medium) var(--text-md)/1 var(--font-sans); cursor: pointer; white-space: nowrap; transition: background-color var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease); }
@@ -58,8 +58,9 @@
 .mye-card-title { margin: 0; font: var(--weight-semibold) var(--text-lg)/var(--leading-lg) var(--font-sans); }
 .mye-card-actions { display: flex; gap: var(--space-2); flex-wrap: wrap; }
 
-.mye-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 1px; background: var(--border); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
-.mye-stat { display: flex; flex-direction: column; gap: 2px; background: var(--surface); padding: var(--space-3) var(--space-4); min-width: 0; }
+/* Cells wrap and grow to fill each row. Dividers are the cells' own top/left borders, pulled 1px over their neighbours; the container clips the outer ones. No painted gap, so a short last row never shows an empty cell. */
+.mye-stats { display: flex; flex-wrap: wrap; border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; background: var(--surface); }
+.mye-stat { flex: 1 1 160px; display: flex; flex-direction: column; gap: 2px; background: var(--surface); padding: var(--space-3) var(--space-4); min-width: 0; margin: -1px 0 0 -1px; border-top: 1px solid var(--border); border-left: 1px solid var(--border); }
 .mye-stat.is-new { background: var(--highlight); }
 .mye-stat-label { order: -1; font: var(--weight-regular) var(--text-xs)/var(--leading-xs) var(--font-sans); color: var(--text-muted); }
 .mye-stat-value { font: var(--weight-semibold) var(--text-2xl)/var(--leading-2xl) var(--font-sans); font-variant-numeric: tabular-nums; letter-spacing: -0.01em; overflow-wrap: anywhere; }
@@ -174,7 +175,7 @@
 .mye-skip:focus { left: var(--space-2); }
 .mye-frame-sidebar { grid-area: side; display: flex; flex-direction: column; gap: var(--space-4); min-height: 0; overflow-y: auto; padding: var(--space-3); background: var(--surface-2); border-right: 1px solid var(--border); }
 .mye-frame-topbar { grid-area: top; display: flex; align-items: center; gap: var(--space-3); min-width: 0; padding: 0 var(--space-4); background: var(--surface); border-bottom: 1px solid var(--border); }
-.mye-frame-main { grid-area: main; min-width: 0; min-height: 0; overflow-y: auto; }
+.mye-frame-main { grid-area: main; min-width: 0; min-height: 0; overflow-y: auto; scroll-padding-bottom: 8rem; /* focused fields stay clear of sticky save bars */ }
 .mye-frame-content { max-width: var(--content-max); margin: 0 auto; padding: var(--space-5) var(--space-4); min-width: 0; }
 .mye-frame-scrim { display: none; }
 @media (max-width: 899px) {

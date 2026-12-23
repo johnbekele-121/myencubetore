@@ -29,6 +29,9 @@ export function ScoreEditor({
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState<string[]>([]);
   const [stale, setStale] = useState(false);
+  // The version the user started from. Never read live: a background refresh must not move the 409 guard.
+  const [base, setBase] = useState(report.version);
+  const changed = report.version !== base;
   const num = draft.trim() === "" ? NaN : Number(draft);
   const valid = Number.isFinite(num) && num >= 0 && num <= 10;
   const close = () => onDraft(dim.key, undefined);
@@ -39,7 +42,7 @@ export function ScoreEditor({
     setStale(false);
     const patch: ReportPatch = {
       ideaId,
-      baseVersion: report.version,
+      baseVersion: base,
       author: { kind: "founder", id: "local" },
       reason: `Manual score for ${dim.label}`,
       ops: [{ op: "setScore", dimension: dim.key, score: num, manual: true }],
@@ -90,13 +93,28 @@ export function ScoreEditor({
             step={0.1}
             value={draft}
             onChange={(e) => onDraft(dim.key, e.target.value)}
-            aria-label={`New score for ${dim.label}`}
           />
         </Field>
         <p className="rp-note" aria-live="polite" data-testid="preview-overall">
           {note}
         </p>
-        {stale ? (
+        {changed ? (
+          <p className="rp-err" role="alert">
+            The report changed to version {report.version} while you were editing.{" "}
+            <button
+              type="button"
+              className="rp-link"
+              onClick={() => {
+                setBase(report.version);
+                setStale(false);
+                onDraft(dim.key, String(dim.score));
+              }}
+            >
+              Reload values
+            </button>
+          </p>
+        ) : null}
+        {stale && !changed ? (
           <p className="rp-err" role="alert">
             Report changed, reload.{" "}
             <button type="button" className="rp-link" onClick={() => invalidatePrefix(`report:${ideaId}:`)}>

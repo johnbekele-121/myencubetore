@@ -42,15 +42,16 @@ function Desk({ ideaId, runId, cards }: { ideaId: string; runId: string; cards: 
   const selectedId = picked !== undefined ? picked : (list.find((p) => p.status === "running")?.id ?? null);
 
   const known = new Set<string>(cards.map((c) => c.id));
-  const extras: ViewCard[] = list.filter((p) => !known.has(p.id)).map((p) => ({ id: p.id, name: p.id, initials: initialsOf(p.id), color: "" }));
+  // personas outside the known cards; a stable string key so the memo only recomputes when the set changes
+  const extraKey = list.filter((p) => !known.has(p.id)).map((p) => p.id).join("\n");
   const groups = useMemo(() => {
+    const extras: ViewCard[] = extraKey ? extraKey.split("\n").map((id) => ({ id, name: id, initials: initialsOf(id), color: "" })) : [];
     const byWave: { wave: number; cards: ViewCard[] }[] = WAVES.map((w) => ({
       wave: w,
       cards: cards.filter((c) => c.wave === w),
     })).filter((g) => g.cards.length > 0);
     return extras.length ? [...byWave, { wave: -1, cards: extras }] : byWave;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cards, extras.length]);
+  }, [cards, extraKey]);
   const nameOf = (id: string) => cards.find((c) => c.id === id)?.name ?? id;
   const selected = groups.flatMap((g) => g.cards).find((c) => c.id === selectedId);
 

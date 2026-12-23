@@ -57,7 +57,7 @@ export function ImportTab({ api }: { api: Api }) {
         <Field
           label="Text to import"
           hint={
-            <span aria-live="polite" className="pf-count" data-over={over || undefined}>
+            <span className="pf-count" data-over={over || undefined}>
               {text.length.toLocaleString("en-US")} / {MAX_IMPORT_CHARS.toLocaleString("en-US")} characters
             </span>
           }

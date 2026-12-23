@@ -4,7 +4,7 @@ import { Icon } from "./Icon.js";
 export interface ToastInput {
   message: string;
   tone?: "good" | "warn" | "crit" | "neutral";
-  /** ms; 0 = sticky. Default 5000. */
+  /** ms; 0 = sticky. Default 5000, except error (crit) toasts, which stay until dismissed. */
   durationMs?: number;
 }
 interface ToastItem extends ToastInput {
@@ -41,13 +41,14 @@ export function ToastProvider({ children }: { children: ReactNode }) {
 }
 
 function ToastView({ item, onDone }: { item: ToastItem; onDone: (id: number) => void }) {
-  const ms = item.durationMs ?? 5000;
+  const tone = item.tone ?? "neutral";
+  // Error toasts stay until dismissed unless the caller asks for a duration.
+  const ms = item.durationMs ?? (tone === "crit" ? 0 : 5000);
   useEffect(() => {
     if (!ms) return;
     const t = setTimeout(() => onDone(item.id), ms);
     return () => clearTimeout(t);
   }, [ms, item.id, onDone]);
-  const tone = item.tone ?? "neutral";
   return (
     <div className="mye-toast" data-tone={tone} role={tone === "crit" ? "alert" : "status"}>
       <span className="mye-toast-msg">{item.message}</span>
