@@ -78,7 +78,7 @@ export function SourcesTable({ sources, findings, names }: { sources: Source[]; 
       cell: (s) => {
         const href = safeHref(s.url);
         return (
-          <div className="rp-src" {...anchorProps("source", s.id)}>
+          <div className="rp-src">
             {href ? (
               <a href={href} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">
                 {s.title}
@@ -114,6 +114,7 @@ export function SourcesTable({ sources, findings, names }: { sources: Source[]; 
       columns={columns}
       rows={sources}
       rowKey={(s) => String(s.id)}
+      rowProps={(s) => ({ anchor: anchorProps("source", s.id)["data-anchor"] })}
       empty="No sources yet. Sources appear when personas cite research."
     />
   );
@@ -127,7 +128,7 @@ export function AssumptionsTable({ assumptions }: { assumptions: Assumption[] })
       id: "text",
       header: "Assumption",
       rowHeader: true,
-      cell: (a) => <div {...anchorProps("assumption", a.id)}>{a.text}</div>,
+      cell: (a) => a.text,
     },
     {
       id: "status",
@@ -142,5 +143,5 @@ export function AssumptionsTable({ assumptions }: { assumptions: Assumption[] })
       width: "12rem",
     },
   ];
-  return <Table label="Assumptions" columns={columns} rows={assumptions} rowKey={(a) => a.id} empty="No assumptions yet." />;
+  return <Table label="Assumptions" columns={columns} rows={assumptions} rowKey={(a) => a.id} rowProps={(a) => ({ anchor: anchorProps("assumption", a.id)["data-anchor"] })} empty="No assumptions yet." />;
 }

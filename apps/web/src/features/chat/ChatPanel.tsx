@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ChatMessage, ChatMode } from "@mye/contracts";
-import { Button, Icon, Kbd, Menu, Select, Spinner, StatusDot, Textarea } from "@mye/ui";
+import { Button, Icon, Kbd, Menu, SegmentedControl, Select, Spinner, StatusDot, Textarea } from "@mye/ui";
 import { api, ApiError, type PersonaCard } from "../../api/client";
 import { anchorProps, useAnchor } from "../../anchors";
 import { personaList, useRun } from "../../state/runStore";
@@ -117,7 +117,9 @@ export function ChatPanel({ ideaId, onClose, open = true, onRequestOpen, executo
   const boxRef = useRef<HTMLTextAreaElement>(null);
 
   // keep sessionStorage and ?session= in step with the pointer of the current scope
-  useEffect(() => saveSessions(sessions), [sessions]);
+  useEffect(() => {
+    saveSessions(sessions);
+  }, [sessions]);
   const synced = useRef<{ scope: string; value: string }>({ scope: routeScope, value: sessionParam });
   const mine = sessions[routeScope] ?? "";
   useEffect(() => {
@@ -134,7 +136,7 @@ export function ChatPanel({ ideaId, onClose, open = true, onRequestOpen, executo
       synced.current.value = mine;
       setSessionParam(mine);
     }
-  }, [sessionParam, mine, routeScope]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [sessionParam, mine, routeScope]); // eslint-disable-line react-hooks/exhaustive-deps -- `active` and the setter are read at the moment the URL or pointer changes, not as triggers
 
   const personas = useQuery<PersonaCard[]>("personas", (signal) => api.personas.list({ signal }));
   const cards = personas.data ?? [];
@@ -145,6 +147,8 @@ export function ChatPanel({ ideaId, onClose, open = true, onRequestOpen, executo
   const loadedId = useRef<string | undefined>(undefined);
   const loadSession = useCallback(async (id: string | undefined): Promise<boolean> => {
     const seq = ++loadSeq.current;
+    // forget what was shown: a failed or emptied load must not make a later pick of the same session look "already loaded"
+    loadedId.current = undefined;
     if (!id) {
       setMessages([]);
       setLoadError(undefined);
@@ -163,37 +167,39 @@ export function ChatPanel({ ideaId, onClose, open = true, onRequestOpen, executo
     }
   }, []);
 
-  const shownSession = turn && !turn.settled ? undefined : sessionId;
+  const turnLive = turn !== null && !turn.settled;
+  const shownSession = turnLive ? undefined : sessionId;
   useEffect(() => {
-    if (turn && !turn.settled) return; // the turn effect reloads when the run ends
+    if (turnLive) return; // the turn effect reloads when the run ends
     if (shownSession && shownSession === loadedId.current) return;
     void loadSession(shownSession);
-  }, [shownSession, loadSession]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [shownSession, turnLive, loadSession]);
 
   // run ended: reload saved messages, then let them replace the live view
   const terminal = run.phase === "done" || run.phase === "error";
   const turnId = turn?.turnId;
+  const turnSession = turn?.sessionId;
   useEffect(() => {
-    if (!turnId || !terminal) return;
+    if (!turnId || !turnSession || !terminal) return;
     clearTurn(turnId);
     let live = true;
-    const sid = turn!.sessionId;
-    void loadSession(sid).then((ok) => {
+    void loadSession(turnSession).then((ok) => {
       if (!live) return;
       if (ok) setTurn((t) => (t && t.turnId === turnId ? { ...t, settled: true } : t));
     });
     return () => {
       live = false;
     };
-  }, [turnId, terminal]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [turnId, turnSession, terminal, loadSession]);
 
   // navigator steps run once the turn is done (steps arrive over SSE, reordered by seq)
   const started = useRef<string | null>(null);
+  const startCursor = cursor.start;
   useEffect(() => {
     if (!open || !turn || turn.mode !== "nav" || run.phase !== "done" || run.actions.length === 0 || started.current === turn.turnId) return;
     started.current = turn.turnId;
-    cursor.start(run.actions);
-  }, [turn, run.phase, run.actions, cursor]);
+    startCursor(run.actions);
+  }, [open, turn, run.phase, run.actions, startCursor]);
 
   // a confirm must be seen: bring the panel back if it was closed mid-plan
   const needsConfirm = cursor.pending !== null;
@@ -215,7 +221,7 @@ export function ChatPanel({ ideaId, onClose, open = true, onRequestOpen, executo
       setTurn(null);
       cursor.clear();
     }
-  }, [routeScope]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [routeScope]); // eslint-disable-line react-hooks/exhaustive-deps -- reacts to the route only; reads the current turn and cursor at that moment
 
   /* ---- actions ---- */
   const send = async () => {
@@ -312,7 +318,7 @@ export function ChatPanel({ ideaId, onClose, open = true, onRequestOpen, executo
       : cards.map((c) => ({
           id: `persona-${c.id}`,
           label: c.name,
-          ...(multi.includes(c.id) ? { icon: "check" as const } : {}),
+          checked: multi.includes(c.id),
           onSelect: () => toggleMulti(c.id),
         }));
 
@@ -331,17 +337,16 @@ export function ChatPanel({ ideaId, onClose, open = true, onRequestOpen, executo
       </header>
 
       <div className="chat-controls">
-        <div className="chat-seg" role="group" aria-label="Chat mode">
-          {MODES.map((m) => (
-            <button key={m.id} type="button" className="chat-seg-btn" aria-pressed={mode === m.id} title={m.hint} onClick={() => setMode(m.id)} {...anchorProps("tab", `chat-mode-${m.id}`)}>
-              {m.label}
-            </button>
-          ))}
-        </div>
+        <SegmentedControl
+          label="Chat mode"
+          value={mode}
+          onChange={(id) => setMode(id as ChatMode)}
+          options={MODES.map((m) => ({ id: m.id, label: m.label, title: m.hint, anchor: anchorProps("tab", `chat-mode-${m.id}`)["data-anchor"] }))}
+        />
         <p className="chat-muted">{MODES.find((m) => m.id === mode)?.hint}</p>
         {mode === "agent" || mode === "multi" ? (
           <div className="chat-row">
-            <Menu label={personaLabel} items={personaItems} size="sm" />
+            <Menu label={personaLabel} items={personaItems} size="sm" closeOnSelect={mode !== "multi"} />
             {mode === "multi" && multi.length > 0 ? (
               <Button variant="ghost" size="sm" onClick={() => setMulti([])}>
                 Clear

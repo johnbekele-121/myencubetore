@@ -9,6 +9,8 @@ export interface MenuItem {
   icon?: IconName;
   disabled?: boolean;
   tone?: "default" | "danger";
+  /** Makes the item a checkbox (menuitemcheckbox). Pair with `closeOnSelect={false}` on the Menu for multi-select. */
+  checked?: boolean;
 }
 
 export interface MenuProps {
@@ -20,10 +22,12 @@ export interface MenuProps {
   align?: "start" | "end";
   variant?: "secondary" | "ghost";
   size?: "sm" | "md";
+  /** Set false to keep the menu open while toggling items. Default true. */
+  closeOnSelect?: boolean;
 }
 
 /** Button plus popover list (WAI-ARIA menu button). Arrow keys, Home/End, Esc, Tab closes; focus returns to the trigger. */
-export function Menu({ label, items, iconOnly = false, align = "start", variant = "secondary", size = "md" }: MenuProps) {
+export function Menu({ label, items, iconOnly = false, align = "start", variant = "secondary", size = "md", closeOnSelect = true }: MenuProps) {
   const uid = useId();
   const [open, setOpen] = useState(false);
   const [pos, setPos] = useState<CSSProperties>({});
@@ -31,7 +35,7 @@ export function Menu({ label, items, iconOnly = false, align = "start", variant 
   const list = useRef<HTMLDivElement>(null);
   const pending = useRef<"first" | "last">("first");
 
-  const enabled = () => Array.from(list.current?.querySelectorAll<HTMLElement>('[role="menuitem"]:not([aria-disabled="true"])') ?? []);
+  const enabled = () => Array.from(list.current?.querySelectorAll<HTMLElement>('[role^="menuitem"]:not([aria-disabled="true"])') ?? []);
 
   const close = (refocus: boolean) => {
     setOpen(false);
@@ -129,17 +133,19 @@ export function Menu({ label, items, iconOnly = false, align = "start", variant 
             <button
               key={it.id}
               type="button"
-              role="menuitem"
+              role={it.checked === undefined ? "menuitem" : "menuitemcheckbox"}
+              aria-checked={it.checked}
               tabIndex={-1}
               className="mye-menu-item"
               data-tone={it.tone === "danger" ? "danger" : undefined}
               aria-disabled={it.disabled || undefined}
               onClick={() => {
                 if (it.disabled) return;
-                close(true);
+                if (closeOnSelect) close(true);
                 it.onSelect();
               }}
             >
+              {it.checked === undefined ? null : <span className="mye-menu-check" aria-hidden="true">{it.checked ? <Icon name="check" size={14} /> : null}</span>}
               {it.icon ? <Icon name={it.icon} /> : null}
               {it.label}
             </button>

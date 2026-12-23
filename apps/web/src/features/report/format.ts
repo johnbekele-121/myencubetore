@@ -1,22 +1,6 @@
 // Display formatting only (no score arithmetic).
 import type { Finding, Source } from "@mye/contracts";
 
-const REL = new Intl.RelativeTimeFormat("en", { numeric: "auto" });
-const STEPS: [Intl.RelativeTimeFormatUnit, number][] = [
-  ["day", 86_400_000],
-  ["hour", 3_600_000],
-  ["minute", 60_000],
-];
-
-/** "3 hours ago", "yesterday"; the exact timestamp belongs in `title`. */
-export function relativeTime(iso: string, now: number = Date.now()): string {
-  const t = Date.parse(iso);
-  if (!Number.isFinite(t)) return "unknown time";
-  const diff = t - now;
-  for (const [unit, ms] of STEPS) if (Math.abs(diff) >= ms) return REL.format(Math.trunc(diff / ms), unit);
-  return "just now";
-}
-
 export const ideaTitle = (raw: string): string => {
   const line = (raw.split("\n")[0] ?? "").trim();
   return line.length > 72 ? `${line.slice(0, 71).trimEnd()}…` : line || "Untitled idea";

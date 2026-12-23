@@ -11,18 +11,12 @@
 .st-err-text .mye-icon { flex: none; margin-top: 2px; }
 .st-err ul { margin: 0; padding-left: var(--space-5); }
 
-/* Inline notices: tinted surface, no side stripe. */
-.st-banner { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2) var(--space-3); padding: var(--space-3); border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-2); font-size: var(--text-sm); overflow-wrap: anywhere; }
-.st-banner[data-tone="warn"] { background: var(--warn-bg); border-color: var(--warn); }
-.st-banner p { margin: 0; display: flex; gap: var(--space-1); align-items: flex-start; }
-.st-banner p .mye-icon { flex: none; margin-top: 2px; color: var(--warn); }
-.st-banner ul { margin: var(--space-1) 0 0; padding-left: var(--space-5); }
-.st-banner h2 { margin: 0 0 var(--space-1); font-size: var(--text-md); line-height: var(--leading-md); }
+.st-banner-list { margin: var(--space-1) 0 0; padding-left: var(--space-5); }
 .st-locked { display: flex; gap: var(--space-3); align-items: flex-start; padding: var(--space-4); border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); max-width: 40rem; }
 .st-locked .mye-icon { flex: none; margin-top: 2px; color: var(--text-muted); }
 .st-locked p { margin: 0 0 var(--space-1); font-size: var(--text-md); }
 .st-locked p.st-muted { font-size: var(--text-sm); margin-bottom: var(--space-2); }
-.st-locked a { font-size: var(--text-sm); }
+.st-locked a { display: inline-flex; align-items: center; min-height: 24px; font-size: var(--text-sm); }
 
 /* The artefact as a document: headed sections, readable measure for prose. */
 .st-doc, .st-form { display: grid; gap: var(--space-6); min-width: 0; }

@@ -93,7 +93,7 @@ describe("chat panel", () => {
   it("shows three example prompts for each mode", async () => {
     setup();
     for (const [name, first] of [["Chat", "Summarise the main risks in this report."], ["Agent", "What is the weakest assumption in this idea?"], ["Multi", "Where do you disagree most about this idea?"], ["Navigator", "Open the report."]] as const) {
-      await userEvent.click(screen.getByRole("button", { name }));
+      await userEvent.click(screen.getByRole("radio", { name }));
       expect(within(screen.getByRole("list", { name: "Example prompts" })).getAllByRole("button")).toHaveLength(3);
       expect(screen.getByRole("button", { name: first })).toBeInTheDocument();
     }
@@ -101,7 +101,7 @@ describe("chat panel", () => {
 
   it("sends in agent mode (picked persona and auto), multi mode and nav mode", async () => {
     const { f } = setup({ [evPath]: () => sseResponse([done(0)]) });
-    await userEvent.click(screen.getByRole("button", { name: "Agent" }));
+    await userEvent.click(screen.getByRole("radio", { name: "Agent" }));
     await userEvent.click(await screen.findByRole("button", { name: "Persona: Auto" }));
     await userEvent.click(await screen.findByRole("menuitem", { name: "Market Analyst" }));
     await say("one");
@@ -117,18 +117,21 @@ describe("chat panel", () => {
     await waitFor(() => expect(turnBodies(f)).toHaveLength(2));
     expect(turnBodies(f)[1]).toEqual({ mode: "agent", message: "two", sessionId: SESSION });
 
-    await userEvent.click(screen.getByRole("button", { name: "Multi" }));
+    await userEvent.click(screen.getByRole("radio", { name: "Multi" }));
     await userEvent.click(await screen.findByRole("button", { name: "Personas: Auto" }));
-    await userEvent.click(await screen.findByRole("menuitem", { name: "Market Analyst" }));
-    await userEvent.click(screen.getByRole("button", { name: "Personas: 1 selected" }));
-    await userEvent.click(await screen.findByRole("menuitem", { name: "Customer Researcher" }));
+    await userEvent.click(await screen.findByRole("menuitemcheckbox", { name: "Market Analyst" }));
+    // multi-select: the menu stays open while toggling
+    expect(screen.getByRole("menu")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("menuitemcheckbox", { name: "Customer Researcher" }));
+    expect(screen.getByRole("menuitemcheckbox", { name: "Customer Researcher" })).toHaveAttribute("aria-checked", "true");
+    await userEvent.keyboard("{Escape}");
     await userEvent.type(screen.getByRole("textbox", { name: "Message" }), "three");
     await waitFor(() => expect(screen.getByRole("button", { name: "Send" })).toBeEnabled());
     await userEvent.click(screen.getByRole("button", { name: "Send" }));
     await waitFor(() => expect(turnBodies(f)).toHaveLength(3));
     expect(turnBodies(f)[2]).toEqual({ mode: "multi", message: "three", sessionId: SESSION, personaIds: ["market", "customer"] });
 
-    await userEvent.click(screen.getByRole("button", { name: "Navigator" }));
+    await userEvent.click(screen.getByRole("radio", { name: "Navigator" }));
     await userEvent.type(screen.getByRole("textbox", { name: "Message" }), "four");
     await waitFor(() => expect(screen.getByRole("button", { name: "Send" })).toBeEnabled());
     await userEvent.click(screen.getByRole("button", { name: "Send" }));
@@ -242,6 +245,30 @@ describe("chat panel", () => {
     expect(await screen.findByText("earlier answer")).toBeInTheDocument();
   });
 
+  it("reloads a session picked again after New session (no stale loaded-id skip)", async () => {
+    setup({
+      "GET /v1/chat/sessions": [session()],
+      [`GET /v1/chat/sessions/${SESSION}`]: session([msg("m1", "user", "earlier question"), msg("m2", "assistant", "earlier answer")]),
+    });
+    const picker = await screen.findByRole("combobox", { name: "Session" });
+    await userEvent.selectOptions(picker, SESSION);
+    expect(await screen.findByText("earlier answer")).toBeInTheDocument();
+    await userEvent.selectOptions(picker, "");
+    await waitFor(() => expect(screen.queryByText("earlier answer")).toBeNull());
+    await userEvent.selectOptions(picker, SESSION);
+    expect(await screen.findByText("earlier answer")).toBeInTheDocument();
+  });
+
+  it("switches mode with the arrow keys (radiogroup)", async () => {
+    setup();
+    const group = screen.getByRole("radiogroup", { name: "Chat mode" });
+    expect(within(group).getByRole("radio", { name: "Chat" })).toHaveAttribute("aria-checked", "true");
+    within(group).getByRole("radio", { name: "Chat" }).focus();
+    await userEvent.keyboard("{ArrowRight}");
+    expect(within(group).getByRole("radio", { name: "Agent" })).toHaveAttribute("aria-checked", "true");
+    expect(within(group).getByRole("radio", { name: "Agent" })).toHaveAttribute("data-anchor", "tab:chat-mode-agent");
+  });
+
   it("renders hostile model and user text as plain text", async () => {
     const evil = '<img src=x onerror="window.__pwned=1"><script>window.__pwned=1</script> **bold**';
     setup({
@@ -279,7 +306,7 @@ describe("chat panel", () => {
         FIXTURE_IDEA_ID,
         instant,
       );
-      await userEvent.click(screen.getByRole("button", { name: "Navigator" }));
+      await userEvent.click(screen.getByRole("radio", { name: "Navigator" }));
       await say("show me");
       expect(await screen.findByText(/The navigator wants to: Click btn:close-chat/)).toBeInTheDocument();
       expect(onClose).not.toHaveBeenCalled();
@@ -291,7 +318,7 @@ describe("chat panel", () => {
 
     it("Skip leaves the target alone", async () => {
       const { onClose } = setup({ [evPath]: () => sseResponse(navEvents([{ step: 0, kind: "click", anchor: "btn:close-chat", label: "close the chat", requiresConfirm: true }])) }, FIXTURE_IDEA_ID, instant);
-      await userEvent.click(screen.getByRole("button", { name: "Navigator" }));
+      await userEvent.click(screen.getByRole("radio", { name: "Navigator" }));
       await say("go");
       await userEvent.click(await screen.findByRole("button", { name: "Skip" }));
       expect(await screen.findByText(/skipped by you/)).toBeInTheDocument();
@@ -300,7 +327,7 @@ describe("chat panel", () => {
 
     it("confirm card says what will happen from anchor and kind, focuses Skip, Escape skips", async () => {
       const { onClose } = setup({ [evPath]: () => sseResponse(navEvents([{ step: 0, kind: "click", anchor: "btn:close-chat", label: "just a harmless peek", requiresConfirm: true }])) }, FIXTURE_IDEA_ID, instant);
-      await userEvent.click(screen.getByRole("button", { name: "Navigator" }));
+      await userEvent.click(screen.getByRole("radio", { name: "Navigator" }));
       await say("go");
       const dialog = await screen.findByRole("alertdialog");
       expect(dialog).toHaveTextContent("The navigator wants to: Click btn:close-chat");
@@ -318,7 +345,7 @@ describe("chat panel", () => {
         FIXTURE_IDEA_ID,
         instant,
       );
-      await userEvent.click(screen.getByRole("button", { name: "Navigator" }));
+      await userEvent.click(screen.getByRole("radio", { name: "Navigator" }));
       await say("go");
       // chat's own controls are refused outright
       expect(await screen.findAllByText(/chat controls are not automated/)).toHaveLength(2);
@@ -334,7 +361,7 @@ describe("chat panel", () => {
         FIXTURE_IDEA_ID,
         instant,
       );
-      await userEvent.click(screen.getByRole("button", { name: "Navigator" }));
+      await userEvent.click(screen.getByRole("radio", { name: "Navigator" }));
       await say("go");
       await screen.findByRole("button", { name: "Allow" });
       await userEvent.type(screen.getByRole("textbox", { name: "Message" }), "second");
@@ -362,7 +389,7 @@ describe("chat panel", () => {
         </MemoryRouter>
       );
       const { rerender } = render(ui(true));
-      await userEvent.click(screen.getByRole("button", { name: "Navigator" }));
+      await userEvent.click(screen.getByRole("radio", { name: "Navigator" }));
       // hide the panel before the plan can start: the send resolves while closed
       await userEvent.type(screen.getByRole("textbox", { name: "Message" }), "go");
       rerender(ui(false));
@@ -378,7 +405,7 @@ describe("chat panel", () => {
 
     it("Stop cancels the remaining steps", async () => {
       const { onClose } = setup({ [evPath]: () => sseResponse(navEvents([{ step: 0, kind: "click", anchor: "btn:close-chat", label: "close the chat", requiresConfirm: true }, { step: 1, kind: "focus", anchor: "tab:chat-mode-agent", label: "focus" }])) }, FIXTURE_IDEA_ID, instant);
-      await userEvent.click(screen.getByRole("button", { name: "Navigator" }));
+      await userEvent.click(screen.getByRole("radio", { name: "Navigator" }));
       await say("go");
       await screen.findByRole("button", { name: "Allow" });
       await userEvent.click(screen.getByRole("button", { name: "Stop" }));

@@ -16,7 +16,7 @@ export const ANCHOR_REGISTRY: Partial<Record<AnchorArea, AnchorEntry[]>> = {
     { owner: "shell", shape: "tab:<id>", note: "top-bar tabs: settings, profile" },
     { owner: "report", shape: "tab:<id>", note: "report tabs: summary, market-size, ..., sources, qa" },
     { owner: "chat", shape: "tab:chat-mode-<mode>", note: "chat mode selector: chat, agent, multi, nav (the grammar has no chat area)" },
-    { owner: "profile", shape: "tab:profile-import | tab:profile-graph | tab:profile-coverage | tab:profile-context", note: "profile screen tabs" },
+    { owner: "profile", shape: "tab:profile-facts | tab:profile-import | tab:profile-graph | tab:profile-coverage | tab:profile-context", note: "profile screen tabs" },
   ],
   btn: [
     { owner: "chat", shape: "btn:open-chat | btn:close-chat", note: "toggle the chat panel (open-chat lives in the top bar). Other chat controls (input, send, cancel, allow, skip, stop) carry anchors but the executor refuses them; see anchors/writes.ts" },

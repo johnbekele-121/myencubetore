@@ -94,7 +94,7 @@ export function Tiers({ providers, tiers, onChange }: { providers: Provider[]; t
               <div>
                 <Button
                   size="sm"
-                  aria-label={`Add ${name} fallback`}
+                  aria-label={`Add fallback for the ${name} tier`}
                   onClick={() => {
                     const p = providers[0] as Provider;
                     setFb([...route.fallbacks, { providerId: p.id, model: p.models[0]?.id ?? "" }]);

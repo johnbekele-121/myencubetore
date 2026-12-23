@@ -1,7 +1,7 @@
 .ws { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); }
 .ws-loading { padding: var(--space-3) 0; }
 .ws-table { cursor: pointer; }
-.ws-open { display: block; max-width: 36rem; padding: 0; border: 0; background: none; color: var(--text); font: var(--weight-medium) var(--text-sm)/var(--leading-sm) var(--font-sans); text-align: left; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ws-open { display: flex; align-items: center; min-height: 24px; max-width: 36rem; padding: 0; border: 0; background: none; color: var(--text); font: var(--weight-medium) var(--text-sm)/var(--leading-sm) var(--font-sans); text-align: left; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ws-open:hover:not(:disabled) { color: var(--accent); }
 .ws-open:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--radius-sm); }
 .ws-open:disabled { cursor: progress; }

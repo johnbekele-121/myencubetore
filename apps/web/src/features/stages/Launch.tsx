@@ -1,11 +1,11 @@
 import { useState } from "react";
-import { Button, EmptyState, ErrorState, Icon, PageHeader, Table, type TableColumn } from "@mye/ui";
+import { Banner, Button, EmptyState, ErrorState, Icon, PageHeader, Table, type TableColumn } from "@mye/ui";
 import type { LaunchBundle } from "@mye/contracts";
 import { api } from "../../api/client";
 import { anchorProps } from "../../anchors";
 import { useIdeaId } from "../../app/useIdeaId";
 import { useQuery } from "../../state/useQuery";
-import { ProblemView, StageHeader, StageSkeleton, problemOf, useAction } from "./common";
+import { LockedNotice, ProblemView, StageHeader, StageSkeleton, problemOf, stageAtLeast, useAction } from "./common";
 
 const EXT = { zip: "zip", markdown: "md" } as const;
 export const REVOKE_AFTER_MS = 10_000;
@@ -42,15 +42,18 @@ function Manifest({ ideaId }: { ideaId: string }) {
   if (q.error && !q.data) {
     const p = problemOf(q.error);
     return (
-      <div className="st-banner" data-tone="warn">
-        <div>
-          <h2>Bundle not ready</h2>
-          <ProblemView problem={p} />
-        </div>
-        <Button size="sm" onClick={q.refetch}>
-          Retry
-        </Button>
-      </div>
+      <Banner
+        tone="warn"
+        role="status"
+        title="Bundle not ready"
+        action={
+          <Button size="sm" onClick={q.refetch}>
+            Retry
+          </Button>
+        }
+      >
+        <ProblemView problem={p} />
+      </Banner>
     );
   }
   if (!q.data) return <ErrorState title="Could not load the bundle" message="" onRetry={q.refetch} />;
@@ -72,6 +75,10 @@ export default function LaunchPage() {
     const { blob, filename } = await api.stages.download(ideaId, format);
     saveBlob(blob, filename ?? `${ideaId}.${EXT[format]}`);
   };
+  // Do not ask for the bundle before the idea reaches Launch: the export answers 409 until then.
+  const state = useQuery(ideaId ? `stages:${ideaId}:state` : null, (signal) => api.stages.state(ideaId as string, { signal }));
+  const locked = state.data !== undefined && !stageAtLeast(state.data.stage, "launch");
+  const waiting = state.data === undefined && state.loading;
   const zip = useAction(dl("zip"));
   const md = useAction(dl("markdown"));
   // Show the problem of whichever download ran last, so a later success clears an earlier failure.
@@ -91,17 +98,17 @@ export default function LaunchPage() {
         description="Export the plan, prototype and report as a bundle."
         actions={
           <>
-            <Button variant="primary" loading={zip.pending} disabled={md.pending} onClick={() => { setLast("zip"); void zip.run(); }} {...anchorProps("btn", "export-zip")}>
+            <Button variant="primary" loading={zip.pending} disabled={md.pending || locked} onClick={() => { setLast("zip"); void zip.run(); }} {...anchorProps("btn", "export-zip")}>
               <Icon name="download" /> Download zip
             </Button>
-            <Button loading={md.pending} disabled={zip.pending} onClick={() => { setLast("markdown"); void md.run(); }} {...anchorProps("btn", "export-markdown")}>
+            <Button loading={md.pending} disabled={zip.pending || locked} onClick={() => { setLast("markdown"); void md.run(); }} {...anchorProps("btn", "export-markdown")}>
               <Icon name="download" /> Download markdown
             </Button>
           </>
         }
       />
       <ProblemView problem={last === "zip" ? zip.problem : last === "markdown" ? md.problem : null} />
-      <Manifest key={ideaId} ideaId={ideaId} />
+      {waiting ? <StageSkeleton /> : locked ? <LockedNotice ideaId={ideaId} stage="launch" verb="Exporting" /> : <Manifest key={ideaId} ideaId={ideaId} />}
     </div>
   );
 }
