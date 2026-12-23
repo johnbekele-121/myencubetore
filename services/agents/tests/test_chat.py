@@ -360,6 +360,7 @@ def test_plan_actions_caps_the_number_of_steps():
         ("btn:new-idea", True, False),
         ("btn:edit-score-market", True, False),
         ("btn:show-change", True, False),
+        ("btn:export-pdf", True, False),
         ("qa-submit:q1", True, True),
         ("qa-input:q1", True, False),
         ("kpi:overall", True, False),

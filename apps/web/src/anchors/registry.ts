@@ -25,6 +25,7 @@ export const ANCHOR_REGISTRY: Partial<Record<AnchorArea, AnchorEntry[]>> = {
     { owner: "desk", shape: "btn:cancel-run", note: "cancel the running run" },
     { owner: "versions", shape: "btn:show-change", note: "show diff" },
     { owner: "report", shape: "btn:approve-prototype", note: "approve the gate and move to Prototype" },
+    { owner: "report", shape: "btn:export-pdf", note: "download the report as a PDF (read-only, no confirmation)" },
     { owner: "report", shape: "btn:edit-score-<key>", note: "try a new score for a dimension (engine preview)" },
     { owner: "profile", shape: "btn:import-profile | btn:merge-facts | btn:merge-submit", note: "import pasted text; open and submit the merge box" },
     { owner: "profile", shape: "btn:confirm-fact:<id> | btn:remove-fact:<id>", note: "fact ids are <prefix>_<hex>; other characters map to -" },

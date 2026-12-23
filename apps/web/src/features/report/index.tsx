@@ -7,6 +7,7 @@ import {
   ConfirmDialog,
   EmptyState,
   ErrorState,
+  Icon,
   PageHeader,
   ScoreBar,
   Select,
@@ -16,9 +17,11 @@ import {
   StatusDot,
   Table,
   type TableColumn,
+  useToast,
 } from "@mye/ui";
 import { api, ApiError, type Idea, type ReportDiff, type StageRefusal, type StoredVersion } from "../../api/client";
-import { anchorProps } from "../../anchors";
+import { anchorProps, useAnchor } from "../../anchors";
+import { saveBlob } from "../../lib/download";
 import { useIdeaId } from "../../app/useIdeaId";
 import { keys, onStageChanged } from "../../state/invalidate";
 import { useQuery } from "../../state/useQuery";
@@ -130,6 +133,22 @@ function ReportView({ ideaId, idea, stored }: { ideaId: string; idea: Idea | und
       else next[key] = v;
       return next;
     });
+
+  const toast = useToast();
+  const exportAnchor = useAnchor("btn", "export-pdf");
+  const [exporting, setExporting] = useState(false);
+  async function exportPdf() {
+    setExporting(true);
+    try {
+      const { blob, filename } = await api.reports.pdf(ideaId, report.version);
+      saveBlob(blob, filename);
+      toast.push({ message: `Report v${report.version} saved as PDF`, tone: "good" });
+    } catch (e) {
+      toast.push({ message: ["Could not export the PDF", ...errorLines(e)].join(": "), tone: "crit" });
+    } finally {
+      setExporting(false);
+    }
+  }
 
   const past = idea !== undefined && idea.stage !== "dd";
   const canApprove = !past && (base.state === "unavailable" || (base.state === "ready" && base.passesGate));
@@ -265,6 +284,9 @@ function ReportView({ ideaId, idea, stored }: { ideaId: string; idea: Idea | und
         description={`${idea ? ideaTitle(idea.raw) : "Idea"} · Version ${report.version} · updated ${relativeTime(summary.createdAt)}`}
         actions={
           <>
+            <Button loading={exporting} onClick={() => void exportPdf()} {...exportAnchor}>
+              <Icon name="download" /> {exporting ? "Preparing PDF…" : "Export PDF"}
+            </Button>
             <Link className="mye-btn" data-variant="secondary" data-size="md" to={`/ideas/${encodeURIComponent(ideaId)}/versions`}>
               View versions
             </Link>

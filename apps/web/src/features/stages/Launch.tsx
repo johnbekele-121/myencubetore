@@ -3,32 +3,14 @@ import { Banner, Button, EmptyState, ErrorState, Icon, PageHeader, Table, type T
 import type { LaunchBundle } from "@mye/contracts";
 import { api } from "../../api/client";
 import { anchorProps } from "../../anchors";
+import { REVOKE_AFTER_MS, saveBlob } from "../../lib/download";
 import { useIdeaId } from "../../app/useIdeaId";
 import { useQuery } from "../../state/useQuery";
 import { LockedNotice, ProblemView, StageHeader, StageSkeleton, problemOf, stageAtLeast, useAction } from "./common";
 
 const EXT = { zip: "zip", markdown: "md" } as const;
-export const REVOKE_AFTER_MS = 10_000;
+export { REVOKE_AFTER_MS, saveBlob };
 const BYTES = new Intl.NumberFormat("en-US");
-
-/** Save through a Blob and an object URL. The URL is revoked after a delay: revoking right after the click can cancel the download in some browsers. */
-export function saveBlob(blob: Blob, filename: string): void {
-  const url = URL.createObjectURL(blob);
-  const revoke = () => URL.revokeObjectURL(url);
-  try {
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = filename;
-    a.rel = "noopener";
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-  } catch (e) {
-    revoke();
-    throw e;
-  }
-  setTimeout(revoke, REVOKE_AFTER_MS);
-}
 
 type FileRow = LaunchBundle["files"][number];
 const FILE_COLUMNS: TableColumn<FileRow>[] = [

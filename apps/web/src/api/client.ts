@@ -168,6 +168,12 @@ const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is
 const MAX_MESSAGE = 300;
 const clip = (s: string): string => (s.length > MAX_MESSAGE ? `${s.slice(0, MAX_MESSAGE)}…` : s);
 
+/** The filename from a Content-Disposition header (quoted or bare), or undefined. */
+export function filenameFromDisposition(header: string | null | undefined): string | undefined {
+  const m = /filename="?([^";]+)"?/i.exec(header ?? "");
+  return m?.[1]?.trim() || undefined;
+}
+
 export function parseErrorBody(status: number, body: unknown): ApiError {
   if (typeof body === "object" && body !== null) {
     const o = body as Record<string, unknown>;
@@ -228,6 +234,27 @@ export function createApi(opts: ApiOptions = {}) {
   const optional = <T,>(p: Promise<T>): Promise<T | null> => p.catch((err: unknown) => (err instanceof ApiError && err.status === 404 ? null : Promise.reject(err)));
   type Sig = { signal?: AbortSignal };
 
+  /** GET a binary body. Errors become ApiError like `request`; the filename comes from Content-Disposition when present. */
+  async function fetchBlob(path: string): Promise<{ blob: Blob; filename?: string }> {
+    let res: Response;
+    try {
+      res = await doFetch(`${base}${path}`, { method: "GET" });
+    } catch {
+      throw new ApiError(0, "network error", ["could not reach the server"]);
+    }
+    if (!res.ok) {
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(await res.text());
+      } catch {
+        parsed = undefined;
+      }
+      throw parseErrorBody(res.status, parsed);
+    }
+    const filename = filenameFromDisposition(res.headers.get("content-disposition"));
+    return { blob: await res.blob(), ...(filename ? { filename } : {}) };
+  }
+
   return {
     ideas: {
       list: (o: Sig = {}) => request<Idea[]>("GET", "/v1/ideas", o),
@@ -249,31 +276,18 @@ export function createApi(opts: ApiOptions = {}) {
       savePlan: (ideaId: string, plan: BuildPlan) => request<BuildPlan>("PUT", `/v1/ideas/${e(ideaId)}/plan`, { body: plan }),
       launch: (ideaId: string, format: LaunchBundle["format"], o: Sig = {}) => request<LaunchBundle>("GET", `/v1/ideas/${e(ideaId)}/launch`, { ...o, query: { format } }),
       /** The bundle as a Blob plus the server's filename (Content-Disposition), if any. */
-      download: async (ideaId: string, format: LaunchBundle["format"]): Promise<{ blob: Blob; filename?: string }> => {
-        let res: Response;
-        try {
-          res = await doFetch(`${base}/v1/ideas/${e(ideaId)}/launch/export?format=${format}`, { method: "GET" });
-        } catch {
-          throw new ApiError(0, "network error", ["could not reach the server"]);
-        }
-        if (!res.ok) {
-          let parsed: unknown;
-          try {
-            parsed = JSON.parse(await res.text());
-          } catch {
-            parsed = undefined;
-          }
-          throw parseErrorBody(res.status, parsed);
-        }
-        const cd = res.headers.get("content-disposition") ?? "";
-        const m = /filename="?([^";]+)"?/i.exec(cd);
-        return { blob: await res.blob(), ...(m?.[1] ? { filename: m[1] } : {}) };
-      },
+      download: (ideaId: string, format: LaunchBundle["format"]) => fetchBlob(`/v1/ideas/${e(ideaId)}/launch/export?format=${format}`),
     },
     reports: {
       versions: (ideaId: string, o: Sig = {}) => request<VersionSummary[]>("GET", `/v1/reports/${e(ideaId)}/versions`, o),
       version: (ideaId: string, v: number | "latest", o: Sig = {}) => request<StoredVersion>("GET", `/v1/reports/${e(ideaId)}/versions/${e(String(v))}`, o),
       diff: (ideaId: string, from: number, to: number, o: Sig = {}) => request<ReportDiff>("GET", `/v1/reports/${e(ideaId)}/diff`, { ...o, query: { from, to } }),
+      /** The report as a PDF Blob plus a filename (Content-Disposition, else `report-v<N>.pdf`). `version` omitted = latest. */
+      pdf: async (ideaId: string, version?: number): Promise<{ blob: Blob; filename: string }> => {
+        const q = version === undefined ? "" : `?version=${e(String(version))}`;
+        const { blob, filename } = await fetchBlob(`/v1/ideas/${e(ideaId)}/report.pdf${q}`);
+        return { blob, filename: filename ?? `report-v${version ?? "latest"}.pdf` };
+      },
     },
     patches: {
       /** The founder (user) proposes a patch; the API validates and is the only writer. */

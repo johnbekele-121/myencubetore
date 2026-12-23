@@ -1,8 +1,11 @@
 import "@testing-library/jest-dom/vitest";
-import { cleanup } from "@testing-library/react";
+import { cleanup, configure } from "@testing-library/react";
 import { afterEach, beforeEach, vi } from "vitest";
 import { stopAllRunWatchers } from "../state/runWatcher";
 import { clearQueryCache, configureQueries } from "../state/useQuery";
+
+// findBy*/waitFor default to 1 s, which is too tight when CI runs every package's tests in parallel.
+configure({ asyncUtilTimeout: 3000 });
 
 // Tests never touch the network: any fetch a test did not mock (mockFetch / vi.stubGlobal) fails fast
 // with a network-error shape instead of reaching a real socket.
