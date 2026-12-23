@@ -1,3 +1,4 @@
+import type { ChatMessage } from "@mye/contracts";
 import { beforeEach, describe, expect, it } from "vitest";
 import { chatReducer, initChatState, type ChatState, type Turn } from "./chatState";
 
@@ -45,5 +46,33 @@ describe("chatReducer", () => {
     expect(s.loadError).toBe("nope");
     s = chatReducer(s, { type: "messages-loaded", messages: [] });
     expect(s.loadError).toBeUndefined();
+  });
+
+  const m = (id: string, role: "user" | "assistant", content: string) => ({ id, role, content }) as unknown as ChatMessage;
+  const saved = [m("m1", "user", "hi"), m("m2", "assistant", "reply")];
+
+  it("stream finishes first, then the reload: one step swaps live for saved, no duplicates", () => {
+    let s = chatReducer(start(), { type: "turn-accepted", turn });
+    // run is terminal but nothing reloaded yet: still live, no saved copy of the reply
+    expect(s.messages).toEqual([]);
+    s = chatReducer(s, { type: "turn-reloaded", turnId: "t1", messages: saved });
+    expect(s.turn?.settled).toBe(true);
+    expect(s.messages.map((x) => x.id)).toEqual(["m1", "m2"]);
+  });
+  it("reload lands before the stream ends: replaces, never appends, and the live turn is not settled by a foreign reload", () => {
+    let s = chatReducer(start(), { type: "turn-accepted", turn });
+    s = chatReducer(s, { type: "messages-loaded", messages: saved });
+    s = chatReducer(s, { type: "messages-loaded", messages: saved });
+    expect(s.messages).toHaveLength(2);
+    expect(s.turn?.settled).toBe(false);
+    s = chatReducer(s, { type: "turn-reloaded", turnId: "t1", messages: saved });
+    expect(s.messages).toHaveLength(2);
+    expect(s.turn?.settled).toBe(true);
+  });
+  it("is idempotent by message id and ignores a stale turn id for settling", () => {
+    let s = chatReducer(start(), { type: "turn-accepted", turn });
+    s = chatReducer(s, { type: "turn-reloaded", turnId: "old", messages: [...saved, saved[1]!] });
+    expect(s.messages).toHaveLength(2);
+    expect(s.turn?.settled).toBe(false);
   });
 });

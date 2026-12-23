@@ -124,7 +124,7 @@ export function ChatPanel({ ideaId, onClose, open = true, onRequestOpen, executo
   /* ---- saved messages ---- */
   const loadSeq = useRef(0);
   const loadedId = useRef<string | undefined>(undefined);
-  const loadSession = useCallback(async (id: string | undefined): Promise<boolean> => {
+  const loadSession = useCallback(async (id: string | undefined, settleTurnId?: string): Promise<boolean> => {
     const seq = ++loadSeq.current;
     // forget what was shown: a failed or emptied load must not make a later pick of the same session look "already loaded"
     loadedId.current = undefined;
@@ -136,7 +136,8 @@ export function ChatPanel({ ideaId, onClose, open = true, onRequestOpen, executo
       const s = await api.chat.session(id);
       if (seq !== loadSeq.current) return false;
       loadedId.current = id;
-      dispatch({ type: "messages-loaded", messages: s.messages });
+      // when a turn just ended, the saved messages and the end of the live view land in one event, so both are never on screen together
+      dispatch(settleTurnId ? { type: "turn-reloaded", turnId: settleTurnId, messages: s.messages } : { type: "messages-loaded", messages: s.messages });
       return true;
     } catch (e) {
       if (seq === loadSeq.current) dispatch({ type: "load-failed", error: e instanceof ApiError ? e.error : "Could not load the conversation" });
@@ -159,14 +160,7 @@ export function ChatPanel({ ideaId, onClose, open = true, onRequestOpen, executo
   useEffect(() => {
     if (!turnId || !turnSession || !terminal) return;
     clearTurn(turnId);
-    let live = true;
-    void loadSession(turnSession).then((ok) => {
-      if (!live) return;
-      if (ok) dispatch({ type: "turn-settled", turnId });
-    });
-    return () => {
-      live = false;
-    };
+    void loadSession(turnSession, turnId);
   }, [turnId, turnSession, terminal, loadSession]);
 
   // navigator steps run once the turn is done (steps arrive over SSE, reordered by seq)

@@ -32,7 +32,8 @@ export type ChatEvent =
   /** The user picked a session ("" = new session). */
   | { type: "session-picked"; scope: string; id: string }
   | { type: "turn-accepted"; turn: Turn }
-  /** The run ended and the saved messages were reloaded. */
+  /** The run ended and the saved messages were reloaded: replaces the list and ends the live view in one step. */
+  | { type: "turn-reloaded"; turnId: string; messages: ChatMessage[] }
   | { type: "turn-settled"; turnId: string }
   /** The route moved to another scope: a finished turn's suggestions and steps are stale. */
   | { type: "scope-changed" }
@@ -40,6 +41,12 @@ export type ChatEvent =
   | { type: "messages-loaded"; messages: ChatMessage[] }
   | { type: "messages-cleared" }
   | { type: "load-failed"; error: string };
+
+/** Saved messages are keyed by id: a list can never show the same message twice. */
+const uniqueById = (list: ChatMessage[]): ChatMessage[] => {
+  const seen = new Set<string>();
+  return list.filter((m) => (seen.has(m.id) ? false : (seen.add(m.id), true)));
+};
 
 export function initChatState(arg: { sessionParam: string; routeScope: string }): ChatState {
   const stored = loadSessions();
@@ -74,6 +81,11 @@ export function chatReducer(s: ChatState, e: ChatEvent): ChatState {
         interrupted: null,
         announcement: "The assistant is responding.",
       };
+    case "turn-reloaded": {
+      const messages = uniqueById(e.messages);
+      if (!s.turn || s.turn.turnId !== e.turnId) return { ...s, messages, loadError: undefined };
+      return { ...s, messages, loadError: undefined, turn: { ...s.turn, settled: true }, announcement: "Response complete." };
+    }
     case "turn-settled":
       if (!s.turn || s.turn.turnId !== e.turnId || s.turn.settled) return s;
       return { ...s, turn: { ...s.turn, settled: true }, announcement: "Response complete." };
@@ -82,7 +94,7 @@ export function chatReducer(s: ChatState, e: ChatEvent): ChatState {
     case "interrupted-dismissed":
       return s.interrupted ? { ...s, interrupted: null } : s;
     case "messages-loaded":
-      return { ...s, messages: e.messages, loadError: undefined };
+      return { ...s, messages: uniqueById(e.messages), loadError: undefined };
     case "messages-cleared":
       return { ...s, messages: [], loadError: undefined };
     case "load-failed":
