@@ -208,6 +208,14 @@ function FindingChip({ token, persona, n }: { token: string; persona: string; n:
 // ---------- blocks ----------
 
 const FENCE = /^\s{0,3}(`{3,}|~{3,})\s*([\w+-]*)/;
+
+/** A closing fence is a line made only of the opening fence character, at least as long as the opening fence. */
+function isClosingFence(line: string, marker: string): boolean {
+  const t = line.trim();
+  if (t.length < marker.length) return false;
+  for (const ch of t) if (ch !== marker[0]) return false;
+  return true;
+}
 const HEADING = /^\s{0,3}(#{1,3})\s+(.*?)\s*#*\s*$/;
 const HR = /^\s{0,3}([-*_])(?:\s*\1){2,}\s*$/;
 const QUOTE = /^\s{0,3}>\s?(.*)$/;
@@ -297,7 +305,7 @@ function parseBlocks(lines: string[], depth: number): ReactNode[] {
       const marker = fence[1]!;
       const body: string[] = [];
       i++;
-      while (i < lines.length && !(lines[i]!.trim().startsWith(marker) && lines[i]!.trim().replace(new RegExp(`^${marker[0]}+`), "") === "")) body.push(lines[i++]!);
+      while (i < lines.length && !isClosingFence(lines[i]!, marker)) body.push(lines[i++]!);
       i++; // closing fence (or end of input while streaming)
       out.push(
         <pre key={key++} className="md-pre" tabIndex={0}>
