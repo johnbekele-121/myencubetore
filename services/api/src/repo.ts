@@ -5,6 +5,8 @@ export class ConflictError extends Error {}
 
 export interface Repo {
   createIdea(idea: Idea): Promise<void>;
+  /** Sets the given fields; null when the idea does not exist. */
+  updateIdea(userId: string, ideaId: string, fields: { title?: string; summary?: string }): Promise<Idea | null>;
   getIdea(userId: string, ideaId: string): Promise<Idea | null>;
   listIdeas(userId: string): Promise<Idea[]>;
   /** Sets the stage; with `expected`, only when the stored stage still equals it. False = nothing changed. */
@@ -22,6 +24,13 @@ export class InMemoryRepo implements Repo {
   async createIdea(idea: Idea) {
     if (this.ideas.has(`${idea.userId}/${idea.id}`)) throw new ConflictError(`idea ${idea.id} exists`);
     this.ideas.set(`${idea.userId}/${idea.id}`, structuredClone(idea));
+  }
+  async updateIdea(userId: string, ideaId: string, fields: { title?: string; summary?: string }) {
+    const i = this.ideas.get(`${userId}/${ideaId}`);
+    if (!i) return null;
+    if (fields.title !== undefined) i.title = fields.title;
+    if (fields.summary !== undefined) i.summary = fields.summary;
+    return structuredClone(i);
   }
   async getIdea(userId: string, ideaId: string) {
     const i = this.ideas.get(`${userId}/${ideaId}`);

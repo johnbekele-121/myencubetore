@@ -10,7 +10,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
 from pydantic.alias_generators import to_camel
 
 PersonaId = Literal[
@@ -500,3 +500,28 @@ class ProviderTestResult(Model):
     models: Annotated[list[ModelInfo], Field(max_length=500)]
     latency_ms: Annotated[int, Field(ge=0)]
     error: ProviderTestError | None = None
+
+
+# ---------- ideas (Node -> Python /internal/ideas/digest; PATCH /v1/ideas/:id) ----------
+IdeaTitle = Annotated[str, Field(min_length=3, max_length=80)]
+IdeaSummary = Annotated[str, Field(min_length=10, max_length=280)]
+
+
+class IdeaDigestRequest(Model):
+    raw: Annotated[str, Field(min_length=10, max_length=4000)]
+
+
+class IdeaDigest(Model):
+    title: IdeaTitle
+    summary: IdeaSummary
+
+
+class IdeaUpdate(Model):
+    title: IdeaTitle | None = None
+    summary: IdeaSummary | None = None
+
+    @model_validator(mode="after")
+    def _non_empty(self) -> IdeaUpdate:
+        if self.title is None and self.summary is None:
+            raise ValueError("at least one of title, summary is required")
+        return self

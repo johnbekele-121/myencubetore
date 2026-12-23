@@ -1,11 +1,6 @@
 // Display formatting only (no score arithmetic).
 import type { Finding, Source } from "@mye/contracts";
 
-export const ideaTitle = (raw: string): string => {
-  const line = (raw.split("\n")[0] ?? "").trim();
-  return line.length > 72 ? `${line.slice(0, 71).trimEnd()}…` : line || "Untitled idea";
-};
-
 export function domainOf(url: string): string {
   try {
     return new URL(url).hostname.replace(/^www\./, "");

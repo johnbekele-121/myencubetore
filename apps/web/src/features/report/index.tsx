@@ -26,7 +26,8 @@ import { useIdeaId } from "../../app/useIdeaId";
 import { keys, onStageChanged } from "../../state/invalidate";
 import { useQuery } from "../../state/useQuery";
 import { useUrlParam } from "../../state/useUrlState";
-import { countGrounding, ideaTitle } from "./format";
+import { ideaTitle } from "../../lib/idea";
+import { countGrounding } from "./format";
 import { relativeTime } from "../../lib/time";
 import { previewOverall } from "./engine";
 import { fmt, indexFindings, slug } from "./parts";
@@ -281,7 +282,7 @@ function ReportView({ ideaId, idea, stored }: { ideaId: string; idea: Idea | und
     <>
       <PageHeader
         title="Report"
-        description={`${idea ? ideaTitle(idea.raw) : "Idea"} · Version ${report.version} · updated ${relativeTime(summary.createdAt)}`}
+        description={`${idea ? ideaTitle(idea, 72) : "Idea"} · Version ${report.version} · updated ${relativeTime(summary.createdAt)}`}
         actions={
           <>
             <Button loading={exporting} onClick={() => void exportPdf()} {...exportAnchor}>

@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://myencubetore.dev/schemas/ideas.schema.json",
+  "title": "Ideas",
+  "description": "Idea digest: a fast model call turns a founder's raw idea text into a clean title and one-sentence summary; plus the idea update payload. Only $defs are used.",
+  "$defs": {
+    "IdeaDigestRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["raw"],
+      "properties": { "raw": { "type": "string", "minLength": 10, "maxLength": 4000 } }
+    },
+    "IdeaDigest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["title", "summary"],
+      "properties": {
+        "title": { "type": "string", "minLength": 3, "maxLength": 80, "description": "Short, correctly spelled name for the idea; no trailing period." },
+        "summary": { "type": "string", "minLength": 10, "maxLength": 280, "description": "One plain-language sentence: what it is, for whom, where." }
+      }
+    },
+    "IdeaUpdate": {
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "properties": {
+        "title": { "type": "string", "minLength": 3, "maxLength": 80 },
+        "summary": { "type": "string", "minLength": 10, "maxLength": 280 }
+      }
+    }
+  }
+}

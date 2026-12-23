@@ -109,6 +109,21 @@ describe("shell", () => {
       expect(document.title).toBe("Report · A marketplace for renting spare studio… · myencubetore");
     });
 
+    it("uses the digested title when the idea has one", async () => {
+      vi.stubGlobal("fetch", mockFetch({ "GET /v1/ideas": [{ ...IDEAS[0], title: "Studio time marketplace" }], "GET /v1/ideas/example-idea/runs": [] }));
+      render(
+        <ToastProvider>
+          <MemoryRouter initialEntries={["/ideas/example-idea/report"]}>
+            <AppRoutes />
+          </MemoryRouter>
+        </ToastProvider>,
+      );
+      await screen.findByRole("heading", { name: "Report" });
+      await waitFor(() => expect(document.title).toBe("Report · Studio time marketplace · myencubetore"));
+      expect(screen.getByRole("button", { name: /Studio time marketplace/ })).toBeInTheDocument();
+      expect(screen.queryByText(/A marketplace for renting/)).toBeNull();
+    });
+
     it("lists ideas newest first, with New idea, and navigates on select", async () => {
       const user = userEvent.setup();
       at("/ideas/older-idea/versions");

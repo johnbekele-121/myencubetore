@@ -1,4 +1,5 @@
 import type { IconName } from "@mye/ui";
+import { shortRaw } from "../lib/idea";
 
 export interface NavItem {
   id: string;
@@ -58,9 +59,5 @@ export function pageName(pathname: string): string {
   return "Page not found";
 }
 
-/** Short, human idea title from the raw text: first line, collapsed whitespace, truncated. Never the id. */
-export function shortTitle(raw: string | undefined, max = 40): string {
-  const t = (raw ?? "").split("\n").find((l) => l.trim())?.replace(/\s+/g, " ").trim() ?? "";
-  if (!t) return "Untitled idea";
-  return t.length > max ? `${t.slice(0, max - 1).trimEnd()}…` : t;
-}
+/** Short, human idea title from the raw text. Prefer `ideaTitle` from lib/idea when an idea object is at hand. */
+export const shortTitle = shortRaw;

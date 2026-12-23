@@ -1,5 +1,6 @@
 """Pydantic models must dump to payloads the JSON Schemas accept (guards drift)."""
 
+import pytest
 from jsonschema import Draft202012Validator
 from mye_kit import schemas
 from mye_kit.contracts import (
@@ -385,3 +386,26 @@ def test_def_errors_helper_resolves_defs_and_cross_file_refs():
     assert schemas.def_errors("profile", "Error", {"error": {"code": "not_found", "message": "x"}}) == []
     bad = {"graphVersion": 0, "nodes": [], "edges": [], "financeDerived": {}}
     assert schemas.def_errors("profile", "AgentContext", bad)
+
+
+def _ideas_errors(name: str, payload):
+    ref = {"$ref": f"{schemas.BASE_URI}ideas.schema.json#/$defs/{name}"}
+    v = Draft202012Validator(ref, registry=schemas._registry())
+    return [e.message for e in v.iter_errors(payload)]
+
+
+def test_idea_digest_models_agree_with_schema():
+    from mye_kit.contracts import IdeaDigest, IdeaDigestRequest, IdeaUpdate
+
+    d = IdeaDigest(title="Cargo-bike rental", summary="Hourly cargo bikes for city couriers.")
+    assert _ideas_errors("IdeaDigest", d.dump()) == []
+    assert IdeaDigest.model_validate(d.dump()) == d
+    assert _ideas_errors("IdeaDigestRequest", IdeaDigestRequest(raw="x" * 10).dump()) == []
+    assert _ideas_errors("IdeaUpdate", IdeaUpdate(title="New name").dump()) == []
+    for bad in ({"title": "x" * 81, "summary": "x" * 10}, {"title": "abc", "summary": "x" * 10, "extra": 1}):
+        assert _ideas_errors("IdeaDigest", bad)
+        with pytest.raises(ValueError):
+            IdeaDigest.model_validate(bad)
+    with pytest.raises(ValueError):
+        IdeaUpdate()
+    assert _ideas_errors("IdeaUpdate", {})

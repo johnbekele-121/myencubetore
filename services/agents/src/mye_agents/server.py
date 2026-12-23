@@ -655,6 +655,11 @@ def create_app(
 
         return await handle_stage_request("plan", request, state, settings.user_id, settings.fake_llm)
 
+    async def idea_digest_route(request: Request) -> Response:
+        from .idea_digest import handle_digest_request
+
+        return await handle_digest_request(request, state, settings.user_id, settings.fake_llm)
+
     # ---------- settings ----------
     def _validation_error(e: ValidationError) -> Response:
         msgs = [
@@ -819,6 +824,7 @@ def create_app(
         Route("/internal/answers/evaluate", evaluate_answer_route, methods=["POST"]),
         Route("/internal/stages/prototype", stage_prototype_route, methods=["POST"]),
         Route("/internal/stages/plan", stage_plan_route, methods=["POST"]),
+        Route("/internal/ideas/digest", idea_digest_route, methods=["POST"]),
         Route("/v1/settings", get_settings, methods=["GET"]),
         Route("/v1/settings/providers", create_provider, methods=["POST"]),
         Route("/v1/settings/providers/{provider_id}", update_provider, methods=["PUT"]),
