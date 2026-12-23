@@ -14,7 +14,7 @@ defaults:
     models: {fast: gpt-5-mini, standard: gpt-5, deep: gpt-5}
 
 tiers:
-  fast: {maxTokens: 2048}       # routing, classification, extraction
+  fast: {maxTokens: 12000}      # routing, classification, profile extraction (a cap: short calls ask for less)
   standard: {maxTokens: 4096}   # research personas, chat answers
   deep: {maxTokens: 8192}       # red team, committee, synthesis
 
