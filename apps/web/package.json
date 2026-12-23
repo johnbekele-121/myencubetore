@@ -17,6 +17,7 @@
     "@mye/engine": "workspace:*",
     "@mye/events": "workspace:*",
     "@mye/ui": "workspace:*",
+    "countries-list": "3.4.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-router-dom": "^7.18.8"
