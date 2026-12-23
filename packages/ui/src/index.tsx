@@ -17,7 +17,10 @@ export { Skeleton, type SkeletonProps } from "./components/Skeleton.js";
 export { Card, type CardProps } from "./components/Card.js";
 export { Stat, StatGroup, type StatProps } from "./components/Stat.js";
 export { DataList, type DataListItem, type DataListProps } from "./components/DataList.js";
-export { Table, type TableColumn, type TableProps, type TableSort } from "./components/Table.js";
+export { Table, type TableColumn, type TableProps, type TableSort, type TableSelection } from "./components/Table.js";
+export { Checkbox, type CheckboxProps } from "./components/Checkbox.js";
+export { SegmentedControl, type SegmentedControlProps, type SegmentOption } from "./components/SegmentedControl.js";
+export { Banner, type BannerProps, type BannerTone } from "./components/Banner.js";
 export { EmptyState } from "./components/EmptyState.js";
 export { ErrorState, type ErrorStateProps } from "./components/ErrorState.js";
 

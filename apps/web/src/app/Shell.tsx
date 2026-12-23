@@ -112,6 +112,7 @@ export function Shell() {
     setNavOpen(false);
     const main = document.getElementById("main");
     if (!main) return;
+    main.scrollTop = 0; // main is the scroll container (the frame is height-bounded), so a new page starts at the top
     const focusH1 = () => {
       const h1 = main.querySelector("h1");
       if (!h1) return false;

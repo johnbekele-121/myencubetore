@@ -7,8 +7,9 @@ import { keys } from "../../state/invalidate";
 import { useQuery } from "../../state/useQuery";
 import { trackRun } from "../../state/runWatcher";
 import { personaList, useRun, type RunState } from "../../state/runStore";
-import { formatCost, formatElapsed, formatTokens, relativeTime, WAVE_NAMES } from "./format";
-import { PersonaPanel, PersonaRow, type ShownStatus, type ViewCard } from "./PersonaCardView";
+import { formatCost, formatElapsed, formatTokens, WAVE_NAMES } from "./format";
+import { relativeTime } from "../../lib/time";
+import { PersonaPanel, PersonaRow, type ShownStatus, type ViewCard } from "./PersonaRows";
 import "./desk.css";
 
 const WAVES = [0, 1, 2, 3, 4];

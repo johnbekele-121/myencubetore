@@ -16,20 +16,6 @@ export function formatElapsed(startIso: string, endIso: string): string | undefi
   return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${s % 60} s`;
 }
 
-const REL = new Intl.RelativeTimeFormat("en", { numeric: "auto" });
-export function relativeTime(iso: string, now: number = Date.now()): string {
-  const t = Date.parse(iso);
-  if (!Number.isFinite(t)) return "at an unknown time";
-  const d = t - now;
-  for (const [unit, ms] of [
-    ["day", 86_400_000],
-    ["hour", 3_600_000],
-    ["minute", 60_000],
-  ] as const)
-    if (Math.abs(d) >= ms) return REL.format(Math.trunc(d / ms), unit);
-  return "just now";
-}
-
 export const WAVE_NAMES: Record<number, string> = {
   0: "intake",
   1: "research",

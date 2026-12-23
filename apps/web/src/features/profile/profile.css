@@ -15,8 +15,6 @@
 .profile .pf-pager { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; justify-content: space-between; }
 .profile .pf-pager-btns { display: inline-flex; gap: var(--space-2); align-items: center; }
 .profile .pf-merge { border: 1px solid var(--border); border-radius: var(--radius); padding: var(--space-3); background: var(--surface); display: grid; gap: var(--space-2); }
-.profile .pf-check { display: inline-flex; align-items: center; justify-content: center; min-width: 24px; min-height: 24px; }
-.profile .pf-check input { width: 16px; height: 16px; accent-color: var(--accent); }
 .profile .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .profile .pf-result { background: var(--surface-2); border-radius: var(--radius); padding: var(--space-3); display: grid; gap: var(--space-1); }
 .profile .pf-count { font-size: var(--text-xs); color: var(--text-muted); font-variant-numeric: tabular-nums; }
@@ -40,7 +38,6 @@
 .profile .pf-group { display: grid; gap: var(--space-2); }
 @media (max-width: 640px) {
   .profile .pf-filters { grid-template-columns: 1fr; }
-  .profile .pf-check { min-width: 44px; min-height: 44px; }
 }
 .profile .pf-link { all: unset; cursor: pointer; color: var(--accent); border-radius: var(--radius-sm); }
 .profile .pf-link:hover { text-decoration: underline; }

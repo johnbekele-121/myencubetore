@@ -179,7 +179,7 @@ describe("settings screen", () => {
     const save = await screen.findByRole("button", { name: "Save settings" });
     expect(save).toHaveAttribute("data-anchor", "btn:save-settings");
     expect(save).toBeDisabled();
-    await user.click(screen.getByRole("button", { name: "Add fast fallback" }));
+    await user.click(screen.getByRole("button", { name: "Add fallback for the fast tier" }));
     await user.selectOptions(screen.getByLabelText("fast fallback 1 provider"), "env-provider");
     expect(screen.getByLabelText("fast fallback 1 model")).toHaveValue("other-model");
     await user.click(save);
@@ -231,7 +231,7 @@ describe("settings screen", () => {
       { "PUT /v1/settings/tiers": () => view, "PUT /v1/settings/limits": () => json({ error: "invalid", messages: ["maxRuns: too high"] }, 422) },
       view,
     );
-    await user.click(await screen.findByRole("button", { name: "Add fast fallback" }));
+    await user.click(await screen.findByRole("button", { name: "Add fallback for the fast tier" }));
     const conc = screen.getByLabelText("Max concurrency");
     await user.clear(conc);
     await user.type(conc, "4");

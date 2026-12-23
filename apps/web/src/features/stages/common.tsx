@@ -1,7 +1,7 @@
 import { useCallback, useRef, useState, type InputHTMLAttributes, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import type { Stage, StageState } from "@mye/contracts";
-import { Button, ErrorState, Icon, Input, PageHeader, Skeleton, StatusDot } from "@mye/ui";
+import { Banner, Button, ErrorState, Icon, Input, PageHeader, Skeleton, StatusDot } from "@mye/ui";
 import { ApiError, api } from "../../api/client";
 import { anchorProps } from "../../anchors";
 import { onStageChanged } from "../../state/invalidate";
@@ -10,6 +10,7 @@ import "./stages.css";
 
 export const STAGE_LABEL: Record<Stage, string> = { dd: "Due diligence", prototype: "Prototype", plan: "Build plan", launch: "Launch" };
 const ORDER: Stage[] = ["dd", "prototype", "plan", "launch"];
+export const stageAtLeast = (s: Stage, min: Stage): boolean => ORDER.indexOf(s) >= ORDER.indexOf(min);
 export const nextStage = (s: Stage): Stage | undefined => ORDER[ORDER.indexOf(s) + 1];
 
 /** Whether the idea has reached `min`; true while the state is still loading so buttons don't flicker. */
@@ -172,15 +173,16 @@ export function useEditGuard<T extends { version: number }>(current: number | un
 
 export function ChangedBanner({ kind, base, current, onReload }: { kind: string; base: number | null; current: number | undefined; onReload: () => void }) {
   return (
-    <div className="st-banner" data-tone="warn" role="alert">
-      <p>
-        <Icon name="alert-triangle" />
-        This {kind} changed on the server since you opened the editor (version {base ?? "?"}, now {current ?? "?"}). Saving will overwrite it.
-      </p>
-      <Button size="sm" onClick={onReload}>
-        Discard my edits and reload
-      </Button>
-    </div>
+    <Banner
+      tone="warn"
+      action={
+        <Button size="sm" onClick={onReload}>
+          Discard my edits and reload
+        </Button>
+      }
+    >
+      This {kind} changed on the server since you opened the editor (version {base ?? "?"}, now {current ?? "?"}). Saving will overwrite it.
+    </Banner>
   );
 }
 
@@ -202,9 +204,9 @@ export function ArtifactBasis({ ideaId, kind, version }: { ideaId: string; kind:
     <>
       <p className="st-muted st-basis">{parts.length ? `Version ${v}, built from ${parts.join(" and ")}.` : `Version ${v}`}</p>
       {same && info.stale ? (
-        <p className="st-banner" data-tone="warn" role="status">
-          <Icon name="alert-triangle" />A newer {kind === "plan" ? "prototype or report" : "report"} exists. Regenerate to bring this up to date.
-        </p>
+        <Banner tone="warn" role="status">
+          A newer {kind === "plan" ? "prototype or report" : "report"} exists. Regenerate to bring this up to date.
+        </Banner>
       ) : null}
     </>
   );
@@ -259,16 +261,14 @@ export function StageHeader({ ideaId, title, description, actions, moveIsPrimary
       />
       {!q.loading && !state ? <ErrorState title="Could not load the stage" message={q.error?.message ?? ""} onRetry={q.refetch} /> : null}
       {state && next && gate && gate.reasons.length ? (
-        <div className="st-banner" data-tone="warn">
-          <div>
-            <p>Blocking the move to {STAGE_LABEL[next]}:</p>
-            <ul>
-              {gate.reasons.map((r, i) => (
-                <li key={i}>{r}</li>
-              ))}
-            </ul>
-          </div>
-        </div>
+        <Banner tone="warn" role="status">
+          <p>Blocking the move to {STAGE_LABEL[next]}:</p>
+          <ul className="st-banner-list">
+            {gate.reasons.map((r, i) => (
+              <li key={i}>{r}</li>
+            ))}
+          </ul>
+        </Banner>
       ) : null}
       {state && !next ? <p className="st-note">Final stage.</p> : null}
       <ProblemView problem={move.problem} />
@@ -277,12 +277,12 @@ export function StageHeader({ ideaId, title, description, actions, moveIsPrimary
 }
 
 /** The stage is not reached yet: say why and where to unlock it, instead of a disabled button. */
-export function LockedNotice({ ideaId, stage }: { ideaId: string; stage: Stage }) {
+export function LockedNotice({ ideaId, stage, verb = "Generating" }: { ideaId: string; stage: Stage; verb?: string }) {
   return (
     <div className="st-locked" role="status">
       <Icon name="lock" />
       <div>
-        <p>Generating opens once the idea reaches the {STAGE_LABEL[stage]} stage.</p>
+        <p>{verb} opens once the idea reaches the {STAGE_LABEL[stage]} stage.</p>
         <p className="st-muted">Review the due diligence and approve it from the report to unlock this stage.</p>
         <Link to={`/ideas/${ideaId}/report`}>Open the report</Link>
       </div>
