@@ -4,8 +4,9 @@ import { Badge, Button, EmptyState, ErrorState, Spinner } from "@mye/ui";
 import { api } from "../../api/client";
 import { anchorProps } from "../../anchors";
 import { useIdeaId } from "../../app/useIdeaId";
-import { useQuery } from "../../state/useQuery";
-import { ArtifactBasis, Field, GENERATING, Page, ProblemView, StageBar, refreshArtefacts, toLines, useAction, useStageReached } from "./common";
+import { onStageChanged } from "../../state/invalidate";
+import { setQueryData, useQuery } from "../../state/useQuery";
+import { ArtifactBasis, Field, GENERATING, Page, ProblemView, StageBar, ChangedBanner, toLines, useAction, useEditGuard, useStageReached } from "./common";
 
 type Feature = PrototypeSpec["features"][number];
 type Screen = PrototypeSpec["screens"][number];
@@ -64,7 +65,7 @@ const newId = (p: string, taken: string[]): string => {
   return id;
 };
 
-function Editor({ spec, onSave, onCancel, pending, problem }: { spec: PrototypeSpec; onSave: (s: PrototypeSpec) => void; onCancel: () => void; pending: boolean; problem: Parameters<typeof ProblemView>[0]["problem"] }) {
+function Editor({ spec, onSave, onCancel, pending, problem, overwrite }: { spec: PrototypeSpec; onSave: (s: PrototypeSpec) => void; onCancel: () => void; pending: boolean; overwrite: boolean; problem: Parameters<typeof ProblemView>[0]["problem"] }) {
   const [summary, setSummary] = useState(spec.summary);
   const [features, setFeatures] = useState<Feature[]>(spec.features);
   const [screens, setScreens] = useState<Screen[]>(spec.screens);
@@ -148,7 +149,7 @@ function Editor({ spec, onSave, onCancel, pending, problem }: { spec: PrototypeS
       <ProblemView problem={problem} />
       <div className="st-actions">
         <Button type="submit" variant="primary" loading={pending} {...anchorProps("btn", "save-prototype")}>
-          Save prototype
+          {overwrite ? "Overwrite and save prototype" : "Save prototype"}
         </Button>
         <Button disabled={pending} onClick={onCancel}>
           Cancel
@@ -161,14 +162,19 @@ function Editor({ spec, onSave, onCancel, pending, problem }: { spec: PrototypeS
 function Body({ ideaId }: { ideaId: string }) {
   const q = useQuery(`stages:${ideaId}:prototype`, (signal) => api.stages.prototype(ideaId, { signal }));
   const [editing, setEditing] = useState(false);
+  const guardEdit = useEditGuard<PrototypeSpec>(
+    q.data?.version,
+    async () => (await api.stages.prototype(ideaId)) ?? undefined,
+    (latest) => setQueryData(`stages:${ideaId}:prototype`, latest),
+  );
   const reached = useStageReached(ideaId, "prototype");
   const gen = useAction(() => api.stages.generatePrototype(ideaId), () => {
     setEditing(false);
-    refreshArtefacts(ideaId);
+    onStageChanged(ideaId);
   });
   const save = useAction((s: PrototypeSpec) => api.stages.savePrototype(ideaId, s), () => {
     setEditing(false);
-    refreshArtefacts(ideaId);
+    onStageChanged(ideaId);
   });
   if (q.loading) return <Spinner label="Loading prototype" />;
   if (q.error && q.data === undefined) return <ErrorState title="Could not load the prototype" message={q.error.message} onRetry={q.refetch} />;
@@ -194,12 +200,28 @@ function Body({ ideaId }: { ideaId: string }) {
           }
         />
       ) : editing ? (
-        <Editor spec={spec} pending={save.pending} problem={save.problem} onSave={(s) => void save.run(s)} onCancel={() => setEditing(false)} />
+        <>
+          {guardEdit.stale ? <ChangedBanner kind="prototype" base={guardEdit.base} current={spec.version} onReload={() => setEditing(false)} /> : null}
+          <Editor
+            spec={spec}
+            pending={save.pending || guardEdit.checking}
+            overwrite={guardEdit.stale}
+            problem={save.problem}
+            onSave={(s) => void guardEdit.guard(() => save.run(s))}
+            onCancel={() => setEditing(false)}
+          />
+        </>
       ) : (
         <>
           <ArtifactBasis ideaId={ideaId} kind="prototype" version={spec.version} />
           <div className="st-actions">
-            <Button onClick={() => setEditing(true)} {...anchorProps("btn", "edit-prototype")}>
+            <Button
+              onClick={() => {
+                guardEdit.open();
+                setEditing(true);
+              }}
+              {...anchorProps("btn", "edit-prototype")}
+            >
               Edit
             </Button>
             <Button loading={gen.pending} disabled={!reached} onClick={() => void gen.run()} {...anchorProps("btn", "generate-prototype")}>
@@ -221,7 +243,7 @@ export default function PrototypePage() {
       {ideaId ? (
         <>
           <StageBar ideaId={ideaId} />
-          <Body ideaId={ideaId} />
+          <Body key={ideaId} ideaId={ideaId} />
         </>
       ) : (
         <EmptyState title="No idea selected" description="Pick an idea from the workspace." />

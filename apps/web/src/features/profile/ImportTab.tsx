@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Badge, Button, Card, EmptyState, ErrorState, Spinner, useToast } from "@mye/ui";
 import { anchorProps } from "../../anchors";
 import type { Api, ProfileFact, ProfileFacts } from "../../api/client";
+import { useDraft } from "../../state/useDraft";
 import { invalidatePrefix, useQuery } from "../../state/useQuery";
 import { KEYS, ProblemView, seg, TIER_INFO, TierBadge } from "./common";
 import { profileProblem } from "./errors";
@@ -54,8 +55,15 @@ function FactRow({ fact, selectable, selected, onSelect, onConfirm, onRemove, bu
 
 export function ImportTab({ api }: { api: Api }) {
   const toast = useToast();
-  const [text, setText] = useState("");
-  const [source, setSource] = useState("paste");
+  // pasted text and source label survive a tab switch and a refresh (sessionStorage, cleared after a successful import)
+  const [text, setText, clearText] = useDraft("profile-import:text");
+  const [sourceDraft, setSourceDraft, clearSource] = useDraft("profile-import:source");
+  const [sourceTouched, setSourceTouched] = useState(false);
+  const source = sourceTouched || sourceDraft !== "" ? sourceDraft : "paste";
+  const setSource = (v: string) => {
+    setSourceTouched(true);
+    setSourceDraft(v);
+  };
   const [importing, setImporting] = useState(false);
   const [result, setResult] = useState<string | null>(null);
   const [problem, setProblem] = useState<unknown>(null);
@@ -87,7 +95,9 @@ export function ImportTab({ api }: { api: Api }) {
     try {
       const r = await api.profile.import({ text, source: source.trim() });
       setResult(r.reused && ["done", "queued", "processing"].includes(r.document.status) ? `Already imported on ${formatWhen(r.document.createdAt)}; nothing new to process.` : "Saved. Processing in the background\u2026");
-      setText("");
+      clearText();
+      clearSource();
+      setSourceTouched(false);
       invalidatePrefix("profile:");
     } catch (e) {
       setProblem(e);

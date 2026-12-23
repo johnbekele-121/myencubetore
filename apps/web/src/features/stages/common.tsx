@@ -4,7 +4,8 @@ import type { Stage, StageState } from "@mye/contracts";
 import { Badge, Button, ErrorState, Spinner } from "@mye/ui";
 import { ApiError, api } from "../../api/client";
 import { anchorProps } from "../../anchors";
-import { invalidate, invalidatePrefix, useQuery } from "../../state/useQuery";
+import { onStageChanged } from "../../state/invalidate";
+import { useQuery } from "../../state/useQuery";
 import "./stages.css";
 
 export const STAGE_LABEL: Record<Stage, string> = { dd: "Due diligence", prototype: "Prototype", plan: "Build plan", launch: "Launch" };
@@ -121,15 +122,63 @@ export function useAction<A extends unknown[]>(fn: (...a: A) => Promise<unknown>
   return { run, pending, problem };
 }
 
-export const refreshStage = (ideaId: string) => {
-  invalidate(`stages:${ideaId}:state`);
-  invalidate(`idea:${ideaId}`);
-  invalidate("ideas");
-};
-export const refreshArtefacts = (ideaId: string) => {
-  invalidatePrefix(`stages:${ideaId}:`);
-  refreshStage(ideaId);
-};
+/** Kept for callers outside this folder; the shared helper lives in state/invalidate.ts. */
+export const refreshArtefacts = onStageChanged;
+
+/**
+ * Guards a stage editor against a lost update. The API stores PUTs without a base-version check, so the client
+ * remembers the artefact version the editor opened on, re-reads the artefact before saving and, when it moved on
+ * (regenerated elsewhere, another tab), asks for an explicit overwrite instead of silently replacing it.
+ */
+export function useEditGuard<T extends { version: number }>(current: number | undefined, fetchLatest: () => Promise<T | undefined>, publish: (latest: T) => void) {
+  const [base, setBase] = useState<number | null>(null);
+  const [conflict, setConflict] = useState(false);
+  const [checking, setChecking] = useState(false);
+  const busy = useRef(false);
+  const open = useCallback(() => {
+    setBase(current ?? null);
+    setConflict(false);
+  }, [current]);
+  const stale = base !== null && ((current !== undefined && current !== base) || conflict);
+  /** Runs `save` unless the artefact changed since the editor opened and the user has not yet confirmed. */
+  const guard = async (save: () => Promise<unknown> | void): Promise<void> => {
+    if (busy.current) return;
+    busy.current = true;
+    setChecking(true);
+    try {
+      if (!stale) {
+        try {
+          const latest = await fetchLatest();
+          if (latest && base !== null && latest.version !== base) {
+            publish(latest);
+            setConflict(true);
+            return;
+          }
+        } catch {
+          // cannot verify: let the save itself report any failure
+        }
+      }
+      await save();
+    } finally {
+      busy.current = false;
+      setChecking(false);
+    }
+  };
+  return { open, stale, checking, guard, base };
+}
+
+export function ChangedBanner({ kind, base, current, onReload }: { kind: string; base: number | null; current: number | undefined; onReload: () => void }) {
+  return (
+    <div className="st-warn" role="alert">
+      <p>
+        This {kind} changed on the server since you opened the editor (version {base ?? "?"}, now {current ?? "?"}). Saving will overwrite it.
+      </p>
+      <Button size="sm" onClick={onReload}>
+        Discard my edits and reload
+      </Button>
+    </div>
+  );
+}
 
 /** What the latest artefact of this kind was built from, and a warning when a newer prototype or report exists. */
 export function ArtifactBasis({ ideaId, kind, version }: { ideaId: string; kind: "prototype" | "plan"; version?: number }) {
