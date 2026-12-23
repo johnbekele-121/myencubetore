@@ -277,7 +277,7 @@ a.mye-btn, a.mye-btn:hover { text-decoration: none; }
 .mye-check[data-disabled="true"] { opacity: 0.5; cursor: not-allowed; }
 .mye-check-input { flex: none; width: 16px; height: 16px; margin: 0; accent-color: var(--accent); cursor: inherit; }
 .mye-check-input:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-@media (max-width: 639px) { .mye-check { min-height: 44px; min-width: 44px; justify-content: center; } .mye-check:has(.mye-check-label) { justify-content: flex-start; } }
+@media (max-width: 639px) { .mye-check { min-height: 44px; min-width: 44px; justify-content: center; } .mye-check:has(.mye-check-label) { justify-content: flex-start; } .mye-check-input { width: 24px; height: 24px; } }
 
 /* ---- Segmented control ---- */
 .mye-seg { display: grid; padding: 2px; gap: 2px; background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius); }
