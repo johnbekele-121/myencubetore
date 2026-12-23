@@ -47,35 +47,36 @@ const card = (id: string) => document.querySelector(`[data-anchor="persona:${id}
 describe("desk", () => {
   it("shows personas by wave with statuses, tool calls, streamed text and totals", async () => {
     setup({ [eventsPath]: () => sseResponse(makeRunEvents()) });
-    expect(await screen.findByText("Wave 1")).toBeInTheDocument();
-    expect(screen.getByText("Wave 0")).toBeInTheDocument();
-    expect(screen.getByText("Wave 4")).toBeInTheDocument();
-    await waitFor(() => expect(within(card("market")).getByText("done")).toBeInTheDocument());
-    expect(within(card("compliance")).getByText("done")).toBeInTheDocument();
-    expect(within(card("intake")).getByText("not in run")).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Wave 1 · research" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Wave 0 · intake" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Wave 4 · verdict" })).toBeInTheDocument();
+    await waitFor(() => expect(within(card("market")).getByText("Done")).toBeInTheDocument());
+    expect(within(card("compliance")).getByText("Done")).toBeInTheDocument();
+    expect(within(card("intake")).getByText("Not in run")).toBeInTheDocument();
   });
 
   it("shows announced personas as queued, then running", async () => {
     setup({ [eventsPath]: () => openSse(makeRunEvents().slice(0, 2)) });
-    await waitFor(() => expect(within(card("market")).getByText("running")).toBeInTheDocument());
-    expect(within(card("compliance")).getByText("queued")).toBeInTheDocument();
+    await waitFor(() => expect(within(card("market")).getByText("Running")).toBeInTheDocument());
+    expect(within(card("compliance")).getByText("Queued")).toBeInTheDocument();
   });
 
   it("expands a persona to show tool calls and text", async () => {
     setup({ [eventsPath]: () => sseResponse(makeRunEvents()) });
-    await waitFor(() => expect(within(card("market")).getByText("done")).toBeInTheDocument());
+    await waitFor(() => expect(within(card("market")).getByText("Done")).toBeInTheDocument());
     await userEvent.click(within(card("market")).getByRole("button", { name: /Market Analyst/ }));
-    expect(within(card("market")).getByText("web_search")).toBeInTheDocument();
-    expect(within(card("market")).getByText("example query")).toBeInTheDocument();
-    expect(within(card("market")).getByText("ok")).toBeInTheDocument();
-    expect(within(card("market")).getByText("Example streamed text.")).toBeInTheDocument();
+    const panel = screen.getByRole("region", { name: "Market Analyst live output" });
+    expect(within(panel).getByText("web_search")).toBeInTheDocument();
+    expect(within(panel).getByText("example query")).toBeInTheDocument();
+    expect(within(panel).getByText("ok")).toBeInTheDocument();
+    expect(within(panel).getByText("Example streamed text.")).toBeInTheDocument();
   });
 
   it("shows a failed persona's error and the failed list", async () => {
     setup({ [eventsPath]: () => sseResponse(makeRunEvents(FIXTURE_RUN_ID, { fail: true })) });
     expect(await screen.findByText("example failure")).toBeInTheDocument();
-    expect(within(card("compliance")).getByText("failed")).toBeInTheDocument();
-    expect(screen.getByText(/Failed personas: compliance/)).toBeInTheDocument();
+    expect(within(card("compliance")).getByText("Failed")).toBeInTheDocument();
+    expect(screen.getByText(/Failed personas: Compliance Counsel/)).toBeInTheDocument();
   });
 
   it("shows totals and a report link when done", async () => {
@@ -88,15 +89,21 @@ describe("desk", () => {
 
   it("collapsed persona header has no dangling aria-controls", async () => {
     setup({ [eventsPath]: () => sseResponse(makeRunEvents()) });
-    await waitFor(() => expect(within(card("market")).getByText("done")).toBeInTheDocument());
+    await waitFor(() => expect(within(card("market")).getByText("Done")).toBeInTheDocument());
     const btn = within(card("market")).getByRole("button", { name: /Market Analyst/ });
     expect(btn).not.toHaveAttribute("aria-controls");
     await userEvent.click(btn);
     expect(document.getElementById(btn.getAttribute("aria-controls")!)).not.toBeNull();
+    await userEvent.click(btn);
+    expect(btn).not.toHaveAttribute("aria-controls");
   });
 
   it("invalidates shared caches when the run finishes", async () => {
-    const f = mockFetch({ "GET /v1/personas": makePersonaCards(), "GET /v1/ideas": [], [eventsPath]: () => sseResponse(makeRunEvents()) });
+    const f = mockFetch({
+      "GET /v1/personas": makePersonaCards(),
+      "GET /v1/ideas": [],
+      [eventsPath]: () => sseResponse(makeRunEvents()),
+    });
     vi.stubGlobal("fetch", f);
     render(
       <MemoryRouter initialEntries={[`/ideas/${FIXTURE_IDEA_ID}/desk?run=${FIXTURE_RUN_ID}`]}>
@@ -112,31 +119,35 @@ describe("desk", () => {
   it("shows cost unknown when costKnown is false", async () => {
     const evs = makeRunEvents().map((e) => (e.type === "run.done" ? ({ ...e, costKnown: false } as RunEvent) : e));
     setup({ [eventsPath]: () => sseResponse(evs) });
-    expect(await screen.findByText("cost unknown")).toBeInTheDocument();
+    expect(await screen.findByText("no price set")).toBeInTheDocument();
   });
 
   it("trims notice appears when text was truncated", async () => {
     const big = "x".repeat(9000);
     const evs = makeRunEvents().map((e) => (e.type === "text.delta" && e.seq === 4 ? ({ ...e, text: big } as RunEvent) : e));
     setup({ [eventsPath]: () => sseResponse(evs) });
-    await waitFor(() => expect(within(card("market")).getByText("done")).toBeInTheDocument());
+    await waitFor(() => expect(within(card("market")).getByText("Done")).toBeInTheDocument());
     await userEvent.click(within(card("market")).getByRole("button", { name: /Market Analyst/ }));
     expect(screen.getByText("earlier output trimmed")).toBeInTheDocument();
   });
 
   it("cancel calls the API while running", async () => {
-    const f = setup({ [eventsPath]: () => openSse(makeRunEvents().slice(0, 5)), [`POST /v1/runs/${FIXTURE_RUN_ID}/cancel`]: {} });
+    const f = setup({
+      [eventsPath]: () => openSse(makeRunEvents().slice(0, 5)),
+      [`POST /v1/runs/${FIXTURE_RUN_ID}/cancel`]: {},
+    });
     await userEvent.click(await screen.findByRole("button", { name: "Cancel run" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Stop the run" }));
     await waitFor(() => expect(f.calls.some((c) => c.method === "POST" && c.url === `/v1/runs/${FIXTURE_RUN_ID}/cancel`)).toBe(true));
     // running persona expands by default and streams text
-    expect(await screen.findByText(/Example streamed/)).toBeInTheDocument();
+    expect(await screen.findByRole("region", { name: "Market Analyst output" })).toHaveTextContent(/Example streamed/);
   });
 
   it("uses the newest run when ?run is absent", async () => {
     const older = makeRunStatus({ runId: "run-old", startedAt: "2025-01-01T00:00:00.000Z" });
     const newer = makeRunStatus();
     setup({ "GET /v1/runs": [older, newer], [eventsPath]: () => sseResponse(makeRunEvents()) }, `/ideas/${FIXTURE_IDEA_ID}/desk`);
-    expect(await screen.findByText("done", { selector: "header span" })).toBeInTheDocument();
+    expect(await screen.findByText("Done", { selector: "header span" })).toBeInTheDocument();
   });
 
   it("shows an empty state linking to the workspace when there is no run", async () => {

@@ -256,3 +256,4 @@ dialog.mye-drawer[data-side="bottom"] .mye-drawer-box { max-height: 85dvh; }
   .mye-spinner, .mye-badge-dot, .mye-status[data-pulse="true"] .mye-status-dot, .mye-skeleton { animation: none; }
   .mye-btn, .mye-chip, .mye-tab, .mye-input, .mye-nav-item, .mye-tip-body, .mye-frame-sidebar { transition: none; }
 }
+a.mye-btn, a.mye-btn:hover { text-decoration: none; }

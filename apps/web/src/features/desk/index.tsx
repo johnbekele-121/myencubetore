@@ -1,13 +1,14 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
-import { Badge, Button, EmptyState, ErrorState, Spinner } from "@mye/ui";
+import { Button, ConfirmDialog, EmptyState, ErrorState, PageHeader, Skeleton, Stat, StatGroup, StatusDot } from "@mye/ui";
 import { api, type PersonaCard } from "../../api/client";
 import { useAnchor } from "../../anchors";
+import { keys } from "../../state/invalidate";
 import { useQuery } from "../../state/useQuery";
 import { trackRun } from "../../state/runWatcher";
 import { personaList, useRun, type RunState } from "../../state/runStore";
-import { formatCost, formatTokens } from "./format";
-import { PersonaCardView, type ShownStatus, type ViewCard } from "./PersonaCardView";
+import { formatCost, formatElapsed, formatTokens, relativeTime, WAVE_NAMES } from "./format";
+import { PersonaPanel, PersonaRow, type ShownStatus, type ViewCard } from "./PersonaCardView";
 import "./desk.css";
 
 const WAVES = [0, 1, 2, 3, 4];
@@ -16,10 +17,48 @@ function initialsOf(id: string): string {
   return id.slice(0, 2).toUpperCase();
 }
 
-function RunHeader({ ideaId, runId, run }: { ideaId: string; runId: string; run: RunState }) {
+const PHASE: Record<RunState["phase"], { label: string; tone: "good" | "crit" | "accent" | "neutral" }> = {
+  idle: { label: "Idle", tone: "neutral" },
+  connecting: { label: "Connecting", tone: "accent" },
+  running: { label: "Running", tone: "accent" },
+  done: { label: "Done", tone: "good" },
+  error: { label: "Failed", tone: "crit" },
+};
+
+function Desk({ ideaId, runId, cards }: { ideaId: string; runId: string; cards: PersonaCard[] }) {
+  const run = useRun(runId);
+  // run end and new report versions refresh the other screens through the app-level watcher, not through this page
+  useEffect(() => trackRun(ideaId, runId), [ideaId, runId]);
+  const runs = useQuery(keys.runs(ideaId), (signal) => api.runs.list(ideaId, { signal }));
+  const meta = runs.data?.find((r) => r.runId === runId);
   const cancelAnchor = useAnchor("btn", "cancel-run");
+  const [confirming, setConfirming] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const [cancelError, setCancelError] = useState<string | undefined>();
+  const [picked, setPicked] = useState<string | null | undefined>(undefined);
+  const list = personaList(run);
+  // default: the first running persona follows along; the user's explicit choice (or collapse) wins
+  const selectedId = picked !== undefined ? picked : (list.find((p) => p.status === "running")?.id ?? null);
+
+  const known = new Set<string>(cards.map((c) => c.id));
+  const extras: ViewCard[] = list.filter((p) => !known.has(p.id)).map((p) => ({ id: p.id, name: p.id, initials: initialsOf(p.id), color: "" }));
+  const groups = useMemo(() => {
+    const byWave: { wave: number; cards: ViewCard[] }[] = WAVES.map((w) => ({
+      wave: w,
+      cards: cards.filter((c) => c.wave === w),
+    })).filter((g) => g.cards.length > 0);
+    return extras.length ? [...byWave, { wave: -1, cards: extras }] : byWave;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cards, extras.length]);
+  const nameOf = (id: string) => cards.find((c) => c.id === id)?.name ?? id;
+  const selected = groups.flatMap((g) => g.cards).find((c) => c.id === selectedId);
+
+  const statusOf = (id: string): ShownStatus => {
+    const p = run.personas[id];
+    if (p) return p.status;
+    return run.order.length > 0 ? "not in run" : "queued";
+  };
+
   const active = run.phase === "running" || run.phase === "connecting";
   const cancel = async () => {
     setCancelling(true);
@@ -30,70 +69,14 @@ function RunHeader({ ideaId, runId, run }: { ideaId: string; runId: string; run:
       setCancelError(e instanceof Error ? e.message : "Cancel failed");
     } finally {
       setCancelling(false);
+      setConfirming(false);
     }
   };
-  const tone = run.phase === "done" ? "good" : run.phase === "error" ? "crit" : "accent";
-  return (
-    <header className="desk-head" aria-label="Run">
-      <h2>Run</h2>
-      <Badge tone={tone} live={active}>
-        {run.phase}
-      </Badge>
-      {run.reconnecting > 0 ? (
-        <Badge tone="warn">
-          <span role="status">Reconnecting</span>
-        </Badge>
-      ) : null}
-      <dl className="desk-totals" aria-label="Run totals">
-        <div>
-          <dt>Tokens in</dt>
-          <dd>{run.totals ? formatTokens(run.totals.tokensIn) : "-"}</dd>
-        </div>
-        <div>
-          <dt>Tokens out</dt>
-          <dd>{run.totals ? formatTokens(run.totals.tokensOut) : "-"}</dd>
-        </div>
-        <div>
-          <dt>Cost</dt>
-          <dd>{run.totals ? formatCost(run.totals) : "-"}</dd>
-        </div>
-      </dl>
-      <span className="desk-spacer" />
-      {run.phase === "running" ? (
-        <Button variant="danger" size="sm" loading={cancelling} disabled={cancelling} onClick={() => void cancel()} {...cancelAnchor}>
-          Cancel run
-        </Button>
-      ) : null}
-      {run.phase === "done" ? <Link to={`/ideas/${encodeURIComponent(ideaId)}/report`}>View report</Link> : null}
-      {run.error ? <p className="desk-error">{run.error.message}</p> : null}
-      {cancelError ? <p className="desk-error">{cancelError}</p> : null}
-      {run.failed.length > 0 ? <p className="desk-error">Failed personas: {run.failed.join(", ")}</p> : null}
-    </header>
-  );
-}
 
-function Desk({ ideaId, runId, cards }: { ideaId: string; runId: string; cards: PersonaCard[] }) {
-  const run = useRun(runId);
-  // run end and new report versions refresh the other screens through the app-level watcher, not through this page
-  useEffect(() => trackRun(ideaId, runId), [ideaId, runId]);
-  const [picked, setPicked] = useState<string | null | undefined>(undefined);
-  const list = personaList(run);
-  // default: the first running persona follows along; the user's explicit choice (or collapse) wins
-  const expandedId = picked !== undefined ? picked : (list.find((p) => p.status === "running")?.id ?? null);
-
-  const known = new Set<string>(cards.map((c) => c.id));
-  const extras: ViewCard[] = list.filter((p) => !known.has(p.id)).map((p) => ({ id: p.id, name: p.id, initials: initialsOf(p.id), color: "" }));
-  const groups = useMemo(() => {
-    const byWave: { wave: number; cards: ViewCard[] }[] = WAVES.map((w) => ({ wave: w, cards: cards.filter((c) => c.wave === w) })).filter((g) => g.cards.length > 0);
-    return extras.length ? [...byWave, { wave: -1, cards: extras }] : byWave;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cards, extras.length]);
-
-  const statusOf = (id: string): ShownStatus => {
-    const p = run.personas[id];
-    if (p) return p.status;
-    return run.order.length > 0 ? "not in run" : "queued";
-  };
+  const phase = PHASE[run.phase];
+  const took = meta?.endedAt ? formatElapsed(meta.startedAt, meta.endedAt) : undefined;
+  const total = list.length;
+  const done = list.filter((p) => p.status === "done").length;
 
   // polite announcement of status changes only (a summary, never text deltas)
   const announcement = (() => {
@@ -105,27 +88,109 @@ function Desk({ ideaId, runId, cards }: { ideaId: string; runId: string; cards: 
 
   return (
     <>
-      <RunHeader ideaId={ideaId} runId={runId} run={run} />
+      <PageHeader
+        title="Agent desk"
+        description={
+          <span className="desk-status">
+            <StatusDot tone={phase.tone} pulse={active}>
+              {phase.label}
+            </StatusDot>
+            {run.reconnecting > 0 ? (
+              <StatusDot tone="warn">
+                <span role="status">Reconnecting</span>
+              </StatusDot>
+            ) : null}
+            {meta ? (
+              <span title={meta.startedAt}>
+                Started {relativeTime(meta.startedAt)}
+                {took ? ` · took ${took}` : ""}
+              </span>
+            ) : null}
+          </span>
+        }
+        actions={
+          <>
+            {run.phase === "running" ? (
+              <Button variant="danger" loading={cancelling} disabled={cancelling} onClick={() => setConfirming(true)} {...cancelAnchor}>
+                Cancel run
+              </Button>
+            ) : null}
+            {run.phase === "done" ? (
+              <Link className="mye-btn" data-variant="primary" data-size="md" to={`/ideas/${encodeURIComponent(ideaId)}/report`}>
+                View report
+              </Link>
+            ) : null}
+          </>
+        }
+      />
+      <ConfirmDialog
+        open={confirming}
+        title="Cancel this run?"
+        description="Personas that are still working stop now. Work already saved to the report is kept. You can start a new run afterwards."
+        confirmLabel="Stop the run"
+        cancelLabel="Keep running"
+        tone="danger"
+        busy={cancelling}
+        onConfirm={() => void cancel()}
+        onCancel={() => setConfirming(false)}
+      />
       <div className="desk-sr" role="status" aria-live="polite">
         {announcement}
       </div>
-      {groups.map((g) => (
-        <section key={g.wave} className="desk-wave" aria-label={g.wave < 0 ? "Other personas" : `Wave ${g.wave}`}>
-          <h2>{g.wave < 0 ? "Other" : `Wave ${g.wave}`}</h2>
-          <div className="desk-grid">
-            {g.cards.map((c) => (
-              <PersonaCardView
-                key={c.id}
-                card={c}
-                run={run.personas[c.id]}
-                status={statusOf(c.id)}
-                expanded={expandedId === c.id}
-                onToggle={() => setPicked(expandedId === c.id ? null : c.id)}
-              />
-            ))}
-          </div>
-        </section>
-      ))}
+      {run.error ? (
+        <p className="desk-error" role="alert">
+          {run.error.message}
+        </p>
+      ) : null}
+      {cancelError ? (
+        <p className="desk-error" role="alert">
+          {cancelError}
+        </p>
+      ) : null}
+      {run.failed.length > 0 ? <p className="desk-error">Failed personas: {run.failed.map(nameOf).join(", ")}</p> : null}
+
+      <div role="group" aria-label="Run totals">
+        <StatGroup>
+          <Stat label="Personas done" value={`${done} / ${total}`} />
+          <Stat label="Tokens in" value={run.totals ? formatTokens(run.totals.tokensIn) : "-"} />
+          <Stat label="Tokens out" value={run.totals ? formatTokens(run.totals.tokensOut) : "-"} />
+          <Stat
+            label="Cost"
+            value={run.totals ? (run.totals.costKnown ? formatCost(run.totals) : "—") : "-"}
+            {...(run.totals && !run.totals.costKnown ? { delta: "no price set" } : {})}
+          />
+        </StatGroup>
+      </div>
+
+      <div className="desk-layout">
+        <div className="desk-waves">
+          {groups.map((g) => (
+            <section key={g.wave} className="desk-wave" aria-label={g.wave < 0 ? "Other personas" : `Wave ${g.wave}`}>
+              <h2>{g.wave < 0 ? "Other" : `Wave ${g.wave} · ${WAVE_NAMES[g.wave] ?? "run"}`}</h2>
+              <ul className="desk-rows">
+                {g.cards.map((c) => (
+                  <PersonaRow
+                    key={c.id}
+                    card={c}
+                    run={run.personas[c.id]}
+                    status={statusOf(c.id)}
+                    selected={selectedId === c.id}
+                    panelId="desk-detail"
+                    onSelect={() => setPicked(selectedId === c.id ? null : c.id)}
+                  />
+                ))}
+              </ul>
+            </section>
+          ))}
+        </div>
+        <aside className="desk-side" aria-label="Live output">
+          {selected ? (
+            <PersonaPanel card={selected} run={run.personas[selected.id]} status={statusOf(selected.id)} panelId="desk-detail" />
+          ) : (
+            <p className="desk-muted desk-hint">Select a persona to follow its tool calls and output as they stream in.</p>
+          )}
+        </aside>
+      </div>
     </>
   );
 }
@@ -134,30 +199,39 @@ export default function DeskPage() {
   const { ideaId = "" } = useParams();
   const [params] = useSearchParams();
   const runParam = params.get("run");
-  const runs = useQuery(runParam ? null : `runs:${ideaId}`, (signal) => api.runs.list(ideaId, { signal }));
+  const runs = useQuery(runParam ? null : keys.runs(ideaId), (signal) => api.runs.list(ideaId, { signal }));
   const personas = useQuery("personas", (signal) => api.personas.list({ signal }));
 
   const newest = runs.data?.slice().sort((a, b) => (a.startedAt < b.startedAt ? 1 : a.startedAt > b.startedAt ? -1 : 0))[0];
   const runId = runParam ?? newest?.runId;
 
   let body;
-  if (!runParam && runs.loading) body = <Spinner label="Loading runs" />;
+  if (!runParam && runs.loading) body = <Skeleton lines={4} />;
   else if (!runParam && runs.error) body = <ErrorState message={runs.error.message} onRetry={runs.refetch} />;
   else if (!runId) {
     body = (
       <EmptyState
         title="No run yet"
         description="Start a due-diligence run from the Workspace to watch the personas work."
-        action={<Link to="/">Go to Workspace</Link>}
+        action={
+          <Link className="mye-btn" data-variant="primary" data-size="md" to="/">
+            Go to Workspace
+          </Link>
+        }
       />
     );
-  } else if (personas.loading) body = <Spinner label="Loading personas" />;
+  } else if (personas.loading) body = <Skeleton lines={4} />;
   else if (personas.error) body = <ErrorState message={personas.error.message} onRetry={personas.refetch} />;
-  else body = <Desk key={runId} ideaId={ideaId} runId={runId} cards={personas.data ?? []} />;
+  else
+    return (
+      <section className="desk" aria-label="Agent desk">
+        <Desk key={runId} ideaId={ideaId} runId={runId} cards={personas.data ?? []} />
+      </section>
+    );
 
   return (
-    <section className="desk" aria-labelledby="page-title">
-      <h1 id="page-title">Agent desk</h1>
+    <section className="desk" aria-label="Agent desk">
+      <PageHeader title="Agent desk" description="Follow each persona as it researches your idea." />
       {body}
     </section>
   );

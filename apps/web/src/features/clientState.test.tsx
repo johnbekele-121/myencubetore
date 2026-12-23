@@ -119,6 +119,7 @@ describe("report", () => {
     await waitFor(() => expect(btn).toBeEnabled());
     await waitFor(() => expect(hits(f, "GET", `/v1/ideas/${IDEA}/stage`)).toBe(1));
     await userEvent.click(btn);
+    await userEvent.click(await screen.findByRole("button", { name: "Approve and continue" }));
     await waitFor(() => expect(hits(f, "GET", `/v1/ideas/${IDEA}/stage`)).toBe(2));
   });
 
