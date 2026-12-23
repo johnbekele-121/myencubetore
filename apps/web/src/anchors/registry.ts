@@ -38,7 +38,7 @@ export const ANCHOR_REGISTRY: Partial<Record<AnchorArea, AnchorEntry[]>> = {
   qa: [{ owner: "qa", shape: "qa:<questionId>", note: "question card (':' in ids becomes '_')" }],
   "qa-input": [{ owner: "qa", shape: "qa-input:<questionId>", note: "answer textarea" }],
   "qa-submit": [{ owner: "qa", shape: "qa-submit:<questionId>", note: "submit the answer" }],
-  scn: [{ owner: "workspace", shape: "scn:market:<CC> | scn:market:other | scn:funding:<f>", note: "scenario chips" }],
+  scn: [{ owner: "workspace", shape: "scn:market:<CC> | scn:market:other | scn:market:country | scn:funding:<f>", note: "scenario chips; scn:market:country is the full country select shown after Other (select by ISO code)" }],
   "graph-node": [{ owner: "profile", shape: "graph-node:<id>", note: "knowledge graph node (focusable)" }],
   coverage: [{ owner: "profile", shape: "coverage:<capability> | coverage:founder-fit", note: "coverage plan row and founder fit" }],
   persona: [{ owner: "desk", shape: "persona:<id>", note: "agent desk card" }],

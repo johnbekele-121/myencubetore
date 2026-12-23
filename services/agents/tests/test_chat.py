@@ -365,6 +365,7 @@ def test_plan_actions_caps_the_number_of_steps():
         ("kpi:overall", True, False),
         ("kpi:other", False, False),
         ("scn:market:other", True, True),
+        ("scn:market:country", True, True),
         ("scn:funding:seed", True, True),
         ("source:3", True, False),
         ("finding:market:2", True, False),

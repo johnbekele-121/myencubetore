@@ -5,6 +5,7 @@ import { Badge, Button, Chip, EmptyState, ErrorState, Spinner, useToast } from "
 import { api, ApiError, type Idea } from "../../api/client";
 import { anchorProps } from "../../anchors";
 import { invalidate, useQuery } from "../../state/useQuery";
+import { COUNTRIES, countryName } from "./countries";
 import "./workspace.css";
 
 export const IDEAS_KEY = "ideas";
@@ -102,7 +103,7 @@ function NewIdeaForm({ onCancel }: { onCancel: () => void }) {
   const toast = useToast();
 
   const usingOther = !(MARKETS as readonly string[]).includes(market);
-  const marketCode = usingOther ? other.trim().toUpperCase() : market;
+  const marketCode = usingOther ? other : market;
 
   async function submit(ev: FormEvent) {
     ev.preventDefault();
@@ -110,7 +111,7 @@ function NewIdeaForm({ onCancel }: { onCancel: () => void }) {
     const text = (created?.raw ?? raw).trim();
     if (text.length < RAW_MIN) return setValidation(`Describe the idea in at least ${RAW_MIN} characters.`);
     if (text.length > RAW_MAX) return setValidation(`Keep the idea under ${RAW_MAX} characters.`);
-    if (!/^[A-Z]{2}$/.test(marketCode)) return setValidation("Enter a 2-letter market code, for example US.");
+    if (!/^[A-Z]{2}$/.test(marketCode)) return setValidation("Choose a launch market country.");
     setValidation("");
     setError(undefined);
     setPending(true);
@@ -154,10 +155,25 @@ function NewIdeaForm({ onCancel }: { onCancel: () => void }) {
           <Chip selected={usingOther} onClick={() => setMarket("other")} {...anchorProps("scn", "market", "other")}>
             Other
           </Chip>
-          {usingOther ? (
-            <input className="ws-other" aria-label="Other market code" maxLength={2} value={other} onChange={(e) => setOther(e.target.value)} placeholder="CC" />
-          ) : null}
         </div>
+        {usingOther ? (
+          <select
+            className="ws-country"
+            aria-label="Country"
+            value={other}
+            onChange={(e) => setOther(e.target.value)}
+            aria-invalid={validation.startsWith("Choose") ? true : undefined}
+            {...anchorProps("scn", "market", "country")}
+          >
+            <option value="">Choose a country…</option>
+            {COUNTRIES.map((c) => (
+              <option key={c.code} value={c.code}>
+                {c.name} ({c.code})
+              </option>
+            ))}
+          </select>
+        ) : null}
+        {marketCode ? <p className="ws-hint">Launching in {countryName(marketCode)}.</p> : null}
       </fieldset>
       <fieldset>
         <legend>Funding</legend>

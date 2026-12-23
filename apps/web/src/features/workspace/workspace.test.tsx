@@ -109,13 +109,27 @@ describe("Workspace", () => {
     await userEvent.click(await screen.findByRole("button", { name: "New idea" }));
     await userEvent.type(screen.getByLabelText("Your idea"), "A fresh example idea text");
     await userEvent.click(screen.getByRole("button", { name: "Other" }));
-    await userEvent.type(screen.getByLabelText("Other market code"), "nl");
+    await userEvent.selectOptions(screen.getByLabelText("Country"), "NL");
+    expect(screen.getByText("Launching in Netherlands.")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Angel" }));
     expect(screen.getByRole("button", { name: "Angel" })).toHaveAttribute("aria-pressed", "true");
     await userEvent.click(screen.getByRole("button", { name: "Start due diligence" }));
     await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent("/ideas/new-example/desk?run=run-9"));
     const start = f.calls.find((c) => c.method === "POST" && c.url === "/v1/runs");
     expect(start?.body).toEqual({ ideaId: "new-example", raw: "A fresh example idea text", scenario: { market: "NL", funding: "angel" } });
+  });
+
+  it("offers every country under Other and requires a choice", async () => {
+    const f = setup({ "GET /v1/ideas": [] });
+    await userEvent.click(await screen.findByRole("button", { name: "New idea" }));
+    await userEvent.type(screen.getByLabelText("Your idea"), "A fresh example idea text");
+    await userEvent.click(screen.getByRole("button", { name: "Other" }));
+    const select = screen.getByLabelText("Country");
+    expect(select.querySelectorAll("option").length).toBeGreaterThan(240);
+    expect(screen.getByRole("option", { name: "Poland (PL)" })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Start due diligence" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("Choose a launch market country.");
+    expect(f.calls.some((c) => c.method === "POST")).toBe(false);
   });
 
   it("shows API errors and does not re-create the idea on retry", async () => {

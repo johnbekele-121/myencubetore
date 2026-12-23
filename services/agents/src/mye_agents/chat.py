@@ -171,8 +171,9 @@ ANCHOR_SHAPES: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
         ("btn:test-connection:<providerId>", rf"btn:test-connection:{_SEG}"),
         ("btn:open-chat | btn:close-chat", r"btn:(open-chat|close-chat)"),
         (
-            "scn:market:<CC> | scn:market:other | scn:funding:<funding>",
-            rf"scn:(market:([A-Za-z]{{2}}|other)|funding:{_SEG})",
+            "scn:market:<CC> | scn:market:other | scn:market:country (select any ISO code) | "
+            "scn:funding:<funding>",
+            rf"scn:(market:([A-Za-z]{{2}}|other|country)|funding:{_SEG})",
         ),
         ("persona:<id>", rf"persona:({'|'.join(PERSONA_IDS)})"),
         ("dim:<key>", rf"dim:{_SEG}"),

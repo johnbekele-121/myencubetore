@@ -8,7 +8,8 @@
 .ws-form textarea { min-height: 7rem; resize: vertical; }
 .ws-form textarea:focus-visible, .ws-form input:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 .ws-chips { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
-.ws-other { width: 6rem !important; }
+.ws-country { width: 100%; max-width: 24rem; min-height: var(--tap); margin-top: var(--space-2); padding: 0 var(--space-2); border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); color: var(--ink); font: inherit; }
+.ws-country:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 .ws-hint { color: var(--muted); font-size: 0.85em; margin: 0; }
 .ws-err { color: var(--crit); margin: 0; min-height: 1.4em; }
 .ws-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
