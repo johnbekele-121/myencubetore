@@ -10,7 +10,7 @@ from mye_kit.schemas import def_errors
 from mye_profile import service as service_mod
 from mye_profile.models import ImportRequest
 from mye_profile.service import ProfileService
-from mye_profile.store import MIGRATIONS, ProfileStore
+from mye_profile.store import MIGRATIONS, ProfileStore, StaleClaim
 from profile_helpers import GOOD, SENSITIVE, GateRouter, extraction, fact
 
 ONE = extraction(fact("a", "Python in production", level=3))
@@ -100,7 +100,7 @@ def test_reimport_of_failed_document_requeues_it(make):
     doc = post(client).json()["document"]
     client.drain()
     again = post(client)
-    assert again.status_code == 202 and again.json()["reused"] is True and again.json()["document"]["id"] == doc["id"]
+    assert again.status_code == 202 and again.json()["reused"] is False and again.json()["document"]["id"] == doc["id"]
     assert again.json()["document"]["status"] == "queued"
     client.drain()
     assert client.get(f"{URL}/{doc['id']}").json()["status"] == "done"
@@ -319,3 +319,131 @@ def test_service_without_router_finishes_document(tmp_path):
         await svc.drain()
         return svc.store.document(doc["id"])
     assert asyncio.run(go())["status"] == "done"
+
+
+def flaky(obj, name, times=1):
+    """Make obj.name raise sqlite3.OperationalError `times` times, then behave normally."""
+    real, left = getattr(obj, name), [times]
+
+    def wrapper(*a, **k):
+        if left[0] > 0:
+            left[0] -= 1
+            raise sqlite3.OperationalError("database is locked")
+        return real(*a, **k)
+    setattr(obj, name, wrapper)
+
+
+def test_worker_survives_add_extraction_error(make, caplog):
+    svc, _r, client = make(ONE)
+    flaky(svc.store, "add_extraction")
+    a = post(client, "First note about my skills.").json()["document"]["id"]
+    b = post(client, "Second note about my skills.").json()["document"]["id"]
+    client.drain()
+    first, second = (client.get(f"{URL}/{i}").json() for i in (a, b))
+    assert first["status"] == "failed" and first["error"]["code"] == "internal"
+    assert second["status"] == "done" and second["facts"] == 1
+    assert len(client.get("/v1/profile/facts").json()["facts"]) == 1
+    assert "database is locked" not in caplog.text
+
+
+def test_worker_survives_finish_error(make):
+    svc, _r, client = make(router=Boom(RuntimeError("x")))
+    flaky(svc.store, "finish_document")  # the failure handler's own write fails once
+    a = post(client, "First note about my skills.").json()["document"]["id"]
+    b = post(client, "Second note about my skills.").json()["document"]["id"]
+    client.drain()
+    first, second = (client.get(f"{URL}/{i}").json() for i in (a, b))
+    assert first["status"] == "failed" and first["error"]["code"] == "internal"  # marked by the worker's fallback
+    assert second["status"] == "failed"
+    assert not svc._task or svc._task.done()
+
+
+def test_stale_claim_cannot_duplicate_facts(make):
+    from mye_profile.models import ExtractedFact
+    svc, _r, _c = make(ONE)
+    _o, doc = svc.store.add_document(source="paste", text="I build APIs.", sha256="1" * 64, kept=1, dropped={},
+                                     max_active=20)
+    old = svc.store.claim_document()  # attempt 1, interrupted after extraction
+    svc.store.resume_documents()
+    new = svc.store.claim_document()  # restart: attempt 2
+    assert (old["attempts"], new["attempts"]) == (1, 2)
+    facts = [ExtractedFact(ref="a", text="Python", nodeType="Skill")]
+    with pytest.raises(StaleClaim):
+        svc.store.add_extraction(facts, [], "paste", 13, 1, {}, finish=(doc["id"], 1, 0))
+    assert svc.store.facts() == [] and svc.store.finish_document(doc["id"], 1, facts=1) is False
+    svc.store.requeue_document(doc["id"], 1)  # late requeue of the old claim is a no-op
+    assert svc.store.document(doc["id"])["status"] == "processing"
+    assert len(svc.store.add_extraction(facts, [], "paste", 13, 1, {}, finish=(doc["id"], 2, 0))) == 1
+    got = svc.store.document(doc["id"])
+    assert got["status"] == "done" and got["facts"] == 1 and len(svc.store.facts()) == 1
+
+
+def test_interrupted_after_extraction_does_not_duplicate(make):
+    gate = GateRouter(ONE)
+    svc, _r, client = make(router=gate)
+    did = post(client).json()["document"]["id"]
+    client.portal.call(gate.entered.wait)
+    client.portal.call(svc.stop)
+    client.portal.call(gate.release.set)
+    client.portal.call(svc.start)
+    client.drain()
+    assert client.get(f"{URL}/{did}").json()["status"] == "done"
+    assert len(client.get("/v1/profile/facts").json()["facts"]) == 1
+
+
+def test_stored_documents_are_capped(make, monkeypatch):
+    from mye_profile import store as store_mod
+    monkeypatch.setattr(store_mod, "MAX_DOCUMENTS", 3)
+    _svc, _r, client = make(ONE)
+    for i in range(3):
+        assert post(client, f"Distinct note number {i} about my skills.").status_code == 202
+        client.drain()
+    r = post(client, "One more distinct note about my skills.")
+    assert r.status_code == 409 and r.json()["error"]["code"] == "too_many_documents"
+    assert "delete old documents" in r.json()["error"]["message"]
+    assert post(client, "Distinct note number 1 about my skills.").status_code == 200  # reuse still fine
+    assert post(client, "\n".join(SENSITIVE.values())).status_code == 409  # empty documents count too
+    assert len(client.get(URL).json()["documents"]) == 3
+
+
+def test_retry_respects_active_cap(make, monkeypatch):
+    monkeypatch.setattr(service_mod, "MAX_ACTIVE_DOCUMENTS", 1)
+    gate = GateRouter("nope", "nope", ONE)
+    svc, _r, client = make(router=gate)
+    failed, _ = svc.store.add_document(source="paste", text="x", sha256="2" * 64, kept=1, dropped={}, max_active=5)[0], 0
+    did = svc.store.documents()[0]["id"]
+    svc.store.claim_document()
+    svc.store.finish_document(did, 1, error=("internal", "processing failed"))
+    post(client, "Another distinct note about my skills.")  # occupies the single active slot
+    client.portal.call(gate.entered.wait)
+    r = client.post(f"{URL}/{did}/retry")
+    assert failed == "created" and r.status_code == 409 and r.json()["error"]["code"] == "too_many_documents"
+    client.portal.call(gate.release.set)
+    client.drain()
+
+
+@pytest.mark.parametrize("label", ["diagnosed-adhd", "i-am-32-years-old", "my wife zqfamily", "", "  "])
+def test_sensitive_source_labels_become_paste(make, label, caplog):
+    svc, router, client = make(ONE)
+    caplog.set_level(logging.DEBUG)
+    r = post(client, GOOD, source=label) if label.strip() else client.post("/v1/profile/import", json={"text": GOOD})
+    client.drain()
+    assert r.json()["document"]["source"] == "paste"
+    blob = "\n".join([client.get(URL).text, caplog.text, router.prompts(), repr(svc.store.import_log()),
+                      "\n".join(svc.store._c.iterdump())])
+    for needle in ("adhd", "32-years", "zqfamily", "32 years"):
+        assert needle not in blob
+
+
+def test_clean_source_label_is_kept(make):
+    _svc, _r, client = make(ONE)
+    assert post(client, GOOD, source="Linkedin Export").json()["document"]["source"] == "linkedin-export"
+
+
+def test_document_responses_are_no_store(make):
+    _svc, _r, client = make(ONE)
+    r = post(client)
+    did = r.json()["document"]["id"]
+    client.drain()
+    for resp in (r, client.get(URL), client.get(f"{URL}/{did}")):
+        assert resp.headers["cache-control"] == "no-store"

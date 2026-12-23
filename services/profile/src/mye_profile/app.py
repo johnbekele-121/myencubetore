@@ -22,6 +22,11 @@ _MARKETS = {"PL", "US", "UK", "EU", "*"}
 _FUNDING = {"bootstrapped", "angel", "vc", "grant"}
 
 
+def _json(body: Any, status: int = 200) -> JSONResponse:
+    """Document responses can hold imported text: keep them out of browser and proxy caches."""
+    return JSONResponse(body, status_code=status, headers={"cache-control": "no-store"})
+
+
 def _err(status: int, code: str, message: str, **extra: Any) -> JSONResponse:
     return JSONResponse({"error": {"code": code, "message": message}, **extra}, status_code=status)
 
@@ -57,32 +62,34 @@ def create_profile_app(service: ProfileService | None = None) -> Starlette:
             outcome, doc = await svc.submit(req)
         except TooManyPending:
             return _err(409, "too_many_pending", "review or remove pending facts before importing more")
-        except TooManyDocuments:
-            return _err(409, "too_many_documents", "wait for queued documents to finish first")
-        reused = outcome != "created"
+        except TooManyDocuments as e:
+            return _err(409, "too_many_documents", str(e))
+        # requeued: processed again, so reused=false
         status = 200 if outcome == "reused" else 202
-        return JSONResponse({"document": doc, "reused": reused}, status_code=status)
+        return _json({"document": doc, "reused": outcome == "reused"}, status)
 
     def _doc_id(request: Request) -> str | None:
         did = request.path_params["doc_id"]
         return did if _DOC_ID.fullmatch(did) else None
 
     async def list_documents(request: Request) -> JSONResponse:
-        return JSONResponse({"documents": svc.store.documents()})
+        return _json({"documents": svc.store.documents()})
 
     async def get_document(request: Request) -> JSONResponse:
         did = _doc_id(request)
         doc = svc.store.document(did, text=True) if did else None
-        return JSONResponse(doc) if doc else _err(404, "not_found", "no such document")
+        return _json(doc) if doc else _err(404, "not_found", "no such document")
 
     async def retry_document(request: Request) -> JSONResponse:
         did = _doc_id(request)
         if did is None or svc.store.document(did) is None:
             return _err(404, "not_found", "no such document")
-        doc = svc.retry(did)
+        outcome, doc = svc.retry(did)
+        if outcome == "busy":
+            return _err(409, "too_many_documents", "wait for queued documents to finish first")
         if doc is None:
             return _err(409, "not_retryable", "only failed documents can be retried")
-        return JSONResponse({"document": doc, "reused": False}, status_code=202)
+        return _json({"document": doc, "reused": False}, 202)
 
     async def delete_document(request: Request) -> JSONResponse:
         did = _doc_id(request)

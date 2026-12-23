@@ -10,11 +10,13 @@ sizes and per-category counts only.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import secrets
 import sqlite3
 import threading
+import time
 from collections.abc import Iterable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -22,6 +24,7 @@ from typing import Any
 
 from .models import MAX_LABEL, ExtractedEdge, ExtractedFact, normalize_fact
 
+log = logging.getLogger(__name__)
 REPO_ROOT = Path(__file__).resolve().parents[4]
 DEFAULT_PATH = REPO_ROOT / ".mye-local" / "profile.db"
 USER = "u"
@@ -97,6 +100,10 @@ def _props(f: ExtractedFact) -> dict[str, Any]:
     return p
 
 
+class StaleClaim(RuntimeError):
+    pass
+
+
 class ProfileStore:
     def __init__(self, path: str | os.PathLike[str] | None = None, user_id: str = USER) -> None:
         raw = os.fspath(path) if path is not None else os.environ.get("MYE_PROFILE_DB_PATH", str(DEFAULT_PATH))
@@ -140,8 +147,14 @@ class ProfileStore:
 
     def _scrub(self) -> None:
         """Fold the WAL into the db and truncate it, so deleted or replaced text does not linger there."""
-        with self._lock:
-            self._c.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        for attempt in range(3):
+            with self._lock:
+                busy = self._c.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]
+            if not busy:
+                return
+            if attempt < 2:
+                time.sleep(0.05)
+        log.warning("profile.db checkpoint stayed busy; deleted text may remain in the WAL until the next checkpoint")
 
     def close(self) -> None:
         with self._lock:
@@ -181,7 +194,10 @@ class ProfileStore:
 
     # ---------- import ----------
     def add_extraction(self, facts: Iterable[ExtractedFact], edges: Iterable[ExtractedEdge], source: str,
-                       chars_in: int, kept: int, dropped: dict[str, int]) -> list[dict[str, Any]]:
+                       chars_in: int, kept: int, dropped: dict[str, int], *, finish: tuple[str, int, int] | None = None,
+                       ) -> list[dict[str, Any]]:
+        """Insert facts. With `finish=(doc_id, attempt, invalid)` the document is set done in the same
+        transaction; a stale claim raises StaleClaim and nothing is written."""
         facts = [normalize_fact(f) for f in facts]
         src = f"import:{clean_source(source)}:{datetime.now(UTC).date().isoformat()}"
 
@@ -211,6 +227,8 @@ class ProfileStore:
             c.execute("INSERT INTO import_log (user_id,source,at,chars_in,sentences_kept,dropped,facts)"
                       " VALUES (?,?,?,?,?,?,?)",
                       (self.user, clean_source(source), _now(), chars_in, kept, json.dumps(dropped), len(created)))
+            if finish is not None and not self._settle(c, finish[0], finish[1], len(created), finish[2], dropped, None):
+                raise StaleClaim("document claim is no longer current")
             rows = [c.execute("SELECT * FROM facts WHERE user_id=? AND id=?", (self.user, i)).fetchone()
                     for i in created]
             return [self._fact(r) for r in rows]
@@ -249,9 +267,19 @@ class ProfileStore:
 
     def add_document(self, *, source: str, text: str, sha256: str, kept: int, dropped: dict[str, int],
                      max_active: int, done: bool = False) -> tuple[str, dict[str, Any] | None]:
-        """Save a filtered document. Returns (outcome, document): created | reused | requeued | busy (queue full).
+        """Save a filtered document. Returns (outcome, document):
+        created | reused | requeued | busy (active queue full) | full (MAX_DOCUMENTS stored).
 
-        `done` stores an empty document as finished (nothing to extract); it is never deduplicated."""
+        Dedupe is keyed on the filtered text only (`source` is ignored). `done` stores an empty document
+        as finished (nothing to extract); it is never deduplicated."""
+        def count(c: sqlite3.Connection, active_only: bool) -> int:
+            if active_only:
+                q = c.execute("SELECT COUNT(*) FROM documents WHERE user_id=? AND status IN ('queued','processing')",
+                              (self.user,))
+            else:
+                q = c.execute("SELECT COUNT(*) FROM documents WHERE user_id=?", (self.user,))
+            return int(q.fetchone()[0])
+
         def run(c: sqlite3.Connection) -> tuple[str, dict[str, Any] | None]:
             now = _now()
             if not done:
@@ -260,14 +288,16 @@ class ProfileStore:
                 live = [r for r in ex if r["status"] != "failed"]
                 if live:
                     return "reused", self._doc(live[0])
-                n = c.execute("SELECT COUNT(*) FROM documents WHERE user_id=? AND status IN ('queued','processing')",
-                              (self.user,)).fetchone()[0]
-                if n >= max_active:
-                    return "busy", None
                 if ex:
+                    if count(c, True) >= max_active:
+                        return "busy", None
                     c.execute("UPDATE documents SET status='queued', error_code=NULL, error_message=NULL,"
                               " updated_at=? WHERE user_id=? AND id=?", (now, self.user, ex[0]["id"]))
                     return "requeued", self._doc(self._get_doc(c, ex[0]["id"]))
+            if count(c, False) >= MAX_DOCUMENTS:
+                return "full", None
+            if not done and count(c, True) >= max_active:
+                return "busy", None
             did = f"d_{secrets.token_hex(4)}"
             while self._get_doc(c, did) is not None:
                 did = f"d_{secrets.token_hex(4)}"
@@ -295,12 +325,21 @@ class ProfileStore:
             r = self._get_doc(self._c, did)
         return self._doc(r, text) if r else None
 
-    def retry_document(self, did: str) -> dict[str, Any] | None:
-        """failed -> queued. None when the document is not failed (or missing)."""
-        def run(c: sqlite3.Connection) -> dict[str, Any] | None:
-            cur = c.execute("UPDATE documents SET status='queued', error_code=NULL, error_message=NULL, updated_at=?"
-                            " WHERE user_id=? AND id=? AND status='failed'", (_now(), self.user, did))
-            return self._doc(self._get_doc(c, did)) if cur.rowcount else None
+    def retry_document(self, did: str, max_active: int = 20) -> tuple[str, dict[str, Any] | None]:
+        """failed -> queued. Returns (outcome, document); outcome: queued | not_retryable | missing | busy."""
+        def run(c: sqlite3.Connection) -> tuple[str, dict[str, Any] | None]:
+            r = self._get_doc(c, did)
+            if r is None:
+                return "missing", None
+            if r["status"] != "failed":
+                return "not_retryable", None
+            n = c.execute("SELECT COUNT(*) FROM documents WHERE user_id=? AND status IN ('queued','processing')",
+                          (self.user,)).fetchone()[0]
+            if n >= max_active:
+                return "busy", None
+            c.execute("UPDATE documents SET status='queued', error_code=NULL, error_message=NULL, updated_at=?"
+                      " WHERE user_id=? AND id=?", (_now(), self.user, did))
+            return "queued", self._doc(self._get_doc(c, did))
         return self._tx(run)
 
     def delete_document(self, did: str) -> str:
@@ -339,24 +378,33 @@ class ProfileStore:
             return self._doc(self._get_doc(c, r["id"]), True)
         return self._tx(run)
 
-    def requeue_document(self, did: str) -> None:
+    def requeue_document(self, did: str, attempt: int) -> None:
+        """processing -> queued, only for the claim (attempt) that is still current."""
         def run(c: sqlite3.Connection) -> None:
-            c.execute("UPDATE documents SET status='queued', updated_at=? WHERE user_id=? AND id=? AND status='processing'",
-                      (_now(), self.user, did))
+            c.execute("UPDATE documents SET status='queued', updated_at=? WHERE user_id=? AND id=?"
+                      " AND status='processing' AND attempts=?", (_now(), self.user, did, attempt))
         self._tx(run)
 
-    def finish_document(self, did: str, *, facts: int = 0, invalid: int = 0, dropped: dict[str, int] | None = None,
-                        error: tuple[str, str] | None = None) -> None:
-        def run(c: sqlite3.Connection) -> None:
-            if error:
-                c.execute("UPDATE documents SET status='failed', error_code=?, error_message=?, updated_at=?"
-                          " WHERE user_id=? AND id=?", (error[0], error[1], _now(), self.user, did))
-            else:
-                c.execute("UPDATE documents SET status='done', facts=?, invalid=?, dropped=COALESCE(?, dropped),"
-                          " error_code=NULL, error_message=NULL, updated_at=? WHERE user_id=? AND id=?",
-                          (facts, invalid, json.dumps(dropped) if dropped is not None else None, _now(),
-                           self.user, did))
-        self._tx(run)
+    def finish_document(self, did: str, attempt: int, *, facts: int = 0, invalid: int = 0,
+                        dropped: dict[str, int] | None = None, error: tuple[str, str] | None = None) -> bool:
+        """Settle a processing document. False (nothing written) when the claim is no longer current."""
+        def run(c: sqlite3.Connection) -> bool:
+            return self._settle(c, did, attempt, facts, invalid, dropped, error)
+        return self._tx(run)
+
+    def _settle(self, c: sqlite3.Connection, did: str, attempt: int, facts: int, invalid: int,
+                dropped: dict[str, int] | None, error: tuple[str, str] | None) -> bool:
+        if error:
+            cur = c.execute("UPDATE documents SET status='failed', error_code=?, error_message=?, updated_at=? "
+                            "WHERE user_id=? AND id=? AND status='processing' AND attempts=?",
+                            (error[0], error[1], _now(), self.user, did, attempt))
+        else:
+            cur = c.execute("UPDATE documents SET status='done', facts=?, invalid=?, dropped=COALESCE(?, dropped),"
+                            " error_code=NULL, error_message=NULL, updated_at=? "
+                            "WHERE user_id=? AND id=? AND status='processing' AND attempts=?",
+                            (facts, invalid, json.dumps(dropped) if dropped is not None else None, _now(),
+                             self.user, did, attempt))
+        return cur.rowcount == 1
 
     # ---------- facts ----------
     def facts(self, status: str | None = None, limit: int = 500) -> list[dict[str, Any]]:

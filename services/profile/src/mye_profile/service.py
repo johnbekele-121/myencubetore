@@ -11,6 +11,7 @@ All numbers come from engine ops; nothing here adds, compares or rounds.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import logging
 import os
@@ -19,8 +20,8 @@ from typing import Any
 
 from .extract import ExtractionError, extract
 from .models import ImportRequest, has_amount
-from .sensitivity import filter_text
-from .store import ProfileStore, clean_source
+from .sensitivity import classify, filter_text
+from .store import ProfileStore, StaleClaim, clean_source
 
 log = logging.getLogger(__name__)
 
@@ -33,6 +34,12 @@ MAX_ACTIVE_DOCUMENTS = 20
 AGENT_PROPS = ("capabilities", "blocking")  # the only node props agents may see (level is a node field)
 
 
+def safe_source(label: str) -> str:
+    """The source label is user text too: fall back to `paste` if it is empty or reads as a sensitive category."""
+    cleaned = clean_source(label)
+    return "paste" if classify(cleaned.replace("-", " ")) else cleaned
+
+
 class EngineMissing(RuntimeError):
     pass
 
@@ -42,7 +49,9 @@ class TooManyPending(RuntimeError):
 
 
 class TooManyDocuments(RuntimeError):
-    pass
+    def __init__(self, message: str, full: bool = False) -> None:
+        super().__init__(message)
+        self.full = full  # True: the stored-document cap, not the active queue
 
 
 _ERRORS = {
@@ -92,6 +101,7 @@ class ProfileService:
         self._store = store
         self._task: asyncio.Task[None] | None = None
         self._again = False
+        self._inflight: set[asyncio.Future[Any]] = set()
 
     @property
     def store(self) -> ProfileStore:
@@ -111,8 +121,12 @@ class ProfileService:
     async def submit(self, req: ImportRequest) -> tuple[str, dict[str, Any]]:
         """Filter first (engine, no model), save the kept sentences as a document, queue it for the worker.
 
+        Dedupe is keyed on the filtered text only (the source label is ignored). Deleting a document later
+        keeps the facts already extracted from it.
+
         Returns (outcome, document) with outcome created | reused | requeued. Raises TooManyPending and
         TooManyDocuments. Dropped text is counted and discarded here: it is never stored or logged."""
+        source = safe_source(req.source)
         res = await asyncio.to_thread(filter_text, req.text, self.filter_engine())
         dropped = dict(sorted(res.dropped.items()))
         text = "\n".join(res.kept)
@@ -126,22 +140,24 @@ class ProfileService:
         elif await asyncio.to_thread(self.store.pending_count) >= MAX_PENDING:
             raise TooManyPending("too many unreviewed facts")
         outcome, doc = await asyncio.to_thread(
-            lambda: self.store.add_document(source=req.source, text=text, sha256=digest, kept=len(res.kept),
+            lambda: self.store.add_document(source=source, text=text, sha256=digest, kept=len(res.kept),
                                             dropped=dropped, max_active=MAX_ACTIVE_DOCUMENTS, done=not res.kept))
         if doc is None:
+            if outcome == "full":
+                raise TooManyDocuments("too many stored documents: delete old documents first", full=True)
             raise TooManyDocuments("too many documents are waiting to be processed")
         if outcome == "created" and not res.kept:
-            await asyncio.to_thread(self.store.log_import, req.source, len(text), 0, dropped)
+            await asyncio.to_thread(self.store.log_import, source, len(text), 0, dropped)
         if doc["status"] == "queued":
             self._kick()
         log.info("profile document %s: %s (%s)", doc["id"], doc["status"], outcome)
         return outcome, doc
 
-    def retry(self, did: str) -> dict[str, Any] | None:
-        doc = self.store.retry_document(did)
+    def retry(self, did: str) -> tuple[str, dict[str, Any] | None]:
+        outcome, doc = self.store.retry_document(did, MAX_ACTIVE_DOCUMENTS)
         if doc:
             self._kick()
-        return doc
+        return outcome, doc
 
     # ---------- background worker ----------
     def start(self) -> None:
@@ -153,6 +169,7 @@ class ProfileService:
         self._again = True
         if self._task is None or self._task.done():
             self._task = asyncio.get_running_loop().create_task(self._work(), name="profile-documents")
+            self._task.add_done_callback(self._worker_done)
 
     async def drain(self) -> None:
         """Wait until no document is queued or being processed (tests and shutdown paths)."""
@@ -165,12 +182,31 @@ class ProfileService:
         if t is not None and not t.done():
             t.cancel()
             await asyncio.gather(t, return_exceptions=True)
-            self.store.resume_documents()  # a claim cut off mid-flight must not stay 'processing'
+        if self._inflight:  # a store call cut off by the cancel still runs in its thread: let it settle
+            await asyncio.gather(*list(self._inflight), return_exceptions=True)
+        if self._store is not None:
+            self.store.resume_documents()
+
+    async def _io(self, fn: Callable[..., Any], *args: Any) -> Any:
+        """Run a store call in a thread; cancelling the caller does not abandon the call (stop() awaits it)."""
+        fut = asyncio.ensure_future(asyncio.to_thread(fn, *args))
+        self._inflight.add(fut)
+        fut.add_done_callback(self._inflight.discard)
+        return await asyncio.shield(fut)
+
+    @staticmethod
+    def _worker_done(t: asyncio.Task[None]) -> None:
+        if not t.cancelled() and t.exception() is not None:
+            log.error("profile document worker stopped: %s", type(t.exception()).__name__)
 
     async def _work(self) -> None:
         while True:
             self._again = False
-            doc = await asyncio.to_thread(self.store.claim_document)
+            try:
+                doc = await self._io(self.store.claim_document)
+            except Exception as e:
+                log.error("profile document claim failed: %s", type(e).__name__)
+                return
             if doc is None:
                 if self._again:
                     continue
@@ -178,19 +214,29 @@ class ProfileService:
             try:
                 await self._process(doc)
             except asyncio.CancelledError:
-                self.store.requeue_document(doc["id"])  # sync on purpose: runs while being cancelled
+                try:
+                    self.store.requeue_document(doc["id"], doc["attempts"])  # sync: runs while being cancelled
+                except Exception as e:
+                    log.error("profile document %s: requeue failed (%s)", doc["id"], type(e).__name__)
                 log.info("profile document %s: queued (interrupted)", doc["id"])
                 raise
+            except Exception as e:  # never let one document end the worker or stay 'processing'
+                log.error("profile document %s: worker error (%s)", doc["id"], type(e).__name__)
+                try:
+                    self.store.finish_document(doc["id"], doc["attempts"], error=("internal", _ERRORS["internal"]))
+                except Exception:
+                    with contextlib.suppress(Exception):
+                        self.store.requeue_document(doc["id"], doc["attempts"])
 
     async def _process(self, doc: dict[str, Any]) -> None:
-        did, source, kept = doc["id"], doc["source"], doc["text"].split("\n")
+        did, att, source, kept = doc["id"], doc["attempts"], doc["source"], doc["text"].split("\n")
         dropped = dict(doc["dropped"])
         try:
-            if await asyncio.to_thread(self.store.pending_count) >= MAX_PENDING:
+            if await self._io(self.store.pending_count) >= MAX_PENDING:
                 raise TooManyPending("too many unreviewed facts")
             if self._router is None:
-                await asyncio.to_thread(self.store.log_import, source, doc["chars"], doc["kept"], dropped)
-                await asyncio.to_thread(lambda: self.store.finish_document(did, dropped=dropped))
+                await self._io(self.store.log_import, source, doc["chars"], doc["kept"], dropped)
+                await self._io(lambda: self.store.finish_document(did, att, dropped=dropped))
                 log.info("profile document %s: done", did)
                 return
             router = self._router()
@@ -204,18 +250,19 @@ class ProfileService:
             for c, n in (ex.dropped or {}).items():
                 dropped[c] = dropped.get(c, 0) + n
             dropped = dict(sorted(dropped.items()))
-            facts = await asyncio.to_thread(self.store.add_extraction, ex.facts, ex.edges, source, doc["chars"],
-                                            doc["kept"], dropped)
-            await asyncio.to_thread(lambda: self.store.finish_document(
-                did, facts=len(facts), invalid=ex.invalid, dropped=dropped))
+            # facts and the document's `done` state commit together: an interruption cannot duplicate facts
+            await self._io(lambda: self.store.add_extraction(
+                ex.facts, ex.edges, source, doc["chars"], doc["kept"], dropped, finish=(did, att, ex.invalid)))
             log.info("profile document %s: done", did)
         except asyncio.CancelledError:
             raise
+        except StaleClaim:
+            log.info("profile document %s: claim no longer current", did)
         except Exception as e:
             code, message = error_for(e)
             if isinstance(e, ExtractionError):
-                await asyncio.to_thread(self.store.log_import, source, doc["chars"], doc["kept"], dropped)
-            await asyncio.to_thread(lambda: self.store.finish_document(did, error=(code, message)))
+                await self._io(self.store.log_import, source, doc["chars"], doc["kept"], dropped)
+            await self._io(lambda: self.store.finish_document(did, att, error=(code, message)))
             log.warning("profile document %s: failed (%s)", did, code)
 
     # ---------- derived numbers ----------
