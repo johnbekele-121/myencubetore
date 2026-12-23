@@ -4,6 +4,7 @@ import { Button, ConfirmDialog, DataList, EmptyState, ErrorState, Field, Input, 
 import { api } from "../../api/client";
 import { anchorProps } from "../../anchors";
 import { useIdeaId } from "../../app/useIdeaId";
+import { useLeaveGuard } from "../../state/useLeaveGuard";
 import { onStageChanged } from "../../state/invalidate";
 import { setQueryData, useQuery } from "../../state/useQuery";
 import { ArtifactBasis, ChangedBanner, GENERATING, IntInput, LockedNotice, ProblemView, SaveBar, StageHeader, StageSkeleton, toLines, useAction, useEditGuard, useStageReached, type Problem } from "./common";
@@ -111,12 +112,19 @@ function Editor({ plan, onSave, onCancel, pending, problem, overwrite }: { plan:
   const [stack, setStack] = useState<StackRow[]>(plan.stack);
   const [staffing, setStaffing] = useState<Staff[]>(plan.staffing);
   const upd = <T,>(set: (f: (l: T[]) => T[]) => void, i: number, p: Partial<T>) => set((l) => l.map((x, j) => (j === i ? { ...x, ...p } : x)));
+  const draft = (): BuildPlan => {
+    const { finance: _f, ...rest } = plan;
+    return { ...rest, phases: phases.map((p, i) => ({ ...p, deliverables: toLines(deliv[i] ?? "", LIMITS.deliverables) })), stack, staffing };
+  };
+  const dirty = JSON.stringify(draft()) !== JSON.stringify((({ finance: _f, ...rest }) => rest)(plan));
+  const guard = useLeaveGuard(dirty);
   const submit = () => {
     // finance is engine output and is not sent: the API keeps it only while phases and staffing are unchanged
     const { finance: _f, ...rest } = plan;
     onSave({ ...rest, phases: phases.map((p, i) => ({ ...p, deliverables: toLines(deliv[i] ?? "", LIMITS.deliverables) })), stack, staffing });
   };
   return (
+    <>
     <form
       className="st-form"
       aria-label="Edit build plan"
@@ -233,6 +241,8 @@ function Editor({ plan, onSave, onCancel, pending, problem, overwrite }: { plan:
         </div>
       </SaveBar>
     </form>
+    {guard}
+    </>
   );
 }
 

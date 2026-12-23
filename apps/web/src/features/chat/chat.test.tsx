@@ -185,6 +185,16 @@ describe("chat panel", () => {
     expect(screen.getByRole("button", { name: "Send" })).toBeEnabled();
   });
 
+  it("announces turn start and completion in a status region, not every delta in the log", async () => {
+    setup({
+      [evPath]: () => sseResponse([ev(0, { type: "agent.started", agentId: "assistant" }), ev(1, { type: "text.delta", agentId: "assistant", text: "live words" }), done(2)]),
+      [`GET /v1/chat/sessions/${SESSION}`]: session([msg("m1", "user", "hello"), msg("m2", "assistant", "saved words")]),
+    });
+    expect(screen.getByRole("log", { name: "Conversation" })).toHaveAttribute("aria-live", "off");
+    await say("hello");
+    await waitFor(() => expect(screen.getByTestId("chat-announce")).toHaveTextContent("Response complete."));
+  });
+
   it("shows suggested patches as read-only and never posts a patch", async () => {
     const { f } = setup({
       [evPath]: () =>

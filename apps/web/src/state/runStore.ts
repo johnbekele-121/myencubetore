@@ -3,6 +3,7 @@ import { useEffect, useReducer } from "react";
 import type { EventOf, RunEvent, UiAction } from "@mye/contracts";
 import { subscribeRun } from "@mye/events";
 import { api } from "../api/client";
+import { pollRunStatus, type RunStatus } from "./pollRunStatus";
 
 /** Streamed text kept per persona (chars, ~8 KB). */
 export const MAX_TEXT_CHARS = 8 * 1024;
@@ -245,7 +246,7 @@ export function useRun(runId: string | undefined): RunState {
           if (ctl.signal.aborted) return;
           dispatch({ type: "event", event: syntheticError(runId, "internal", "This run is no longer available") });
         };
-        api.runs.status(runId, { signal: ctl.signal }).then((st) => {
+        const apply = (st: RunStatus): void => {
           if (ctl.signal.aborted) return;
           if (st.state === "done") {
             dispatch({
@@ -265,8 +266,12 @@ export function useRun(runId: string | undefined): RunState {
             });
           } else if (st.state === "error") {
             dispatch({ type: "event", event: syntheticError(runId, st.error?.code ?? "internal", st.error?.message ?? "The run failed") });
-          } else unavailable();
-        }, unavailable);
+          } else {
+            // Still queued or running: stay in the running phase and poll with backoff (never "no longer available" while active).
+            void pollRunStatus(runId, ctl.signal).then((end) => (end ? apply(end) : unavailable()));
+          }
+        };
+        api.runs.status(runId, { signal: ctl.signal }).then(apply, unavailable);
       },
     }).catch(() => {
       /* subscribeRun retries internally; anything thrown here is an abort race */

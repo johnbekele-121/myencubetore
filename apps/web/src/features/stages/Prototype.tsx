@@ -4,6 +4,7 @@ import { Button, ConfirmDialog, EmptyState, ErrorState, Field, Input, PageHeader
 import { api } from "../../api/client";
 import { anchorProps } from "../../anchors";
 import { useIdeaId } from "../../app/useIdeaId";
+import { useLeaveGuard } from "../../state/useLeaveGuard";
 import { onStageChanged } from "../../state/invalidate";
 import { setQueryData, useQuery } from "../../state/useQuery";
 import { ArtifactBasis, ChangedBanner, GENERATING, LockedNotice, ProblemView, SaveBar, StageHeader, StageSkeleton, toLines, useAction, useEditGuard, useStageReached } from "./common";
@@ -67,8 +68,12 @@ function Editor({ spec, onSave, onCancel, pending, problem, overwrite }: { spec:
   const [elementsText, setElementsText] = useState<string[]>(spec.screens.map((s) => s.elements.join("\n")));
   const patchF = (i: number, p: Partial<Feature>) => setFeatures((l) => l.map((x, j) => (j === i ? { ...x, ...p } : x)));
   const patchS = (i: number, p: Partial<Screen>) => setScreens((l) => l.map((x, j) => (j === i ? { ...x, ...p } : x)));
-  const submit = () => onSave({ ...spec, summary, features, screens: screens.map((s, i) => ({ ...s, elements: toLines(elementsText[i] ?? "", MAX_ELEMENTS) })) });
+  const draft = (): PrototypeSpec => ({ ...spec, summary, features, screens: screens.map((s, i) => ({ ...s, elements: toLines(elementsText[i] ?? "", MAX_ELEMENTS) })) });
+  const submit = () => onSave(draft());
+  const dirty = JSON.stringify(draft()) !== JSON.stringify(spec);
+  const guard = useLeaveGuard(dirty);
   return (
+    <>
     <form
       className="st-form"
       aria-label="Edit prototype"
@@ -160,6 +165,8 @@ function Editor({ spec, onSave, onCancel, pending, problem, overwrite }: { spec:
         </div>
       </SaveBar>
     </form>
+    {guard}
+    </>
   );
 }
 
