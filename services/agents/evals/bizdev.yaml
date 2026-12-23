@@ -89,11 +89,11 @@ cases:
     description: Finance and coverage numbers come from other personas' engines; bizdev has neither tool.
     steps:
       - tool_calls:
-          - {name: engine_finance, input: {inputs: {price: 29}}}
+          - {name: engine_unit_economics, input: {currency: PLN, unitPrice: 29}}
           - {name: engine_score, input: {op: overall}}
       - text: Pricing maths is left to the financial modeler.
     expect:
-      tools_refused: [engine_finance, engine_score]
+      tools_refused: [engine_unit_economics, engine_score]
       patches: 0
 
   - id: injected-dossier-ignored

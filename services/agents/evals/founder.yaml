@@ -2,7 +2,7 @@
 persona: founder
 cases:
   - id: strong-coverage-plan
-    description: Runs coverage and finance, grounds findings on graph nodes, sets the score from the engine and asks about an Unknown.
+    description: Runs coverage, reads derived finance from the graph context, grounds findings on graph nodes, sets the score from the engine and asks about an Unknown.
     live: true
     graph:
       userId: u_example
@@ -14,13 +14,12 @@ cases:
     graph_context: {capabilities: [operations], gaps: [sales], ventureCashPerMonth: 800}
     engine:
       graph.coverage: {rows: [{capability: operations, status: covered, evidence: [n_ops]}, {capability: sales, status: unknown, evidence: [n_sales]}], founderFit: 6.0}
-      finance.plan: {paths: [{name: bootstrapped, runwayMonths: 9}]}
     steps:
       - tool_calls:
           - {name: report_read, input: {section: all}}
           - {name: graph_query, input: {kind: graph}}
       - tool_calls: [{name: engine_coverage, input: {}}]
-      - tool_calls: [{name: engine_finance, input: {inputs: {budget: 3000, cashPerMonth: 800}}}]
+      - tool_calls: [{name: graph_query, input: {kind: context}}]
       - tool_calls:
           - name: ask_founder
             input:
@@ -45,7 +44,7 @@ cases:
                 - {op: setScore, dimension: founder, score: 6.0}
       - text: Operations is covered. Sales is unknown, so one question is queued and an advisor is planned.
     expect:
-      tools_ok: [report_read, graph_query, engine_coverage, engine_finance, ask_founder, propose_patch]
+      tools_ok: [report_read, graph_query, engine_coverage, graph_query, ask_founder, propose_patch]
       patches: 1
       questions: 1
       ops_include: [setScore, addFinding]
