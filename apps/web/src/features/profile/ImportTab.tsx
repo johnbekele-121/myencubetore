@@ -1,26 +1,17 @@
 import { useEffect, useState } from "react";
 import { Badge, Button, Card, EmptyState, ErrorState, Spinner, useToast } from "@mye/ui";
 import { anchorProps } from "../../anchors";
-import type { Api, DroppedCounts, ProfileFact, ProfileFacts, ProfileImportResult } from "../../api/client";
+import type { Api, ProfileFact, ProfileFacts } from "../../api/client";
 import { invalidatePrefix, useQuery } from "../../state/useQuery";
 import { KEYS, ProblemView, seg, TIER_INFO, TierBadge } from "./common";
 import { profileProblem } from "./errors";
+import { DocumentsSection, formatWhen } from "./Documents";
+import { droppedSummary } from "./dropped";
 
 export const MAX_IMPORT_CHARS = 50_000;
 const MAX_MERGE_CHARS = 300;
 
-/** Category names come from the API as keys only; anything unexpected is shown as "other". Counts only, never text. */
-export function droppedSummary(dropped: DroppedCounts): string {
-  const parts: [string, number][] = [];
-  let total = 0;
-  for (const [k, v] of Object.entries(dropped)) {
-    if (v === undefined || !Number.isFinite(v) || v <= 0) continue;
-    total += v;
-    parts.push([/^[a-z][a-z_ -]{0,23}$/.test(k) ? k : "other", v]);
-  }
-  if (total === 0) return "No sentences were dropped.";
-  return `${total} ${total === 1 ? "sentence" : "sentences"} dropped: ${parts.map(([k, v]) => `${k} ${v}`).join(", ")}`;
-}
+export { droppedSummary };
 
 function FactRow({ fact, selectable, selected, onSelect, onConfirm, onRemove, busy }: {
   fact: ProfileFact;
@@ -66,7 +57,7 @@ export function ImportTab({ api }: { api: Api }) {
   const [text, setText] = useState("");
   const [source, setSource] = useState("paste");
   const [importing, setImporting] = useState(false);
-  const [result, setResult] = useState<ProfileImportResult | null>(null);
+  const [result, setResult] = useState<string | null>(null);
   const [problem, setProblem] = useState<unknown>(null);
   const [actionProblem, setActionProblem] = useState<unknown>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -95,7 +86,7 @@ export function ImportTab({ api }: { api: Api }) {
     setResult(null);
     try {
       const r = await api.profile.import({ text, source: source.trim() });
-      setResult(r);
+      setResult(r.reused ? `Already imported on ${formatWhen(r.document.createdAt)}; nothing new to process.` : "Saved. Processing in the background\u2026");
       setText("");
       invalidatePrefix("profile:");
     } catch (e) {
@@ -176,19 +167,16 @@ export function ImportTab({ api }: { api: Api }) {
         <Button variant="primary" loading={importing} disabled={!canImport} onClick={() => void runImport()} {...anchorProps("btn", "import-profile")}>
           Import
         </Button>
-        {importing ? <p className="muted">Extracting facts. This can take up to a minute.</p> : null}
         {problem ? <ProblemView error={problem} /> : null}
         {result ? (
           <div className="result" role="status">
-            <p>{droppedSummary(result.dropped)}</p>
-            <p>
-              {result.facts.length} {result.facts.length === 1 ? "fact" : "facts"} proposed for review.
-              {result.invalid > 0 ? ` ${result.invalid} invalid ${result.invalid === 1 ? "proposal was" : "proposals were"} skipped.` : ""}
-            </p>
+            <p>{result}</p>
             <p className="muted">Dropped sentences are counted, never kept or shown.</p>
           </div>
         ) : null}
       </Card>
+
+      <DocumentsSection api={api} />
 
       {actionProblem ? <ProblemView error={actionProblem} /> : null}
 

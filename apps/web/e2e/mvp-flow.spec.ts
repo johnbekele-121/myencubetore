@@ -124,9 +124,20 @@ test("MVP flow: settings -> idea -> run -> report -> versions -> Q&A -> profile 
   expect(Number.isFinite(fitBefore)).toBe(true);
   await page.locator(anchor("tab:profile-import")).click();
   await page.getByLabel("Text to import").fill("I build backend software in Python. I know logistics and marketplace operations.");
-  await page.locator(anchor("btn:import-profile")).click(); // model call: extraction (after the sensitivity filter)
-  await expect(page.getByText("No sentences were dropped.")).toBeVisible({ timeout: 60_000 });
-  await expect(page.getByText("2 facts proposed for review.")).toBeVisible();
+  await page.locator(anchor("btn:import-profile")).click(); // saved first, then extracted in the background
+  await expect(page.getByText(/^Saved\. Processing in the background/)).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByLabel("Text to import")).toHaveValue("");
+  // A reload right after saving must not lose the document, whatever its status is by now.
+  await page.reload();
+  const docs = page.getByRole("list", { name: "Documents" });
+  await expect(docs.getByRole("listitem")).toHaveCount(1);
+  await expect(page.getByLabel("Text to import")).toHaveValue("");
+  await expect(docs.getByText("done")).toBeVisible({ timeout: 60_000 }); // model call: extraction (after the sensitivity filter)
+  await expect(docs.getByText(/2 facts proposed\./)).toBeVisible();
+  await expect(docs.getByText(/2 sentences kept\./)).toBeVisible();
+  // The kept text is available as plain text.
+  await docs.getByRole("button", { name: /^Show text/ }).click();
+  await expect(docs.locator(".pf-doc-text")).toContainText("I build backend software in Python.");
   await expect(page.getByRole("heading", { name: "Pending review (2)" })).toBeVisible();
   await page.getByRole("button", { name: "Confirm: Builds backend software in Python" }).click();
   await expect(page.getByRole("heading", { name: "Confirmed facts (1)" })).toBeVisible();

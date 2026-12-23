@@ -11,10 +11,32 @@ import "./app.css";
 const ChatPanel = lazy(() => import("../features/chat"));
 
 /** Keeps the last idea the user looked at, so nav stays usable on / and /settings. In memory only. */
+const LAST_IDEA_KEY = "mye.lastIdea";
+const IDEA_ID = /^[A-Za-z0-9_-]{1,64}$/;
+
+function readLastIdea(): string | undefined {
+  try {
+    const v = localStorage.getItem(LAST_IDEA_KEY);
+    return v && IDEA_ID.test(v) ? v : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The idea in the URL, else the last one opened. Kept in localStorage (an id, not a secret) so the
+ * stage nav still points at it after a reload on /profile or /settings. */
 function useRememberedIdea(): string | undefined {
   const current = useIdeaId();
   const last = useRef<string | undefined>(undefined);
-  if (current) last.current = current;
+  if (last.current === undefined) last.current = readLastIdea();
+  if (current && current !== last.current) {
+    last.current = current;
+    try {
+      localStorage.setItem(LAST_IDEA_KEY, current);
+    } catch {
+      // storage unavailable (private mode): fall back to memory only
+    }
+  }
   return current ?? last.current;
 }
 

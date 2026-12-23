@@ -20,7 +20,11 @@ import type {
   ProfileFact,
   ProfileFacts,
   ProfileImportLog,
-  ProfileImportResult,
+  ProfileImportAccepted,
+  ProfileDocument,
+  ProfileDocumentDetail,
+  ProfileDocumentList,
+  ProfileDocumentStatus,
   Tier,
   Limits,
   PersonaId,
@@ -128,7 +132,7 @@ export interface SettingsView {
 
 /* ---------- builder profile (shapes from packages/contracts profile.schema.json) ---------- */
 
-export type { ProfileFact, ProfileImportResult, ProfileImportLog, ProfileFacts, DroppedCounts, CoverageAgentContext, ProfileCoverage, ProfileAgentContext };
+export type { ProfileFact, ProfileImportAccepted, ProfileDocument, ProfileDocumentDetail, ProfileDocumentList, ProfileDocumentStatus, ProfileImportLog, ProfileFacts, DroppedCounts, CoverageAgentContext, ProfileCoverage, ProfileAgentContext };
 export type ProfileTier = Tier;
 export type FactStatus = ProfileFact["status"];
 export type GraphNode = ContractGraphNode;
@@ -297,7 +301,11 @@ export function createApi(opts: ApiOptions = {}) {
       session: (id: string, before?: string, o: Sig = {}) => request<ChatSession>("GET", `/v1/chat/sessions/${e(id)}`, { ...o, query: { before } }),
     },
     profile: {
-      import: (body: { text: string; source: string }, o: Sig = {}) => request<ProfileImportResult>("POST", "/v1/profile/import", { ...o, body }),
+      import: (body: { text: string; source: string }, o: Sig = {}) => request<ProfileImportAccepted>("POST", "/v1/profile/import", { ...o, body }),
+      documents: (o: Sig = {}) => request<ProfileDocumentList>("GET", "/v1/profile/documents", o),
+      document: (id: string, o: Sig = {}) => request<ProfileDocumentDetail>("GET", `/v1/profile/documents/${e(id)}`, o),
+      retryDocument: (id: string) => request<ProfileImportAccepted>("POST", `/v1/profile/documents/${e(id)}/retry`, { body: {} }),
+      deleteDocument: (id: string) => request<{ ok: boolean }>("DELETE", `/v1/profile/documents/${e(id)}`),
       facts: (status?: FactStatus, o: Sig = {}) => request<ProfileFacts>("GET", "/v1/profile/facts", { ...o, query: { status } }),
       confirm: (id: string) => request<ProfileFact>("POST", `/v1/profile/facts/${e(id)}/confirm`, { body: {} }),
       remove: (id: string) => request<{ ok: boolean }>("DELETE", `/v1/profile/facts/${e(id)}`),
