@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import json
 import logging
-import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
@@ -53,7 +52,8 @@ def _capabilities(engine_call: Callable[[str, dict[str, Any]], Any] | None) -> d
     return {k: v for k, v in caps.items() if isinstance(k, str) and isinstance(v, str)} if isinstance(caps, dict) else {}
 
 
-_FENCE = re.compile(r"^```[A-Za-z]*\s*|\s*```$")
+MAX_OUTPUT_TOKENS = 12_000  # 60 facts of up to 300 chars plus edges fit with room to spare
+_DECODER = json.JSONDecoder()
 
 
 class ExtractionError(RuntimeError):
@@ -69,11 +69,11 @@ class ExtractionResult:
 
 
 def _parse(text: str) -> dict[str, Any]:
-    t = _FENCE.sub("", text.strip()).strip()
-    if not t.startswith("{"):  # tolerate leading prose: first object to last brace
-        i, j = t.find("{"), t.rfind("}")
-        t = t[i:j + 1] if 0 <= i < j else t
-    data = json.loads(t)
+    """The first JSON object in the reply. Prose or a markdown fence before or after it is ignored."""
+    i = text.find("{")
+    if i < 0:
+        raise ValueError("no JSON object in the reply")
+    data, _ = _DECODER.raw_decode(text, i)
     if not isinstance(data, dict) or not isinstance(data.get("facts"), list):
         raise ValueError("expected an object with a facts array")
     return data
@@ -141,17 +141,22 @@ async def extract(router: Any, kept: list[str], source: str, *, user_id: str,
     known = _capabilities(engine_call)
     system = system_prompt(known)
     for attempt in range(2):
-        req = ChatRequest(system=system, messages=list(messages), max_tokens=4000, temperature=0.0,
-                          tags={"task": "profile.import"})
+        req = ChatRequest(system=system, messages=list(messages), max_tokens=MAX_OUTPUT_TOKENS,
+                          temperature=0.0, tags={"task": "profile.import"})
         resp = await router.complete("fast", req, user_id=user_id, run_id="profile-import",
                                      agent_id="profile")
         last = resp.text
         try:
             return _validate(_parse(last), engine_call, known)
         except (ValueError, TypeError) as e:
-            log.warning("profile extraction output rejected (attempt %d): %s", attempt + 1, type(e).__name__)
+            stop = getattr(resp, "stop_reason", None)
+            cut = stop == "max_tokens"
+            # Shape only: the reply holds the builder's facts and is never logged.
+            log.warning("profile extraction output rejected (attempt %d): %s, stop=%s, chars=%d",
+                        attempt + 1, type(e).__name__, stop, len(last))
             from mye_agents.llm.types import TextBlock
-            messages += [Message("assistant", [TextBlock(last[:2000])]),
-                         Message.user("That was not valid. Reply with only the JSON object described in the "
-                                      "system prompt.")]
+            retry = ("Your reply was cut off. Reply again with only the JSON object, keeping the 30 most "
+                     "useful facts." if cut else
+                     "That was not valid. Reply with only the JSON object described in the system prompt.")
+            messages += [Message("assistant", [TextBlock(last[:2000] or "(empty)")]), Message.user(retry)]
     raise ExtractionError("the model did not return usable JSON")
