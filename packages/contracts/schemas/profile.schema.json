@@ -52,14 +52,82 @@
         "source": { "type": "string", "minLength": 1, "maxLength": 60, "default": "paste" }
       }
     },
-    "ImportResult": {
+    "DocumentStatus": {
+      "enum": ["queued", "processing", "done", "failed"],
+      "description": "queued and processing run in the background; failed can be retried without pasting again."
+    },
+    "ProfileDocument": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["dropped", "facts", "invalid"],
+      "description": "Imported text saved before processing. Holds only sentences that passed the sensitivity filter; dropped text is never stored.",
+      "required": ["id", "source", "createdAt", "updatedAt", "status", "chars", "kept", "dropped", "facts", "attempts"],
       "properties": {
+        "id": { "type": "string", "pattern": "^d_[a-f0-9]{8,32}$" },
+        "source": { "type": "string", "maxLength": 60 },
+        "createdAt": { "type": "string", "maxLength": 40, "description": "ISO-8601 UTC timestamp" },
+        "updatedAt": { "type": "string", "maxLength": 40, "description": "ISO-8601 UTC timestamp" },
+        "status": { "$ref": "#/$defs/DocumentStatus" },
+        "chars": { "type": "integer", "minimum": 0, "description": "Characters of kept (filtered) text stored in the document" },
+        "kept": { "type": "integer", "minimum": 0, "description": "Sentences kept after the sensitivity filter" },
         "dropped": { "$ref": "#/$defs/DroppedCounts" },
-        "facts": { "type": "array", "maxItems": 60, "items": { "$ref": "#/$defs/Fact" } },
-        "invalid": { "type": "integer", "minimum": 0 }
+        "facts": { "type": "integer", "minimum": 0, "description": "Facts proposed when processing finished" },
+        "invalid": { "type": "integer", "minimum": 0 },
+        "attempts": { "type": "integer", "minimum": 0 },
+        "error": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["code", "message"],
+          "properties": {
+            "code": { "type": "string", "pattern": "^[a-z_]{2,32}$" },
+            "message": { "type": "string", "maxLength": 300 }
+          }
+        }
+      }
+    },
+    "ProfileDocumentDetail": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "source", "createdAt", "updatedAt", "status", "chars", "kept", "dropped", "facts", "attempts", "text"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^d_[a-f0-9]{8,32}$" },
+        "source": { "type": "string", "maxLength": 60 },
+        "createdAt": { "type": "string", "maxLength": 40, "description": "ISO-8601 UTC timestamp" },
+        "updatedAt": { "type": "string", "maxLength": 40, "description": "ISO-8601 UTC timestamp" },
+        "status": { "$ref": "#/$defs/DocumentStatus" },
+        "chars": { "type": "integer", "minimum": 0, "description": "Characters of kept (filtered) text stored in the document" },
+        "kept": { "type": "integer", "minimum": 0, "description": "Sentences kept after the sensitivity filter" },
+        "dropped": { "$ref": "#/$defs/DroppedCounts" },
+        "facts": { "type": "integer", "minimum": 0, "description": "Facts proposed when processing finished" },
+        "invalid": { "type": "integer", "minimum": 0 },
+        "attempts": { "type": "integer", "minimum": 0 },
+        "error": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["code", "message"],
+          "properties": {
+            "code": { "type": "string", "pattern": "^[a-z_]{2,32}$" },
+            "message": { "type": "string", "maxLength": 300 }
+          }
+        },
+        "text": { "type": "string", "maxLength": 50000, "description": "The kept (filtered) sentences, one per line" }
+      }
+    },
+    "DocumentList": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["documents"],
+      "properties": {
+        "documents": { "type": "array", "maxItems": 50, "items": { "$ref": "#/$defs/ProfileDocument" } }
+      }
+    },
+    "ImportAccepted": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "POST /v1/profile/import: 202 with a new document queued for processing, or 200 with reused=true when the same filtered text was already imported.",
+      "required": ["document", "reused"],
+      "properties": {
+        "document": { "$ref": "#/$defs/ProfileDocument" },
+        "reused": { "type": "boolean" }
       }
     },
     "ImportLogEntry": {
