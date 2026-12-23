@@ -6,9 +6,9 @@ import { problem } from "./relay/routes.js";
 export const PROFILE_IMPORT_BODY_LIMIT = 256 * 1024;
 export const PROFILE_BODY_LIMIT = 16 * 1024;
 export const PROFILE_TIMEOUT_MS = 15_000;
-export const PROFILE_IMPORT_TIMEOUT_MS = 90_000; // one fast-tier model call
 export const PROFILE_UPSTREAM_MAX_BYTES = 2 * 1024 * 1024;
 const FACT_ID = /^[a-z0-9_]{2,48}$/;
+const DOCUMENT_ID = /^d_[a-f0-9]{8,32}$/;
 const CODE = /^[a-z_]{2,32}$/;
 const MAX_QUERY = 512;
 
@@ -17,6 +17,9 @@ const MESSAGES: Record<string, string> = {
   too_large: "the import is too large",
   invalid_request: "the request was not accepted",
   too_many_pending: "review or remove pending facts before importing more",
+  too_many_documents: "too many saved documents; delete some before importing more",
+  not_retryable: "only failed documents can be retried",
+  document_busy: "the document is still being processed",
   extraction_failed: "no usable facts were extracted; nothing was stored",
   no_provider: "no model provider is available",
   budget: "daily token budget reached",
@@ -33,7 +36,6 @@ export interface ProfileProxyDeps {
   internalToken: string | undefined;
   fetch?: typeof fetch;
   timeoutMs?: number;
-  importTimeoutMs?: number;
 }
 
 const noStore = (r: Response): Response => {
@@ -86,7 +88,6 @@ export function profileProxy(deps: ProfileProxyDeps) {
   const doFetch = deps.fetch ?? fetch;
   const base = deps.agentsUrl.replace(/\/$/, "");
   const timeout = deps.timeoutMs ?? PROFILE_TIMEOUT_MS;
-  const importTimeout = deps.importTimeoutMs ?? PROFILE_IMPORT_TIMEOUT_MS;
   const onError = () => noStore(problem(413, "payload too large"));
   const importLimit = bodyLimit({ maxSize: PROFILE_IMPORT_BODY_LIMIT, onError });
   const smallLimit = bodyLimit({ maxSize: PROFILE_BODY_LIMIT, onError });
@@ -115,9 +116,13 @@ export function profileProxy(deps: ProfileProxyDeps) {
     const id = c.req.param("id") ?? "";
     return FACT_ID.test(id) ? id : fail(422, "invalid_request");
   };
+  const documentId = (c: Context): string | Response => {
+    const id = c.req.param("id") ?? "";
+    return DOCUMENT_ID.test(id) ? id : fail(422, "invalid_request");
+  };
   const bodyText = async (c: Context): Promise<string> => c.req.text();
 
-  app.post("/v1/profile/import", importLimit, async (c) => forward("POST", "/v1/profile/import", "", await bodyText(c), importTimeout));
+  app.post("/v1/profile/import", importLimit, async (c) => forward("POST", "/v1/profile/import", "", await bodyText(c), timeout));
   app.post("/v1/profile/facts/merge", smallLimit, async (c) => forward("POST", "/v1/profile/facts/merge", "", await bodyText(c), timeout));
   app.get("/v1/profile/facts", (c) => forward("GET", "/v1/profile/facts", query(c), undefined, timeout));
   app.post("/v1/profile/facts/:id/confirm", (c) => {
@@ -127,6 +132,19 @@ export function profileProxy(deps: ProfileProxyDeps) {
   app.delete("/v1/profile/facts/:id", (c) => {
     const id = factId(c);
     return typeof id === "string" ? forward("DELETE", `/v1/profile/facts/${id}`, "", undefined, timeout) : id;
+  });
+  app.get("/v1/profile/documents", () => forward("GET", "/v1/profile/documents", "", undefined, timeout));
+  app.get("/v1/profile/documents/:id", (c) => {
+    const id = documentId(c);
+    return typeof id === "string" ? forward("GET", `/v1/profile/documents/${id}`, "", undefined, timeout) : id;
+  });
+  app.post("/v1/profile/documents/:id/retry", (c) => {
+    const id = documentId(c);
+    return typeof id === "string" ? forward("POST", `/v1/profile/documents/${id}/retry`, "", undefined, timeout) : id;
+  });
+  app.delete("/v1/profile/documents/:id", (c) => {
+    const id = documentId(c);
+    return typeof id === "string" ? forward("DELETE", `/v1/profile/documents/${id}`, "", undefined, timeout) : id;
   });
   app.get("/v1/profile/graph", () => forward("GET", "/v1/profile/graph", "", undefined, timeout));
   app.get("/v1/profile/coverage", (c) => forward("GET", "/v1/profile/coverage", query(c), undefined, timeout));
