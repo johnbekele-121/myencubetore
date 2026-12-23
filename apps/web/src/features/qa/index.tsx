@@ -5,7 +5,9 @@ import { Avatar, Badge, Button, EmptyState, ErrorState, Spinner } from "@mye/ui"
 import { ApiError, api, type AnswerResult, type PersonaCard } from "../../api/client";
 import { anchorProps } from "../../anchors";
 import { useIdeaId } from "../../app/useIdeaId";
-import { invalidate, invalidatePrefix, useQuery } from "../../state/useQuery";
+import { onAnswersSaved } from "../../state/invalidate";
+import { useDraft } from "../../state/useDraft";
+import { useQuery } from "../../state/useQuery";
 import "./qa.css";
 
 export const MAX_ANSWER = 4000;
@@ -48,7 +50,7 @@ function VerdictView({ verdict }: { verdict: AnswerVerdict }) {
 }
 
 function AnswerCard({ ideaId, question }: { ideaId: string; question: Question }) {
-  const [text, setText] = useState("");
+  const [text, setText, clearText] = useDraft(`qa:${ideaId}:${question.id}`);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<AnswerResult | null>(null);
@@ -68,13 +70,8 @@ function AnswerCard({ ideaId, question }: { ideaId: string; question: Question }
     try {
       const res = await api.qa.answer(ideaId, { questionId: question.id, answer });
       setResult(res);
-      setText("");
-      invalidate(`questions:${ideaId}`);
-      if (res.version !== undefined) {
-        invalidate("ideas");
-        invalidate(`idea:${ideaId}`);
-        invalidatePrefix(`report:${ideaId}:`);
-      }
+      clearText();
+      onAnswersSaved(ideaId, res.version !== undefined);
     } catch (e) {
       setError(describeError(e));
     } finally {

@@ -4,7 +4,10 @@ import { Button, Chip, Spinner } from "@mye/ui";
 import { api, ApiError, type PersonaCard } from "../../api/client";
 import { anchorProps, useAnchor } from "../../anchors";
 import { personaList, useRun } from "../../state/runStore";
+import { useDraft } from "../../state/useDraft";
 import { invalidate, useQuery } from "../../state/useQuery";
+import { useUrlParam } from "../../state/useUrlState";
+import { clearTurn, loadSessions, loadTurn, saveSessions, saveTurn, type StoredTurn } from "./persist";
 import { ConfirmCard, CursorOverlay, useAgentCursor } from "./cursor/useAgentCursor";
 import type { ExecutorHooks } from "./cursor/executor";
 import { buildTurnRequest, MAX_MESSAGE_CHARS, MODES } from "./request";
@@ -73,12 +76,22 @@ function StepList({ cursor }: { cursor: ReturnType<typeof useAgentCursor> }) {
 
 export function ChatPanel({ ideaId, onClose, open = true, onRequestOpen, executor }: ChatPanelProps) {
   const routeScope = scopeOf(ideaId);
-  const [sessions, setSessions] = useState<Record<string, string>>({});
+  // session pointer per idea: sessionStorage + ?session= (the URL wins on load), so a refresh reattaches to the conversation
+  const [sessionParam, setSessionParam] = useUrlParam("session", "", { replace: true });
+  const [sessions, setSessions] = useState<Record<string, string>>(() => {
+    const stored = loadSessions();
+    return sessionParam ? { ...stored, [routeScope]: sessionParam } : stored;
+  });
+  // a turn that was running when the page went away: shown as interrupted (the server may have finished it)
+  const [interrupted, setInterrupted] = useState<StoredTurn | null>(() => {
+    const t = loadTurn();
+    return t && t.scope === routeScope ? t : null;
+  });
   const [turn, setTurn] = useState<Turn | null>(null);
   const [mode, setMode] = useState<ChatMode>("chat");
   const [persona, setPersona] = useState("");
   const [multi, setMulti] = useState<string[]>([]);
-  const [text, setText] = useState("");
+  const [text, setText, clearText] = useDraft(`chat:${routeScope || "none"}`);
   const [posting, setPosting] = useState(false);
   const [sendError, setSendError] = useState<string | undefined>();
   const [cancelError, setCancelError] = useState<string | undefined>();
@@ -91,6 +104,26 @@ export function ChatPanel({ ideaId, onClose, open = true, onRequestOpen, executo
   const scope = turn && !turn.settled ? turn.scope : routeScope;
   const sessionId = turn && turn.scope === scope ? turn.sessionId : sessions[scope];
   const cursor = useAgentCursor(executor);
+
+  // keep sessionStorage and ?session= in step with the pointer of the current scope
+  useEffect(() => saveSessions(sessions), [sessions]);
+  const synced = useRef<{ scope: string; value: string }>({ scope: routeScope, value: sessionParam });
+  const mine = sessions[routeScope] ?? "";
+  useEffect(() => {
+    if (synced.current.scope !== routeScope) synced.current = { scope: routeScope, value: sessionParam };
+    if (sessionParam !== synced.current.value) {
+      // the URL changed (back/forward, pasted link)
+      synced.current.value = sessionParam;
+      if (!active)
+        setSessions((s) => {
+          const { [routeScope]: _drop, ...rest } = s;
+          return sessionParam ? { ...rest, [routeScope]: sessionParam } : rest;
+        });
+    } else if (mine !== synced.current.value) {
+      synced.current.value = mine;
+      setSessionParam(mine);
+    }
+  }, [sessionParam, mine, routeScope]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const personas = useQuery<PersonaCard[]>("personas", (signal) => api.personas.list({ signal }));
   const cards = personas.data ?? [];
@@ -131,6 +164,7 @@ export function ChatPanel({ ideaId, onClose, open = true, onRequestOpen, executo
   const turnId = turn?.turnId;
   useEffect(() => {
     if (!turnId || !terminal) return;
+    clearTurn(turnId);
     let live = true;
     const sid = turn!.sessionId;
     void loadSession(sid).then((ok) => {
@@ -185,7 +219,9 @@ export function ChatPanel({ ideaId, onClose, open = true, onRequestOpen, executo
       const isNew = sessions[routeScope] !== accepted.sessionId;
       setSessions((s) => ({ ...s, [routeScope]: accepted.sessionId }));
       setTurn({ turnId: accepted.turnId, sessionId: accepted.sessionId, scope: routeScope, mode, sent: message, settled: false });
-      setText("");
+      saveTurn({ turnId: accepted.turnId, sessionId: accepted.sessionId, scope: routeScope, sent: message });
+      setInterrupted(null);
+      clearText();
       if (isNew && ideaId) invalidate(`chat:sessions:${ideaId}`);
     } catch (e) {
       setSendError(busyMessage(e));
@@ -204,10 +240,16 @@ export function ChatPanel({ ideaId, onClose, open = true, onRequestOpen, executo
     }
   };
 
+  const dismissInterrupted = () => {
+    if (interrupted) clearTurn(interrupted.turnId);
+    setInterrupted(null);
+  };
+
   const pickSession = (id: string) => {
     if (active) return;
     cursor.clear();
     setTurn(null);
+    dismissInterrupted();
     setSessions((s) => {
       const next = { ...s };
       if (id) next[routeScope] = id;
@@ -292,11 +334,20 @@ export function ChatPanel({ ideaId, onClose, open = true, onRequestOpen, executo
           {messages.map((m) => (
             <SavedMessage key={m.id} m={m} cards={cards} />
           ))}
+          {interrupted && !live ? <UserBubble text={interrupted.sent} /> : null}
           {live ? <UserBubble text={live.sent} /> : null}
           {live ? personaList(run).map((p) => <LiveAgent key={p.id} p={p} cards={cards} />) : null}
         </ol>
         {live && active && run.order.length === 0 ? <Spinner label="Waiting for the first answer" /> : null}
-        {messages.length === 0 && !live ? <p className="chat-muted">Ask about this idea, or pick a mode above.</p> : null}
+        {interrupted && !live ? (
+          <div className="chat-error" role="status" data-testid="chat-interrupted">
+            <p>This turn was interrupted when the page reloaded. It may have finished on the server; the saved conversation above is up to date.</p>
+            <Button size="sm" onClick={dismissInterrupted}>
+              Dismiss
+            </Button>
+          </div>
+        ) : null}
+        {messages.length === 0 && !live && !interrupted ? <p className="chat-muted">Ask about this idea, or pick a mode above.</p> : null}
         {run.phase === "error" && run.error ? (
           <p className="chat-error" role="alert">
             {run.error.code === "cancelled" ? "Cancelled." : `The turn failed: ${run.error.message}`}

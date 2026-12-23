@@ -63,7 +63,7 @@ describe("Report", () => {
     expect(document.querySelector('[data-anchor="finding:founder:0"]')).toHaveTextContent("node-example-1");
     expect(document.querySelector('[data-anchor="finding:cfo:0"]')).toHaveTextContent("Example back-of-envelope method");
     await user.click(within(cited).getByRole("button", { name: "Open source 1" }));
-    expect(document.querySelector('[data-anchor="source:1"]')).toBeInTheDocument();
+    await waitFor(() => expect(document.querySelector('[data-anchor="source:1"]')).toBeInTheDocument());
   });
 
   it("lists a dimension's findings in its tab and groups by persona", async () => {

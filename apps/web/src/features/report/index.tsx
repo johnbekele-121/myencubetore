@@ -4,7 +4,9 @@ import { Badge, Button, Card, EmptyState, ErrorState, Kpi, ScoreBar, Spinner, Ta
 import { api, ApiError, type Idea, type StageRefusal, type StoredVersion } from "../../api/client";
 import { anchorProps } from "../../anchors";
 import { useIdeaId } from "../../app/useIdeaId";
-import { invalidate, invalidatePrefix, useQuery } from "../../state/useQuery";
+import { onReportWritten, onStageChanged } from "../../state/invalidate";
+import { invalidatePrefix, useQuery } from "../../state/useQuery";
+import { useUrlParam } from "../../state/useUrlState";
 import { previewOverall, type OverallPreview } from "./engine";
 import { AssumptionRow, FindingRow, fmt, indexFindings, slug, SourceRow } from "./parts";
 import "./report.css";
@@ -75,8 +77,7 @@ function DimensionCard({
     try {
       await api.patches.submit(ideaId, patch);
       onDraft(dim.key, undefined);
-      invalidatePrefix(`report:${ideaId}:`);
-      invalidate(`idea:${ideaId}`);
+      onReportWritten(ideaId);
     } catch (e) {
       if (e instanceof ApiError && e.status === 409) setStale(true);
       else setErr(errorLines(e));
@@ -134,7 +135,7 @@ function DimensionCard({
 function ReportView({ ideaId, idea, stored }: { ideaId: string; idea: Idea | undefined; stored: StoredVersion }) {
   const { report, summary } = stored;
   const [drafts, setDrafts] = useState<Record<string, string>>({});
-  const [tab, setTab] = useState("summary");
+  const [rawTab, setTab] = useUrlParam("tab", "summary");
   const [approving, setApproving] = useState(false);
   const [approveErr, setApproveErr] = useState<string[]>([]);
 
@@ -166,8 +167,7 @@ function ReportView({ ideaId, idea, stored }: { ideaId: string; idea: Idea | und
     setApproveErr([]);
     try {
       await api.ideas.setStage(ideaId, "prototype");
-      invalidate(`idea:${ideaId}`);
-      invalidate("ideas");
+      onStageChanged(ideaId);
     } catch (e) {
       setApproveErr(errorLines(e));
     } finally {
@@ -181,12 +181,6 @@ function ReportView({ ideaId, idea, stored }: { ideaId: string; idea: Idea | und
     setWantSource(id);
     setTab("sources");
   };
-  useEffect(() => {
-    if (tab !== "sources" || wantSource === null) return;
-    const el = document.querySelector<HTMLElement>(`[data-anchor="${anchorProps("source", wantSource)["data-anchor"]}"]`);
-    el?.scrollIntoView?.({ block: "center" });
-    setWantSource(null);
-  }, [tab, wantSource]);
   const findingList = (items: typeof indexed) =>
     items.length ? (
       <ul className="rp-list">
@@ -263,6 +257,14 @@ function ReportView({ ideaId, idea, stored }: { ideaId: string; idea: Idea | und
     },
   ];
 
+  const tab = items.some((i) => i.id === rawTab) ? rawTab : "summary";
+  useEffect(() => {
+    if (tab !== "sources" || wantSource === null) return;
+    const el = document.querySelector<HTMLElement>(`[data-anchor="${anchorProps("source", wantSource)["data-anchor"]}"]`);
+    el?.scrollIntoView?.({ block: "center" });
+    setWantSource(null);
+  }, [tab, wantSource]);
+
   return (
     <div className="rp">
       <div className="rp-head">
@@ -291,7 +293,7 @@ function ReportView({ ideaId, idea, stored }: { ideaId: string; idea: Idea | und
       </div>
       <div className="rp-dims">
         {report.dimensions.map((d) => (
-          <DimensionCard key={d.key} ideaId={ideaId} report={report} dim={d} draft={drafts[d.key]} onDraft={setDraft} preview={preview} />
+          <DimensionCard key={`${d.key}:${report.version}`} ideaId={ideaId} report={report} dim={d} draft={drafts[d.key]} onDraft={setDraft} preview={preview} />
         ))}
       </div>
       <Tabs label="Report sections" items={items} value={tab} onChange={setTab} />
@@ -311,7 +313,7 @@ function ReportBody() {
     return <ErrorState title="Could not load the report" message={rep.error.message} onRetry={rep.refetch} />;
   }
   if (!rep.data) return <EmptyState title="No report yet" />;
-  return <ReportView ideaId={ideaId} idea={idea.data} stored={rep.data} />;
+  return <ReportView key={ideaId} ideaId={ideaId} idea={idea.data} stored={rep.data} />;
 }
 
 /** The page title is always present (loading, empty and error states included). */

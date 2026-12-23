@@ -1,6 +1,7 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import type { RunEvent } from "@mye/contracts";
+import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { FIXTURE_IDEA_ID, makePersonaCards } from "../../test/fixtures";
 import { json, mockFetch, sseResponse } from "../../test/mockFetch";
@@ -41,7 +42,11 @@ function setup(routes: Record<string, unknown> = {}, ideaId: string | undefined 
   });
   vi.stubGlobal("fetch", f);
   const onClose = vi.fn();
-  render(<ChatPanel ideaId={ideaId} onClose={onClose} {...(executor ? { executor } : {})} />);
+  render(
+    <MemoryRouter>
+      <ChatPanel ideaId={ideaId} onClose={onClose} {...(executor ? { executor } : {})} />
+    </MemoryRouter>,
+  );
   return { f, onClose };
 }
 
@@ -325,7 +330,11 @@ describe("chat panel", () => {
       vi.stubGlobal("fetch", f);
       const onClose = vi.fn();
       const onRequestOpen = vi.fn();
-      const ui = (open: boolean) => <ChatPanel ideaId={FIXTURE_IDEA_ID} open={open} onClose={onClose} onRequestOpen={onRequestOpen} executor={instant} />;
+      const ui = (open: boolean) => (
+        <MemoryRouter>
+          <ChatPanel ideaId={FIXTURE_IDEA_ID} open={open} onClose={onClose} onRequestOpen={onRequestOpen} executor={instant} />
+        </MemoryRouter>
+      );
       const { rerender } = render(ui(true));
       await userEvent.click(screen.getByRole("button", { name: "Navigator" }));
       // hide the panel before the plan can start: the send resolves while closed
@@ -351,6 +360,85 @@ describe("chat panel", () => {
       expect(screen.getAllByText("stopped")).toHaveLength(2);
       expect(onClose).not.toHaveBeenCalled();
     });
+  });
+});
+
+describe("chat persistence", () => {
+  const routes = (): Record<string, unknown> => ({
+    "GET /v1/personas": makePersonaCards(),
+    "GET /v1/chat/sessions": [],
+    "POST /v1/chat/turns": { sessionId: SESSION, turnId: TURN, runId: TURN },
+    [`GET /v1/chat/sessions/${SESSION}`]: session([msg("m1", "user", "Earlier question"), msg("m2", "assistant", "Earlier answer")]),
+    [evPath]: () => sseResponse([done(0)]),
+  });
+  const ui = (initial = "/") => (
+    <MemoryRouter initialEntries={[initial]}>
+      <ChatPanel ideaId={FIXTURE_IDEA_ID} onClose={() => {}} />
+    </MemoryRouter>
+  );
+  const stub = () => {
+    const f = mockFetch(routes() as never);
+    vi.stubGlobal("fetch", f);
+    return f;
+  };
+
+  it("reattaches to the conversation after a refresh (session pointer in sessionStorage)", async () => {
+    const f = stub();
+    const first = render(ui());
+    await say("hello");
+    await waitFor(() => expect(f.calls.some((c) => c.url === `/v1/chat/sessions/${SESSION}`)).toBe(true));
+    await screen.findByText("Earlier answer");
+    first.unmount();
+    render(ui());
+    expect(await screen.findByText("Earlier answer")).toBeInTheDocument();
+    expect(screen.queryByText("New session")).toBeNull();
+  });
+
+  it("opens the session named in ?session=", async () => {
+    stub();
+    render(ui(`/?session=${SESSION}`));
+    expect(await screen.findByText("Earlier question")).toBeInTheDocument();
+  });
+
+  it("writes the session pointer to the URL", async () => {
+    stub();
+    function Where() {
+      const l = useLocation();
+      return <p data-testid="where">{l.search}</p>;
+    }
+    render(
+      <MemoryRouter>
+        <Where />
+        <ChatPanel ideaId={FIXTURE_IDEA_ID} onClose={() => {}} />
+      </MemoryRouter>,
+    );
+    await say("hello");
+    await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent(`session=${SESSION}`));
+  });
+
+  it("shows a turn that was in flight at reload as interrupted, without reattaching to its stream", async () => {
+    sessionStorage.setItem("mye.v1.chat.sessions", JSON.stringify({ [FIXTURE_IDEA_ID]: SESSION }));
+    sessionStorage.setItem("mye.v1.chat.turn", JSON.stringify({ turnId: TURN, sessionId: SESSION, scope: FIXTURE_IDEA_ID, sent: "What was I asking?" }));
+    const f = stub();
+    render(ui());
+    expect(await screen.findByTestId("chat-interrupted")).toHaveTextContent("interrupted");
+    expect(screen.getByText("What was I asking?")).toBeInTheDocument();
+    expect(f.calls.some((c) => c.url === `/v1/runs/${TURN}/events`)).toBe(false);
+    await userEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(screen.queryByTestId("chat-interrupted")).toBeNull();
+    expect(sessionStorage.getItem("mye.v1.chat.turn")).toBeNull();
+  });
+
+  it("keeps the composer text across a remount and clears it on send", async () => {
+    stub();
+    const first = render(ui());
+    await userEvent.type(screen.getByRole("textbox", { name: "Message" }), "half-typed");
+    first.unmount();
+    render(ui());
+    expect(screen.getByRole("textbox", { name: "Message" })).toHaveValue("half-typed");
+    await userEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(screen.getByRole("textbox", { name: "Message" })).toHaveValue(""));
+    expect(Object.keys(sessionStorage).some((k) => k.startsWith("mye.v1.draft:chat:"))).toBe(false);
   });
 });
 

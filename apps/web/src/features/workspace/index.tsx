@@ -4,6 +4,9 @@ import type { Scenario } from "@mye/contracts";
 import { Badge, Button, Chip, EmptyState, ErrorState, Spinner, useToast } from "@mye/ui";
 import { api, ApiError, type Idea } from "../../api/client";
 import { anchorProps } from "../../anchors";
+import { onRunStarted } from "../../state/invalidate";
+import { trackRun } from "../../state/runWatcher";
+import { useDraft } from "../../state/useDraft";
 import { invalidate, useQuery } from "../../state/useQuery";
 import { COUNTRIES, countryName } from "./countries";
 import "./workspace.css";
@@ -90,7 +93,7 @@ export default function WorkspacePage() {
 function NewIdeaForm({ onCancel }: { onCancel: () => void }) {
   const rawRef = useRef<HTMLTextAreaElement>(null);
   useEffect(() => rawRef.current?.focus(), []);
-  const [raw, setRaw] = useState("");
+  const [raw, setRaw, clearRaw] = useDraft("workspace:new-idea");
   const [market, setMarket] = useState<string>("US");
   const [other, setOther] = useState("");
   const [funding, setFunding] = useState<Scenario["funding"]>("bootstrapped");
@@ -120,6 +123,9 @@ function NewIdeaForm({ onCancel }: { onCancel: () => void }) {
       setCreated(idea);
       invalidate(IDEAS_KEY);
       const run = await api.runs.start({ ideaId: idea.id, raw: idea.raw, scenario: { market: marketCode, funding } });
+      onRunStarted(idea.id);
+      trackRun(idea.id, run.runId);
+      clearRaw();
       navigate(`/ideas/${encodeURIComponent(idea.id)}/desk?run=${encodeURIComponent(run.runId)}`);
     } catch (e) {
       setError(e);

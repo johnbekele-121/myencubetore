@@ -4,6 +4,8 @@ import { Badge, Button, Spinner } from "@mye/ui";
 import { anchorProps, useAnchor } from "../anchors";
 import { STAGE_NAV, TOP_NAV, type NavItem } from "./nav";
 import { useIdeaId } from "./useIdeaId";
+import { useRunWatcher } from "../state/runWatcher";
+import { useUrlParam } from "../state/useUrlState";
 import { useTheme } from "./theme";
 import "./app.css";
 
@@ -29,14 +31,15 @@ function useRememberedIdea(): string | undefined {
   const current = useIdeaId();
   const last = useRef<string | undefined>(undefined);
   if (last.current === undefined) last.current = readLastIdea();
-  if (current && current !== last.current) {
-    last.current = current;
+  if (current) last.current = current;
+  useEffect(() => {
+    if (!current) return;
     try {
       localStorage.setItem(LAST_IDEA_KEY, current);
     } catch {
       // storage unavailable (private mode): fall back to memory only
     }
-  }
+  }, [current]);
   return current ?? last.current;
 }
 
@@ -76,8 +79,15 @@ export function Shell() {
   const { pathname } = useLocation();
   const main = useRef<HTMLElement>(null);
   const routeIdea = useIdeaId();
-  const [chatOpen, setChatOpen] = useState(false);
-  const [chatLoaded, setChatLoaded] = useState(false);
+  useRunWatcher(routeIdea);
+  // ?chat=1 restores the open dock after a refresh. State stays the source of truth (links drop the query), the URL mirrors it.
+  const [chatParam, setChatParam] = useUrlParam("chat", "", { replace: true });
+  const [chatOpen, setChatOpen] = useState(chatParam === "1");
+  const [chatLoaded, setChatLoaded] = useState(chatParam === "1");
+  useEffect(() => {
+    const want = chatOpen ? "1" : "";
+    if (chatParam !== want) setChatParam(want);
+  }, [chatOpen, chatParam, setChatParam]);
   const openChat = useAnchor("btn", "open-chat");
 
   // close the mobile nav and move focus to the content on route change

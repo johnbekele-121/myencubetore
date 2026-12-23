@@ -1,9 +1,9 @@
-import { useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { Tabs, type TabItem } from "@mye/ui";
 import { anchorProps } from "../../anchors";
 import { api as defaultApi, type Api, type Idea, type ProfileScenario } from "../../api/client";
 import { useQuery } from "../../state/useQuery";
+import { useSetUrlParams, useUrlParam } from "../../state/useUrlState";
 import "./profile.css";
 import { ContextTab } from "./ContextTab";
 import { CoverageTab } from "./CoverageTab";
@@ -58,13 +58,29 @@ function IdeaScenario({ ideas, ideaId, onIdea, scenario, onScenario }: {
 }
 
 export function ProfileScreen({ api }: { api: Api }) {
-  const [params, setParams] = useSearchParams();
+  const [params] = useSearchParams();
+  const setUrl = useSetUrlParams();
+  const [rawTab, setTab] = useUrlParam("tab", "import");
   const ideas = useQuery<Idea[]>("ideas", (signal) => api.ideas.list({ signal }));
   const list = ideas.data ?? [];
   const requested = params.get("ideaId") ?? undefined;
   const ideaId = requested ?? list[0]?.id;
-  const [scenario, setScenario] = useState<ProfileScenario>({ market: "PL", funding: "bootstrapped" });
-  const picker = <IdeaScenario ideas={list} ideaId={ideaId} onIdea={(id) => setParams({ ideaId: id }, { replace: true })} scenario={scenario} onScenario={setScenario} />;
+  // market and funding live in the URL too (?market=&funding=); unknown values fall back to the defaults
+  const marketParam = params.get("market");
+  const fundingParam = params.get("funding");
+  const scenario: ProfileScenario = {
+    market: marketParam !== null && MARKETS.includes(marketParam) ? marketParam : "PL",
+    funding: fundingParam !== null && FUNDING.includes(fundingParam) ? fundingParam : "bootstrapped",
+  } as ProfileScenario;
+  const picker = (
+    <IdeaScenario
+      ideas={list}
+      ideaId={ideaId}
+      onIdea={(id) => setUrl({ ideaId: id }, { replace: true })}
+      scenario={scenario}
+      onScenario={(s) => setUrl({ market: s.market, funding: s.funding }, { replace: true })}
+    />
+  );
 
   const items: TabItem[] = [
     { id: "import", label: "Builder profile", tabProps: anchorProps("tab", "profile-import"), content: <ImportTab api={api} /> },
@@ -92,9 +108,10 @@ export function ProfileScreen({ api }: { api: Api }) {
       ),
     },
   ];
+  const tab = items.some((i) => i.id === rawTab) ? rawTab : "import";
   return (
     <div className="profile">
-      <Tabs items={items} label="Builder profile sections" />
+      <Tabs items={items} label="Builder profile sections" value={tab} onChange={setTab} />
     </div>
   );
 }

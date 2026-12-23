@@ -1,8 +1,9 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Badge, Button, Card, EmptyState, ErrorState, Spinner } from "@mye/ui";
 import { api, type ReportDiff, type VersionSummary } from "../../api/client";
 import { anchorProps } from "../../anchors";
 import { useIdeaId } from "../../app/useIdeaId";
+import { useSetUrlParams, useUrlParam } from "../../state/useUrlState";
 import { useQuery } from "../../state/useQuery";
 import { AssumptionRow, FindingRow, fmt, SourceRow } from "../report/parts";
 import "../report/report.css";
@@ -93,9 +94,31 @@ function VersionsView({ ideaId, versions }: { ideaId: string; versions: VersionS
   const sorted = useMemo(() => [...versions].sort((a, b) => a.version - b.version), [versions]);
   const latest = sorted[sorted.length - 1] as VersionSummary;
   const previous = sorted[sorted.length - 2];
-  const [to, setTo] = useState<number>(latest.version);
-  const [from, setFrom] = useState<number>((previous ?? latest).version);
-  const [asked, setAsked] = useState<{ from: number; to: number } | null>(null);
+  // the pair being shown lives in the URL (?from=&to=) so refresh and back/forward restore the diff
+  const [fromParam] = useUrlParam("from");
+  const [toParam] = useUrlParam("to");
+  const setUrl = useSetUrlParams();
+  const known = new Set(sorted.map((v) => v.version));
+  const fromN = fromParam === "" ? NaN : Number(fromParam);
+  const toN = toParam === "" ? NaN : Number(toParam);
+  const asked = known.has(fromN) && known.has(toN) && fromN !== toN ? { from: fromN, to: toN } : null;
+  const [picked, setPicked] = useState<{ from?: number; to?: number }>({});
+  const to = picked.to ?? asked?.to ?? latest.version;
+  const from = picked.from ?? asked?.from ?? (previous ?? latest).version;
+  const setTo = (n: number) => setPicked((p) => ({ ...p, to: n }));
+  const setFrom = (n: number) => setPicked((p) => ({ ...p, from: n }));
+  const setAsked = (a: { from: number; to: number }) => {
+    setPicked({});
+    setUrl({ from: String(a.from), to: String(a.to) });
+  };
+  // a new latest version resets the picks and the shown diff (the compare defaults follow the list)
+  const seenLatest = useRef(latest.version);
+  useEffect(() => {
+    if (seenLatest.current === latest.version) return;
+    seenLatest.current = latest.version;
+    setPicked({});
+    setUrl({ from: undefined, to: undefined }, { replace: true });
+  }, [latest.version, setUrl]);
   const diff = useQuery<ReportDiff>(asked ? `report:${ideaId}:diff:${asked.from}:${asked.to}` : null, (signal) => api.reports.diff(ideaId, (asked as { from: number }).from, (asked as { to: number }).to, { signal }));
 
   const options = sorted.map((v) => (
@@ -153,9 +176,7 @@ function VersionsBody() {
   if (q.loading) return <Spinner label="Loading versions" />;
   if (q.error && !q.data) return <ErrorState title="Could not load versions" message={q.error.message} onRetry={q.refetch} />;
   if (!q.data || q.data.length === 0) return <EmptyState title="No versions yet" description="Run the agent desk to produce the first version." />;
-  const latest = Math.max(...q.data.map((v) => v.version));
-  // Remount on a new latest version so the compare defaults and the asked diff follow the list.
-  return <VersionsView key={`${ideaId}:${latest}`} ideaId={ideaId} versions={q.data} />;
+  return <VersionsView key={ideaId} ideaId={ideaId} versions={q.data} />;
 }
 
 export default function VersionsPage() {

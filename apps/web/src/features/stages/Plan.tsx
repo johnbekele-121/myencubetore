@@ -4,8 +4,9 @@ import { Badge, Button, EmptyState, ErrorState, Spinner } from "@mye/ui";
 import { api } from "../../api/client";
 import { anchorProps } from "../../anchors";
 import { useIdeaId } from "../../app/useIdeaId";
-import { useQuery } from "../../state/useQuery";
-import { ArtifactBasis, Field, IntInput, GENERATING, Page, ProblemView, StageBar, refreshArtefacts, toLines, useAction, useStageReached, type Problem } from "./common";
+import { onStageChanged } from "../../state/invalidate";
+import { setQueryData, useQuery } from "../../state/useQuery";
+import { ArtifactBasis, Field, IntInput, GENERATING, Page, ProblemView, StageBar, ChangedBanner, toLines, useAction, useEditGuard, useStageReached, type Problem } from "./common";
 
 type Phase = BuildPlan["phases"][number];
 type StackRow = BuildPlan["stack"][number];
@@ -95,7 +96,7 @@ const newId = (taken: string[]): string => {
   return id;
 };
 
-function Editor({ plan, onSave, onCancel, pending, problem }: { plan: BuildPlan; onSave: (p: BuildPlan) => void; onCancel: () => void; pending: boolean; problem: Problem | null }) {
+function Editor({ plan, onSave, onCancel, pending, problem, overwrite }: { plan: BuildPlan; onSave: (p: BuildPlan) => void; onCancel: () => void; pending: boolean; overwrite: boolean; problem: Problem | null }) {
   const [phases, setPhases] = useState<Phase[]>(plan.phases);
   const [deliv, setDeliv] = useState<string[]>(plan.phases.map((p) => p.deliverables.join("\n")));
   const [stack, setStack] = useState<StackRow[]>(plan.stack);
@@ -207,7 +208,7 @@ function Editor({ plan, onSave, onCancel, pending, problem }: { plan: BuildPlan;
       <ProblemView problem={problem} />
       <div className="st-actions">
         <Button type="submit" variant="primary" loading={pending} {...anchorProps("btn", "save-plan")}>
-          Save plan
+          {overwrite ? "Overwrite and save plan" : "Save plan"}
         </Button>
         <Button disabled={pending} onClick={onCancel}>
           Cancel
@@ -220,9 +221,14 @@ function Editor({ plan, onSave, onCancel, pending, problem }: { plan: BuildPlan;
 function Body({ ideaId }: { ideaId: string }) {
   const q = useQuery(`stages:${ideaId}:plan`, (signal) => api.stages.plan(ideaId, { signal }));
   const [editing, setEditing] = useState(false);
+  const guardEdit = useEditGuard<BuildPlan>(
+    q.data?.version,
+    async () => (await api.stages.plan(ideaId)) ?? undefined,
+    (latest) => setQueryData(`stages:${ideaId}:plan`, latest),
+  );
   const done = () => {
     setEditing(false);
-    refreshArtefacts(ideaId);
+    onStageChanged(ideaId);
   };
   const reached = useStageReached(ideaId, "plan");
   const gen = useAction(() => api.stages.generatePlan(ideaId), done);
@@ -251,12 +257,28 @@ function Body({ ideaId }: { ideaId: string }) {
           }
         />
       ) : editing ? (
-        <Editor plan={plan} pending={save.pending} problem={save.problem} onSave={(p) => void save.run(p)} onCancel={() => setEditing(false)} />
+        <>
+          {guardEdit.stale ? <ChangedBanner kind="build plan" base={guardEdit.base} current={plan.version} onReload={() => setEditing(false)} /> : null}
+          <Editor
+            plan={plan}
+            pending={save.pending || guardEdit.checking}
+            overwrite={guardEdit.stale}
+            problem={save.problem}
+            onSave={(p) => void guardEdit.guard(() => save.run(p))}
+            onCancel={() => setEditing(false)}
+          />
+        </>
       ) : (
         <>
           <ArtifactBasis ideaId={ideaId} kind="plan" version={plan.version} />
           <div className="st-actions">
-            <Button onClick={() => setEditing(true)} {...anchorProps("btn", "edit-plan")}>
+            <Button
+              onClick={() => {
+                guardEdit.open();
+                setEditing(true);
+              }}
+              {...anchorProps("btn", "edit-plan")}
+            >
               Edit
             </Button>
             <Button loading={gen.pending} disabled={!reached} onClick={() => void gen.run()} {...anchorProps("btn", "generate-plan")}>
@@ -278,7 +300,7 @@ export default function PlanPage() {
       {ideaId ? (
         <>
           <StageBar ideaId={ideaId} />
-          <Body ideaId={ideaId} />
+          <Body key={ideaId} ideaId={ideaId} />
         </>
       ) : (
         <EmptyState title="No idea selected" description="Pick an idea from the workspace." />
