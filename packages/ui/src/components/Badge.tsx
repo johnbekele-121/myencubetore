@@ -8,6 +8,7 @@ export interface BadgeProps extends HTMLAttributes<HTMLSpanElement> {
   children: ReactNode;
 }
 
+/** Status or count label (sentence case). For a selectable filter or option use Chip. */
 export function Badge({ tone = "neutral", live = false, children, className = "", ...rest }: BadgeProps) {
   return (
     <span className={`mye-badge ${className}`.trim()} data-tone={tone} data-live={live ? "true" : undefined} {...rest}>
@@ -16,3 +17,6 @@ export function Badge({ tone = "neutral", live = false, children, className = ""
     </span>
   );
 }
+
+/** @deprecated Alias of Badge, kept so older screens compile. Use Badge. */
+export const Pill = Badge;

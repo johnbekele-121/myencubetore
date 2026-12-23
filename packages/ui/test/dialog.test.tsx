@@ -49,7 +49,7 @@ describe("Dialog", () => {
     let closed = 0;
     render(<Host onCloseSpy={() => closed++} />);
     await user.click(screen.getByRole("button", { name: "Open" }));
-    await user.click(screen.getByRole("dialog").parentElement as HTMLElement);
+    await user.click(screen.getByRole("dialog"));
     expect(closed).toBe(1);
   });
 });

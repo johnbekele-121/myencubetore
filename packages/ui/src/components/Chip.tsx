@@ -6,7 +6,7 @@ export interface ChipProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement>,
   children: ReactNode;
 }
 
-/** Small toggle/filter chip, e.g. scenario choices. Always a button, so it is keyboard reachable. */
+/** Selectable filter or option. Always a button, so it is keyboard reachable. For a status label use Badge. */
 export function Chip({ selected, children, className = "", type = "button", ...rest }: ChipProps) {
   return (
     <button type={type} className={`mye-chip ${className}`.trim()} aria-pressed={selected} data-selected={selected ? "true" : undefined} {...rest}>
