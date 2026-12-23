@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { json, mockFetch } from "../test/mockFetch";
 import { FIXTURE_IDEA_ID, makeIdea, makeSettingsView, makeStoredVersion } from "../test/fixtures";
-import { ApiError, createApi } from "./client";
+import { ApiError, createApi, filenameFromDisposition } from "./client";
 
 describe("api client", () => {
   it("calls the right paths with JSON content-type on writes", async () => {
@@ -47,5 +47,46 @@ describe("api client", () => {
   it("reports network failures as ApiError status 0 without leaking the request", async () => {
     const api = createApi({ fetch: (async () => Promise.reject(new TypeError("fetch failed"))) as typeof fetch });
     await expect(api.settings.putSearch({ backend: "brave", apiKey: "sk-test-0000000000" })).rejects.toMatchObject({ status: 0, error: "network error" });
+  });
+
+  describe("reports.pdf", () => {
+    const pdf = (headers: Record<string, string>) => () => new Response("%PDF", { headers });
+    const route = `GET /v1/ideas/${FIXTURE_IDEA_ID}/report.pdf`;
+
+    it("takes the filename from Content-Disposition (quoted) and sends the version", async () => {
+      const f = mockFetch({ [route]: pdf({ "content-disposition": 'attachment; filename="example-report-v3.pdf"' }) });
+      const out = await createApi({ fetch: f }).reports.pdf(FIXTURE_IDEA_ID, 3);
+      expect(out.filename).toBe("example-report-v3.pdf");
+      expect(out.blob.size).toBe(4);
+      expect(f.calls[0]?.url).toBe(`/v1/ideas/${FIXTURE_IDEA_ID}/report.pdf?version=3`);
+    });
+
+    it("accepts an unquoted filename", async () => {
+      const f = mockFetch({ [route]: pdf({ "content-disposition": "attachment; filename=plain-report-v1.pdf" }) });
+      expect((await createApi({ fetch: f }).reports.pdf(FIXTURE_IDEA_ID, 1)).filename).toBe("plain-report-v1.pdf");
+    });
+
+    it("falls back to report-v<N>.pdf when the header is missing", async () => {
+      const f = mockFetch({ [route]: pdf({}) });
+      const out = await createApi({ fetch: f }).reports.pdf(FIXTURE_IDEA_ID, 4);
+      expect(out.filename).toBe("report-v4.pdf");
+    });
+
+    it("omits ?version when none is given", async () => {
+      const f = mockFetch({ [route]: pdf({}) });
+      await createApi({ fetch: f }).reports.pdf(FIXTURE_IDEA_ID);
+      expect(f.calls[0]?.url).toBe(`/v1/ideas/${FIXTURE_IDEA_ID}/report.pdf`);
+    });
+
+    it("turns a 404 into ApiError", async () => {
+      const f = mockFetch({ [route]: () => json({ error: "report not found" }, 404) });
+      await expect(createApi({ fetch: f }).reports.pdf(FIXTURE_IDEA_ID, 9)).rejects.toMatchObject({ status: 404, error: "report not found" });
+    });
+
+    it("parses dispositions", () => {
+      expect(filenameFromDisposition(null)).toBeUndefined();
+      expect(filenameFromDisposition("attachment")).toBeUndefined();
+      expect(filenameFromDisposition('attachment; filename="a b.pdf"')).toBe("a b.pdf");
+    });
   });
 });

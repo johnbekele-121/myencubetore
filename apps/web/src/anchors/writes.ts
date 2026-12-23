@@ -8,7 +8,7 @@ type Kind = UiAction["kind"];
 const VIEW_AREAS: ReadonlySet<AnchorArea> = new Set<AnchorArea>(["stage", "tab", "persona", "dim", "kpi", "finding", "flag", "source", "assumption", "graph-node", "coverage", "qa", "qa-input", "verdict", "alt", "feat"]);
 
 /** Buttons that only open, close or preview. */
-const READ_ONLY_BTN = [/^new-idea$/, /^show-change$/, /^edit-score-[A-Za-z0-9_.-]+$/, /^merge-facts$/, /^edit-(prototype|plan)$/, /^open-chat$/, /^close-chat$/];
+const READ_ONLY_BTN = [/^new-idea$/, /^show-change$/, /^edit-score-[A-Za-z0-9_.-]+$/, /^merge-facts$/, /^edit-(prototype|plan)$/, /^open-chat$/, /^close-chat$/, /^export-pdf$/];
 
 /** Read-only buttons that carry a sub segment (the row id), e.g. `btn:show-document:d_0a1b2c3d`. */
 const READ_ONLY_BTN_WITH_SUB = [/^show-document$/];
@@ -42,6 +42,7 @@ const BTN_LABELS: Record<string, string> = {
   "save-prototype": "Save the prototype spec",
   "save-plan": "Save the build plan",
   "move-stage": "Move the idea to the next stage",
+  "export-pdf": "Download the report as a PDF",
   "export-zip": "Download the launch bundle (zip)",
   "export-markdown": "Download the launch bundle (markdown)",
   "import-profile": "Import pasted text into the builder profile",

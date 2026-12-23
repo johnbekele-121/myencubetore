@@ -1,7 +1,8 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ToastProvider } from "@mye/ui";
 
 const previewOverall = vi.fn();
 vi.mock("./engine", () => ({ previewOverall: (...a: unknown[]) => previewOverall(...a) }));
@@ -34,11 +35,13 @@ function setup(
   });
   fetchRef.current = f;
   render(
-    <MemoryRouter initialEntries={[`/ideas/${FIXTURE_IDEA_ID}/report`]}>
-      <Routes>
-        <Route path="ideas/:ideaId/report" element={<ReportPage />} />
-      </Routes>
-    </MemoryRouter>,
+    <ToastProvider>
+      <MemoryRouter initialEntries={[`/ideas/${FIXTURE_IDEA_ID}/report`]}>
+        <Routes>
+          <Route path="ideas/:ideaId/report" element={<ReportPage />} />
+        </Routes>
+      </MemoryRouter>
+    </ToastProvider>,
   );
   return f;
 }
@@ -246,5 +249,65 @@ describe("Report", () => {
   it("shows an error state on server failure", async () => {
     setup({ routes: { [`GET ${base}/versions/latest`]: () => json({ error: "boom" }, 500) } as never });
     expect(await screen.findByRole("alert")).toHaveTextContent("boom");
+  });
+
+  describe("Export PDF", () => {
+    const create = vi.fn(() => "blob:fake-pdf");
+    const revoke = vi.fn();
+    const clicked: string[] = [];
+    beforeEach(() => {
+      clicked.length = 0;
+      create.mockClear();
+      revoke.mockClear();
+      Object.assign(URL, { createObjectURL: create, revokeObjectURL: revoke });
+      vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+        clicked.push(this.download);
+      });
+    });
+    afterEach(() => vi.restoreAllMocks());
+
+    it("renders before View versions with its anchor and an accessible name", async () => {
+      setup();
+      const btn = await screen.findByRole("button", { name: "Export PDF" });
+      expect(btn).toHaveAttribute("data-anchor", "btn:export-pdf");
+      expect(btn).not.toHaveAttribute("aria-busy");
+      const versions = screen.getByRole("link", { name: "View versions" });
+      expect(btn.compareDocumentPosition(versions) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    });
+
+    it("does not call the endpoint until clicked", async () => {
+      const f = setup();
+      await screen.findByRole("button", { name: "Export PDF" });
+      expect(f.calls.some((c) => c.url.includes("report.pdf"))).toBe(false);
+    });
+
+    it("requests the viewed version, shows the busy state, then downloads and toasts", async () => {
+      const user = userEvent.setup();
+      let release: (r: Response) => void = () => {};
+      const f = setup({
+        routes: { [`GET /v1/ideas/${FIXTURE_IDEA_ID}/report.pdf`]: () => new Promise<Response>((r) => (release = r)) } as never,
+      });
+      const version = makeStoredVersion().report.version;
+      await user.click(await screen.findByRole("button", { name: "Export PDF" }));
+      const busy = await screen.findByRole("button", { name: /Preparing PDF/ });
+      expect(busy).toBeDisabled();
+      expect(busy).toHaveAttribute("aria-busy", "true");
+      release(new Response("%PDF-1.4", { headers: { "content-type": "application/pdf", "content-disposition": 'attachment; filename="example-report-v2.pdf"' } }));
+      await waitFor(() => expect(clicked).toEqual(["example-report-v2.pdf"]));
+      expect(create).toHaveBeenCalledTimes(1);
+      expect(f.calls.some((c) => c.url === `/v1/ideas/${FIXTURE_IDEA_ID}/report.pdf?version=${version}`)).toBe(true);
+      expect(await screen.findByText(/saved as PDF/)).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Export PDF" })).toBeEnabled();
+    });
+
+    it("shows a persistent error toast on 404", async () => {
+      const user = userEvent.setup();
+      setup({ routes: { [`GET /v1/ideas/${FIXTURE_IDEA_ID}/report.pdf`]: () => json({ error: "report not found" }, 404) } as never });
+      await user.click(await screen.findByRole("button", { name: "Export PDF" }));
+      const alert = await screen.findByRole("alert");
+      expect(alert).toHaveTextContent("Could not export the PDF: report not found");
+      expect(clicked).toEqual([]);
+      expect(screen.getByRole("button", { name: "Export PDF" })).toBeEnabled();
+    });
   });
 });

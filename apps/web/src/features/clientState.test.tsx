@@ -86,13 +86,15 @@ describe("report", () => {
     ...over,
   });
   const ui = (initial: string, extra?: React.ReactNode) => (
-    <MemoryRouter initialEntries={[initial]}>
-      {extra}
-      <Where />
-      <Routes>
-        <Route path="ideas/:ideaId/report" element={<ReportPage />} />
-      </Routes>
-    </MemoryRouter>
+    <ToastProvider>
+      <MemoryRouter initialEntries={[initial]}>
+        {extra}
+        <Where />
+        <Routes>
+          <Route path="ideas/:ideaId/report" element={<ReportPage />} />
+        </Routes>
+      </MemoryRouter>
+    </ToastProvider>
   );
 
   it("restores the tab from ?tab= and writes it back, keeping other params", async () => {
@@ -132,12 +134,14 @@ describe("report", () => {
       }),
     );
     render(
-      <MemoryRouter initialEntries={[`/ideas/${IDEA}/report`]}>
-        <Link to={`/ideas/${other}/report`}>go other</Link>
-        <Routes>
-          <Route path="ideas/:ideaId/report" element={<ReportPage />} />
-        </Routes>
-      </MemoryRouter>,
+      <ToastProvider>
+        <MemoryRouter initialEntries={[`/ideas/${IDEA}/report`]}>
+          <Link to={`/ideas/${other}/report`}>go other</Link>
+          <Routes>
+            <Route path="ideas/:ideaId/report" element={<ReportPage />} />
+          </Routes>
+        </MemoryRouter>
+      </ToastProvider>,
     );
     await screen.findByText("Passes the gate");
     const edit = screen.getAllByRole("button", { name: /^Edit score for/ })[0]!;
