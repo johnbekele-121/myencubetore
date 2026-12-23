@@ -65,11 +65,11 @@ describe("workspace", () => {
   it("keeps the new-idea draft across a remount and clears it once the run started, refreshing runs:<id>", async () => {
     const f = stub(routes());
     const first = render(ui());
-    await userEvent.click(await screen.findByRole("button", { name: "New idea" }));
+    await userEvent.click((await screen.findAllByRole("button", { name: "New idea" }))[0] as HTMLElement);
     await userEvent.type(screen.getByLabelText("Your idea"), "A fresh example idea text");
     first.unmount();
     render(ui());
-    await userEvent.click(await screen.findByRole("button", { name: "New idea" }));
+    await userEvent.click((await screen.findAllByRole("button", { name: "New idea" }))[0] as HTMLElement);
     expect(screen.getByLabelText("Your idea")).toHaveValue("A fresh example idea text");
     await waitFor(() => expect(hits(f, "GET", "/v1/runs?")).toBe(1));
     await userEvent.click(screen.getByRole("button", { name: "Start due diligence" }));

@@ -31,7 +31,7 @@ test("MVP flow: settings -> idea -> run -> report -> versions -> Q&A -> profile 
   await dialog.getByLabel("API key").fill(TEST_KEY);
   await dialog.getByRole("button", { name: "Save provider" }).click();
   await expect(dialog).toBeHidden();
-  await expect(page.getByRole("list", { name: "Providers" }).getByRole("heading", { name: "Mock" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Provider list" }).getByRole("rowheader", { name: "Mock" })).toBeVisible();
   // The key is never shown again: only the last four characters.
   expect(await pageText(page)).not.toContain(TEST_KEY);
   await expect(page.getByText("•••• 0000")).toBeVisible();

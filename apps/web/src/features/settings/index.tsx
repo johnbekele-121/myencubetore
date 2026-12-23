@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import type { Limits, SearchWrite, TierMap } from "@mye/contracts";
-import { Button, Card, ErrorState, Spinner, useToast } from "@mye/ui";
+import { Button, ConfirmDialog, ErrorState, PageHeader, Skeleton, useToast } from "@mye/ui";
 import { anchorProps } from "../../anchors";
 import { api as defaultApi, type Api, type SettingsView } from "../../api/client";
 import { invalidate, useQuery } from "../../state/useQuery";
@@ -18,7 +19,7 @@ const limitsDraft = (l: Limits): LimitsDraft => ({
 });
 
 /** Tiers, limits and search with one save button. Never remounted: each draft resets only after its own section saved. */
-function Sections({ api, view }: { api: Api; view: SettingsView }) {
+function Sections({ api, view, onDirtyChange }: { api: Api; view: SettingsView; onDirtyChange: (d: boolean) => void }) {
   const toast = useToast();
   // A null draft means "show the server value". A draft is dropped only after its own section saved.
   const [tiersEdit, setTiers] = useState<TierMap | null>(null);
@@ -48,6 +49,18 @@ function Sections({ api, view }: { api: Api; view: SettingsView }) {
   const limitsDirty = JSON.stringify(limits) !== JSON.stringify(limitsDraft(view.limits));
   const searchDirty = search.backend !== view.search.backend || search.apiKey !== "";
   const dirty = tiersDirty || limitsDirty || searchDirty;
+  const [discarding, setDiscarding] = useState(false);
+  useEffect(() => {
+    onDirtyChange(dirty);
+  }, [dirty, onDirtyChange]);
+  useEffect(() => () => onDirtyChange(false), [onDirtyChange]);
+  const discard = () => {
+    setTiers(null);
+    setLimits(null);
+    setSearch(null);
+    setErrors([]);
+    setDiscarding(false);
+  };
 
   const save = async () => {
     const problems: string[] = [];
@@ -108,8 +121,8 @@ function Sections({ api, view }: { api: Api; view: SettingsView }) {
   return (
     <>
       <Tiers providers={view.providers} tiers={tiers} onChange={setTiers} />
-      <LimitsCard value={limits} onChange={setLimits} />
       <SearchCard current={view.search} value={search} onChange={setSearch} />
+      <LimitsCard value={limits} onChange={setLimits} />
       {errors.length ? (
         <ul className="errors" role="alert">
           {errors.map((m, i) => (
@@ -117,21 +130,55 @@ function Sections({ api, view }: { api: Api; view: SettingsView }) {
           ))}
         </ul>
       ) : null}
-      <div>
+      <div className="set-savebar" role="region" aria-label="Save settings" data-dirty={dirty ? "true" : undefined}>
+        <span className="set-savebar-text" role="status">
+          {dirty ? "Unsaved changes" : "All changes saved"}
+        </span>
+        <Button variant="secondary" disabled={!dirty || saving} onClick={() => setDiscarding(true)}>
+          Discard
+        </Button>
         <Button variant="primary" loading={saving} disabled={!dirty} {...anchorProps("btn", "save-settings")} onClick={() => void save()}>
           Save settings
         </Button>
       </div>
+      <ConfirmDialog
+        open={discarding}
+        title="Discard changes?"
+        description="Your unsaved edits to tiers, search and limits are lost. Saved settings stay as they are."
+        confirmLabel="Discard changes"
+        tone="danger"
+        onCancel={() => setDiscarding(false)}
+        onConfirm={discard}
+      />
     </>
   );
 }
 
-export function SettingsScreen({ api }: { api: Api }) {
+const SECTIONS = [
+  { id: "set-providers", label: "Providers" },
+  { id: "set-tiers", label: "Model tiers" },
+  { id: "set-search", label: "Search" },
+  { id: "set-limits", label: "Budget and limits" },
+] as const;
+
+function SubNav() {
+  return (
+    <nav className="set-nav" aria-label="Settings sections">
+      {SECTIONS.map((s) => (
+        <button key={s.id} type="button" onClick={() => document.getElementById(s.id)?.scrollIntoView?.({ block: "start" })}>
+          {s.label}
+        </button>
+      ))}
+    </nav>
+  );
+}
+
+export function SettingsScreen({ api, onDirtyChange = noop }: { api: Api; onDirtyChange?: (dirty: boolean) => void }) {
   const q = useQuery<SettingsView>(SETTINGS_KEY, (signal) => api.settings.get({ signal }));
   if (q.loading || (!q.data && !q.error)) {
     return (
-      <div className="page-loading">
-        <Spinner label="Loading settings" />
+      <div className="set-loading" aria-busy="true" aria-label="Loading settings">
+        <Skeleton lines={6} />
       </div>
     );
   }
@@ -140,19 +187,73 @@ export function SettingsScreen({ api }: { api: Api }) {
   }
   const view = q.data;
   return (
-    <div className="settings">
-      {q.error ? <ErrorState title="Could not refresh settings" details={errorMessages(q.error)} onRetry={q.refetch} /> : null}
-      <Providers api={api} providers={view.providers} />
-      <Sections api={api} view={view} />
+    <div className="set-layout">
+      <SubNav />
+      <div className="set-main">
+        {q.error ? <ErrorState title="Could not refresh settings" details={errorMessages(q.error)} onRetry={q.refetch} /> : null}
+        <Providers api={api} providers={view.providers} />
+        <Sections api={api} view={view} onDirtyChange={onDirtyChange} />
+      </div>
     </div>
   );
 }
 
+const noop = (): void => undefined;
+
+/** Warn before leaving with unsaved edits: tab close/reload (beforeunload) and in-app link clicks (a confirm step). */
+function useLeaveGuard(dirty: boolean) {
+  const navigate = useNavigate();
+  const [target, setTarget] = useState<string | null>(null);
+  useEffect(() => {
+    if (!dirty) return;
+    const onUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    const onClick = (e: MouseEvent) => {
+      if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+      const a = (e.target as HTMLElement | null)?.closest?.("a[href]") as HTMLAnchorElement | null;
+      if (!a || a.target === "_blank" || a.origin !== window.location.origin) return;
+      const to = a.pathname + a.search + a.hash;
+      if (a.pathname === window.location.pathname && a.search === window.location.search) return;
+      e.preventDefault();
+      e.stopPropagation();
+      setTarget(to);
+    };
+    window.addEventListener("beforeunload", onUnload);
+    document.addEventListener("click", onClick, true);
+    return () => {
+      window.removeEventListener("beforeunload", onUnload);
+      document.removeEventListener("click", onClick, true);
+    };
+  }, [dirty]);
+  const dialog = (
+    <ConfirmDialog
+      open={target !== null}
+      title="Leave without saving?"
+      description="You have unsaved settings changes. If you leave, they are lost."
+      confirmLabel="Leave without saving"
+      cancelLabel="Stay on this page"
+      tone="danger"
+      onCancel={() => setTarget(null)}
+      onConfirm={() => {
+        const to = target;
+        setTarget(null);
+        if (to) navigate(to);
+      }}
+    />
+  );
+  return dialog;
+}
+
 export default function SettingsPage() {
+  const [dirty, setDirty] = useState(false);
+  const guard = useLeaveGuard(dirty);
   return (
-    <section aria-labelledby="page-title">
-      <h1 id="page-title">Settings</h1>
-      <SettingsScreen api={defaultApi} />
+    <section className="set" aria-label="Settings">
+      <PageHeader title="Settings" description="Model providers, tiers, search and run limits for this workspace." />
+      <SettingsScreen api={defaultApi} onDirtyChange={setDirty} />
+      {guard}
     </section>
   );
 }
