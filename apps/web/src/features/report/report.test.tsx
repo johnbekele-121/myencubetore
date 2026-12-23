@@ -87,11 +87,12 @@ describe("Report", () => {
     setup();
     await screen.findByText("Passes the gate");
     await user.click(document.querySelector('[data-anchor="tab:unit-economics"]') as HTMLElement);
-    expect(screen.getByText("Example finding that is an estimate.")).toBeInTheDocument();
+    // The selected tab lives in the URL, so the panel updates after the navigation settles.
+    expect(await screen.findByText("Example finding that is an estimate.")).toBeInTheDocument();
     expect(screen.queryByText("Example finding with a cited source.")).not.toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Unit economics" })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Show findings for Market size" }));
-    expect(screen.getByText("Example finding with a cited source.")).toBeInTheDocument();
+    expect(await screen.findByText("Example finding with a cited source.")).toBeInTheDocument();
     expect(document.querySelector('[data-anchor="tab:market-size"]')).toHaveAttribute("aria-selected", "true");
   });
 
