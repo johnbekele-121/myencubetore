@@ -2,6 +2,7 @@ import { Avatar, StatusDot } from "@mye/ui";
 import type { ChatMessage } from "@mye/contracts";
 import type { PersonaCard } from "../../api/client";
 import type { PersonaRun, ProposedPatch } from "../../state/runStore";
+import { Markdown } from "./Markdown";
 
 export interface Speaker {
   name: string;
@@ -29,7 +30,7 @@ function SpeakerHead({ s, right }: { s: Speaker; right?: React.ReactNode }) {
   );
 }
 
-/** A saved message. All content is plain text. */
+/** A saved message. Assistant and persona text is markdown; the user's own text stays plain. */
 export function SavedMessage({ m, cards }: { m: ChatMessage; cards: PersonaCard[] }) {
   const user = m.role === "user";
   const who: Speaker = user ? YOU : speakerFor(m.role === "persona" ? (m.personaId ?? "persona") : m.role, cards);
@@ -37,7 +38,7 @@ export function SavedMessage({ m, cards }: { m: ChatMessage; cards: PersonaCard[
   return (
     <li className="chat-msg" data-role={m.role}>
       <SpeakerHead s={who} right={steps ? <span className="chat-muted">{steps} {steps === 1 ? "step" : "steps"}</span> : null} />
-      <p className="chat-text">{m.content}</p>
+      {user ? <p className="chat-text">{m.content}</p> : <Markdown text={m.content} />}
     </li>
   );
 }
@@ -84,7 +85,7 @@ export function LiveAgent({ p, cards }: { p: PersonaRun; cards: PersonaCard[] })
         </details>
       ) : null}
       {p.textTruncated ? <p className="chat-muted">Earlier output trimmed</p> : null}
-      {p.text ? <p className="chat-text">{p.text}</p> : <p className="chat-muted">{p.status === "running" ? "Thinking…" : "No output."}</p>}
+      {p.text ? <Markdown text={p.text} /> : <p className="chat-muted">{p.status === "running" ? "Thinking…" : "No output."}</p>}
       {p.error ? <p className="chat-error">{p.error}</p> : null}
     </li>
   );

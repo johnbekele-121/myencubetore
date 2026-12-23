@@ -279,16 +279,19 @@ describe("chat panel", () => {
     expect(within(group).getByRole("radio", { name: "Agent" })).toHaveAttribute("data-anchor", "tab:chat-mode-agent");
   });
 
-  it("renders hostile model and user text as plain text", async () => {
+  it("renders hostile model text as literal HTML-free text and user text as plain text", async () => {
     const evil = '<img src=x onerror="window.__pwned=1"><script>window.__pwned=1</script> **bold**';
     setup({
       [evPath]: () => sseResponse([ev(0, { type: "agent.started", agentId: "assistant" }), ev(1, { type: "text.delta", agentId: "assistant", text: evil }), done(2)]),
       [`GET /v1/chat/sessions/${SESSION}`]: session([msg("m1", "user", evil), msg("m2", "assistant", evil)]),
     });
     await say("hello");
-    await waitFor(() => expect(screen.getAllByText(evil, { exact: true }).length).toBe(2));
+    await waitFor(() => expect(screen.getAllByText(evil, { exact: true }).length).toBe(1));
+    await waitFor(() => expect(screen.getAllByText(/<script>window\.__pwned=1<\/script>/).length).toBe(2));
     expect(document.querySelector(".chat-log img, .chat-log script, .chat-log b[data-x]")).toBeNull();
-    expect(document.querySelector(".chat-log strong")).toBeNull();
+    // markdown applies to the assistant only; the user's own text stays plain
+    expect(document.querySelectorAll(".chat-log strong")).toHaveLength(1);
+    expect(document.querySelector('.chat-log [data-role="user"] strong')).toBeNull();
     expect((window as unknown as { __pwned?: number }).__pwned).toBeUndefined();
   });
 
