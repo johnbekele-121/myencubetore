@@ -689,7 +689,7 @@ class ChatService:
             scenario=scenario,
             base_version=version,
         )
-        loop = AgentLoop(router, pub, tool_descriptions=CHAT_TOOL_DESCRIPTIONS)
+        loop = AgentLoop(router, pub, tool_descriptions=CHAT_TOOL_DESCRIPTIONS, strict_filing=False)
         result = await loop.run(persona, inputs, ctx)
         self._finish_agent(tid, pub, result)
         return _Outcome([pid], failed=[] if result.ok else [pid])
@@ -720,7 +720,8 @@ class ChatService:
             tools=self._tool_deps(),
             max_concurrency=MULTI_CONCURRENCY,
             personas=personas,
-            loop_factory=lambda r, p: AgentLoop(r, p, tool_descriptions=CHAT_TOOL_DESCRIPTIONS),
+            loop_factory=lambda r, p: AgentLoop(
+                r, p, tool_descriptions=CHAT_TOOL_DESCRIPTIONS, strict_filing=False),
         )
         req = RunRequest(
             run_id=tid,

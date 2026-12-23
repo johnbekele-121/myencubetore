@@ -36,7 +36,7 @@ export interface PersonaSpec {
     | "cite"
     | "graph_query"
     | "engine_score"
-    | "engine_finance"
+    | "engine_unit_economics"
     | "engine_coverage"
     | "report_read"
     | "propose_patch"

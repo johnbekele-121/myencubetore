@@ -233,8 +233,8 @@ class BuilderGraph(Model):
 
 # ---------- persona ----------
 ToolName = Literal[
-    "web_search", "fetch_source", "cite", "graph_query", "engine_score", "engine_finance", "engine_coverage",
-    "report_read", "propose_patch", "ask_founder",
+    "web_search", "fetch_source", "cite", "graph_query", "engine_score", "engine_unit_economics",
+    "engine_coverage", "report_read", "propose_patch", "ask_founder",
 ]
 
 

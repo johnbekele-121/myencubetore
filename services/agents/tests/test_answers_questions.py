@@ -15,11 +15,19 @@ def ask(question, dimension="customer"):
                                               "dimension": dimension, "rubric": RUBRIC}}
 
 
+def file_finding(pid, dim):
+    f = {"id": f"f-{pid}", "persona": pid, "text": "Synthetic finding.", "dimension": dim,
+         "grounding": {"kind": "estimate", "method": "synthetic"}}
+    return {"name": "propose_patch", "input": {"reason": "test", "ops": [{"op": "addFinding", "finding": f}]}}
+
+
 def scripts():
     s = offline_scripts()
-    s["compliance"] = [{"tool_calls": [ask("How large is the first segment?", "compliance")]},
+    s["compliance"] = [{"tool_calls": [ask("How large is the first segment?", "compliance"),
+                                     file_finding("compliance", "regulatory")]},
                        {"text": "done"}]
-    s["customer"] = [{"tool_calls": [ask("Who pays first?"), ask("What do they use today?")]},
+    s["customer"] = [{"tool_calls": [ask("Who pays first?"), ask("What do they use today?"),
+                                 file_finding("customer", "customer")]},
                      {"text": "done"}]
     return s
 

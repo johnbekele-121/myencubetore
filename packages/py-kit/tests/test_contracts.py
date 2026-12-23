@@ -76,14 +76,15 @@ def test_graph_and_ui_action_and_persona():
     assert schemas.errors("ui-action", ua.dump()) == []
     ps = PersonaSpec(id="cfo", name="Financial Modeler", initials="FM", wave=2,
                      tier="standard", mandate="Unit economics.", owns=["economics"],
-                     tools=["engine_finance"], output="dossier")
+                     tools=["engine_unit_economics"], output="dossier")
     assert schemas.errors("persona", ps.dump()) == []
 
 
 def test_events_match_schema():
     bus = LocalBus()
     bus.publish("r1", "run.started", mode="pipeline", agents=["intake"])
-    bus.publish("r1", "tool.call", agentId="cfo", callId="c1", tool="engine_finance", summary="finance.plan")
+    bus.publish("r1", "tool.call", agentId="cfo", callId="c1", tool="engine_unit_economics",
+                summary="finance.unitEconomics")
     bus.publish("r1", "run.done", tokensIn=10, tokensOut=5, costUsd=0.001)
     for ev in bus.events:
         assert schemas.errors("events", ev) == [], ev
