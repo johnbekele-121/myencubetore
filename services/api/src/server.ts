@@ -11,6 +11,7 @@ import { internalTokenFromEnv, LOCAL_USER_ID } from "./auth.js";
 import { SqliteChatStore } from "./chat-store.js";
 import { agentsUrlFromEnv, dbPathFromEnv, engineFromEnv, portFromEnv, repoFromEnv, webDistFromEnv } from "./config.js";
 import { SqliteStageRepo } from "./stage-repo.js";
+import { httpIdeaDigester } from "./idea-digest.js";
 import { httpStageGenerator } from "./stages.js";
 import { personasProxy } from "./personas-proxy.js";
 import { settingsProxy } from "./settings-proxy.js";
@@ -152,6 +153,7 @@ export function createServer(deps: ServerDeps) {
       qa: deps.repo.qa,
       stages: new SqliteStageRepo(deps.repo.db),
       generator: httpStageGenerator({ agentsUrl: deps.agentsUrl ?? "http://127.0.0.1:4600", internalToken: deps.internalToken, ...(deps.fetch ? { fetch: deps.fetch } : {}) }),
+      digester: httpIdeaDigester({ agentsUrl: deps.agentsUrl ?? "http://127.0.0.1:4600", internalToken: deps.internalToken, ...(deps.fetch ? { fetch: deps.fetch } : {}) }),
       answers: httpAnswerEvaluator({ agentsUrl: deps.agentsUrl ?? "http://127.0.0.1:4600", internalToken: deps.internalToken, ...(deps.fetch ? { fetch: deps.fetch } : {}) }),
       ...(deps.internalToken ? { internalToken: deps.internalToken } : {}),
       ...deps.api,

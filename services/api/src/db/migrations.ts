@@ -105,6 +105,9 @@ export const MIGRATIONS: readonly string[] = [
      report_version INTEGER,
      PRIMARY KEY (idea_id, kind, version)
    );`,
+  // 6: idea digest, a clean title and one-sentence summary (nullable; old ideas have none)
+  `ALTER TABLE ideas ADD COLUMN title TEXT;
+   ALTER TABLE ideas ADD COLUMN summary TEXT;`,
 ];
 
 export function migrate(db: Database.Database, migrations: readonly string[] = MIGRATIONS): void {
