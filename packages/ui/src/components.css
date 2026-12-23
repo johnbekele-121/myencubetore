@@ -10,6 +10,7 @@
 
 /* ---- Button ---- */
 .mye-btn { display: inline-flex; align-items: center; justify-content: center; gap: var(--space-2); min-height: var(--control-h); padding: 0 var(--space-3); border-radius: var(--radius); border: 1px solid var(--border-strong); background: var(--surface); color: var(--text); font: var(--weight-medium) var(--text-md)/1 var(--font-sans); cursor: pointer; white-space: nowrap; transition: background-color var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease); }
+.mye-btn-label { display: inline-flex; align-items: center; justify-content: center; gap: var(--space-2); min-width: 0; }
 .mye-btn[data-size="sm"] { min-height: var(--control-h-sm); padding: 0 var(--space-2); font-size: var(--text-sm); }
 .mye-btn[data-icon-only="true"] { padding: 0; width: var(--control-h); }
 .mye-btn[data-icon-only="true"][data-size="sm"] { width: var(--control-h-sm); }
