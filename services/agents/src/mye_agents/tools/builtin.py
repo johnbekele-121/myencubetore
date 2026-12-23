@@ -7,7 +7,9 @@ import logging
 import re
 from typing import Any
 
-from mye_kit.contracts import PatchAuthor, ReportPatch, Source
+from mye_kit.contracts import PatchAuthor, ReportPatch, Source, UnitEconomicsInput
+from mye_kit.engine import EngineError
+from mye_kit.schemas import load_schema
 from pydantic import ValidationError
 
 from ..search.errors import FetchError
@@ -99,25 +101,49 @@ async def graph_query(ctx: ToolContext, a: dict[str, Any]) -> dict[str, Any]:
     return await asyncio.to_thread(ctx.graph.graph, ctx.user_id)
 
 
-@tool("engine_score", "Score engine. op=overall: weighted overall + gate for the current report. "
+_DEFAULT_GATE = 6.5  # report.schema: gate default
+
+
+@tool("engine_score", "Score engine. op=overall: weighted overall score and verdict for the current report "
+      "(only assessed dimensions count; verdict 'incomplete' when too few are assessed). "
       "op=applyPatch: preview a patch's effect.",
       {"properties": {"op": {"enum": ["overall", "applyPatch"]},
                       "patch": {"type": "object"}}, "required": ["op"]})
 async def engine_score(ctx: ToolContext, a: dict[str, Any]) -> dict[str, Any]:
     report = ctx.reports.read(ctx.idea_id)
     if a["op"] == "overall":
-        return await asyncio.to_thread(ctx.engine.call, "score.overall", {"report": report})
-    return await asyncio.to_thread(
-        ctx.engine.call, "score.applyPatch", {"report": report, "patch": a.get("patch", {})})
+        gate = report.get("gate")
+        payload = {"dimensions": report.get("dimensions", []),
+                   "gate": _DEFAULT_GATE if gate is None else gate}
+        return await _engine(ctx, "score.overall", payload)
+    return await _engine(ctx, "score.applyPatch", {"report": report, "patch": a.get("patch", {})})
 
 
-@tool("engine_finance",
-      "Finance engine: unit economics, payback, break-even and funding paths. Never compute "
-      "these yourself.",
-      {"properties": {"inputs": {"type": "object", "description": "prices, volumes, fees, costs, budget"}},
-       "required": ["inputs"]})
-async def engine_finance(ctx: ToolContext, a: dict[str, Any]) -> dict[str, Any]:
-    return await asyncio.to_thread(ctx.engine.call, "finance.plan", a["inputs"])
+async def _engine(ctx: ToolContext, op: str, payload: dict[str, Any]) -> Any:
+    try:
+        return await asyncio.to_thread(ctx.engine.call, op, payload)
+    except EngineError as e:
+        raise ToolError(f"{op} failed: {str(e)[:300]}") from None
+
+
+def _unit_economics_schema() -> dict[str, Any]:
+    """The contract's UnitEconomicsInput JSON schema, so the model sees every field and its description."""
+    schema = dict(load_schema("engine")["$defs"]["UnitEconomicsInput"])
+    schema.pop("description", None)
+    return schema
+
+
+@tool("engine_unit_economics",
+      "Unit economics engine: contribution, LTV, CAC payback, break-even and monthly profit for one "
+      "scenario. Run once per scenario (e.g. base and stress). Never compute these yourself.",
+      _unit_economics_schema())
+async def engine_unit_economics(ctx: ToolContext, a: dict[str, Any]) -> dict[str, Any]:
+    try:
+        inp = UnitEconomicsInput.model_validate(a)
+    except ValidationError as e:
+        errs = [(".".join(str(p) for p in x["loc"]) or "(root)", x["msg"]) for x in e.errors()]
+        raise ToolError(format_errors("invalid unit economics input", errs)) from None
+    return await _engine(ctx, "finance.unitEconomics", inp.dump())
 
 
 @tool("engine_coverage",
@@ -126,9 +152,8 @@ async def engine_finance(ctx: ToolContext, a: dict[str, Any]) -> dict[str, Any]:
       {"properties": {}})
 async def engine_coverage(ctx: ToolContext, a: dict[str, Any]) -> dict[str, Any]:
     scenario = ctx.reports.read(ctx.idea_id).get("scenario") or {"market": "PL", "funding": "bootstrapped"}
-    return await asyncio.to_thread(
-        ctx.engine.call, "graph.coverage",
-        {"graph": ctx.graph.graph(ctx.user_id), "idea": ctx.idea_id, "scenario": scenario})
+    graph = await asyncio.to_thread(ctx.graph.graph, ctx.user_id)
+    return await _engine(ctx, "graph.coverage", {"graph": graph, "idea": ctx.idea_id, "scenario": scenario})
 
 
 @tool("report_read", "Read the current report version (thesis, dimensions, findings, assumptions, sources).",

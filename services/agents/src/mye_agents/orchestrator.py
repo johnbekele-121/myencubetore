@@ -234,15 +234,20 @@ class Pipeline:
                 r = wave_results[pid]
                 if not r.ok:
                     continue
+                tried = accepted = 0
                 for patch in r.patches:
                     rebased = view.rebase(patch)
                     if not rebased.ops:
                         continue  # nothing left after dedup: no apply, no version bump
+                    tried += 1
                     applied = await sink.apply(rebased)
                     if applied.ok:
+                        accepted += 1
                         view.apply_data_ops(rebased, applied.version)
                     else:
                         result.rejected.append({"persona": pid, "error": applied.error})
+                if tried and not accepted and pid not in result.failed:
+                    result.failed.append(pid)  # everything it filed was rejected by the API
             view = ReportView(await sink.read(req.idea_id))
             result.version = view.version
 

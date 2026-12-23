@@ -355,3 +355,29 @@ async def test_short_idea_rejected_before_run_started():
     with pytest.raises(ValueError, match="too short"):
         await pipe.run(req)
     assert bus.events == []
+
+
+async def test_persona_that_files_nothing_is_failed_and_listed():
+    scripts = offline_scripts()
+    scripts["market"] = [{"text": "I researched but filed nothing."}]
+    pipe, bus, _ = build(ScriptedProvider(scripts))
+    res = await pipe.run(req())
+    assert res.ok and res.failed == ["market"]
+    assert res.results["market"].error == "no findings filed" and not res.results["market"].ok
+    assert bus.events[-1]["type"] == "run.done" and bus.events[-1]["failed"] == ["market"]
+
+
+async def test_persona_whose_patches_are_all_rejected_is_failed():
+    class RejectingSink(BundleSink):
+        async def apply(self, patch):
+            if patch.author.id == "market":
+                from types import SimpleNamespace
+                return SimpleNamespace(ok=False, error="grounding rejected", version=0)
+            return await super().apply(patch)
+
+    bus, sink = LocalBus(), RejectingSink()
+    pipe = Pipeline(router=make_router(ScriptedProvider()), publisher=bus, sink=sink, tools=deps())
+    res = await pipe.run(req())
+    assert res.ok and res.failed == ["market"]
+    assert res.rejected == [{"persona": "market", "error": "grounding rejected"}]
+    assert bus.events[-1]["failed"] == ["market"]

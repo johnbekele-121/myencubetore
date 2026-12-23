@@ -5,7 +5,7 @@ from mye_agents.fakes import FakeFetcher, FakeGraph, FakeReports, FakeSearch, fa
 from mye_agents.llm.types import ToolSpec
 from mye_agents.personas import get
 from mye_agents.tools.registry import ToolContext, ToolError, run_tool, tool_specs
-from mye_kit.engine import EngineClient, LocalTransport
+from mye_kit.engine import EngineClient, EngineError, LocalTransport, default_engine
 from mye_kit.events import LocalBus
 
 PAGE = {"title": "Page", "text": "The quick brown fox jumps over the lazy dog."}
@@ -87,9 +87,107 @@ async def test_ask_founder_queue(ctx):
     assert ctx.questions[0]["by"] == "market"
 
 
-async def test_engine_tool_sync_engine(ctx):
-    res = await run_tool("engine_finance", ctx, {"inputs": {}}, ["engine_finance"])
-    assert res["ok"] is True
+UE = {"currency": "USD", "unitPrice": 20, "unitVariableCost": 5, "customers": 100, "cacPerCustomer": 30,
+      "monthlyChurn": 0.05, "fixedCostsMonthly": 500, "label": "base"}
+
+
+def recording_ctx(ctx, report=None, output=None):
+    calls = []
+
+    def run(op, inp):
+        calls.append((op, inp))
+        return output if output is not None else {"ok": True}
+
+    ctx.engine = EngineClient(LocalTransport(run))
+    if report is not None:
+        ctx.reports = FakeReports(report)
+    return calls
+
+
+async def test_unit_economics_validates_then_calls_engine(ctx):
+    out = {"currency": "USD", "ltv": 300.0}
+    calls = recording_ctx(ctx, output=out)
+    res = await run_tool("engine_unit_economics", ctx, UE, ["engine_unit_economics"])
+    assert res == out
+    assert calls == [("finance.unitEconomics", UE)]
+
+
+async def test_unit_economics_rejects_bad_input(ctx):
+    calls = recording_ctx(ctx)
+    for bad in ({}, {**UE, "monthlyChurn": 0}, {**UE, "currency": "usd"}, {**UE, "extra": 1},
+                {**UE, "unitPrice": -1}):
+        with pytest.raises(ToolError, match="invalid arguments"):
+            await run_tool("engine_unit_economics", ctx, bad, ["engine_unit_economics"])
+    assert calls == []
+
+
+def test_unit_economics_schema_is_the_contract_with_descriptions():
+    from mye_agents.tools import builtin  # noqa: F401
+    from mye_agents.tools.registry import REGISTRY
+    from mye_kit.contracts import UnitEconomicsInput
+    from mye_kit.schemas import load_schema
+
+    t = REGISTRY["engine_unit_economics"]
+    contract = load_schema("engine")["$defs"]["UnitEconomicsInput"]
+    assert t.input_schema["properties"] == contract["properties"]
+    assert set(t.input_schema["required"]) == set(contract["required"])
+    assert all(p.get("description") for p in t.input_schema["properties"].values())
+    # the pydantic model accepts exactly the schema's field names
+    assert {f.alias for f in UnitEconomicsInput.model_fields.values()} == set(contract["properties"])
+    assert t.description.startswith("Unit economics engine: contribution, LTV, CAC payback")
+    assert "engine_finance" not in REGISTRY
+
+
+async def test_engine_error_becomes_tool_error(ctx):
+    def boom(op, inp):
+        raise EngineError("bad_input: nope")
+
+    ctx.engine = EngineClient(LocalTransport(boom))
+    with pytest.raises(ToolError, match=r"finance\.unitEconomics failed: bad_input"):
+        await run_tool("engine_unit_economics", ctx, UE, ["engine_unit_economics"])
+
+
+DIMS = [{"key": "market", "label": "Market", "weight": 1.0, "score": 7.0, "owner": "market",
+         "assessed": True}]
+
+
+async def test_score_overall_sends_dimensions_and_gate(ctx):
+    calls = recording_ctx(ctx, report={"dimensions": DIMS, "gate": 7.5, "sources": []})
+    await run_tool("engine_score", ctx, {"op": "overall"}, ["engine_score"])
+    assert calls == [("score.overall", {"dimensions": DIMS, "gate": 7.5})]
+
+
+async def test_score_overall_default_gate(ctx):
+    calls = recording_ctx(ctx, report={"dimensions": DIMS, "sources": []})
+    await run_tool("engine_score", ctx, {"op": "overall"}, ["engine_score"])
+    assert calls == [("score.overall", {"dimensions": DIMS, "gate": 6.5})]
+
+
+async def test_score_apply_patch_sends_report_and_patch(ctx):
+    report = {"dimensions": DIMS, "sources": []}
+    calls = recording_ctx(ctx, report=report)
+    await run_tool("engine_score", ctx, {"op": "applyPatch", "patch": {"ops": []}}, ["engine_score"])
+    assert calls == [("score.applyPatch", {"report": report, "patch": {"ops": []}})]
+
+
+async def test_score_overall_live_engine(ctx):
+    pytest.importorskip("mye_engine")
+    ctx.engine = default_engine()
+    ctx.reports = FakeReports({"dimensions": DIMS, "sources": []})
+    res = await run_tool("engine_score", ctx, {"op": "overall"}, ["engine_score"])
+    assert res["overall"] == 7.0 and "verdict" in res
+
+
+async def test_unit_economics_live_engine_when_op_exists(ctx):
+    pytest.importorskip("mye_engine")
+    ctx.engine = default_engine()
+    try:
+        res = await run_tool("engine_unit_economics", ctx, UE, ["engine_unit_economics"])
+    except ToolError as e:
+        if "unknown" in str(e) or "bad_input" in str(e) or "unsupported" in str(e):
+            pytest.skip("finance.unitEconomics not in this engine build")
+        raise
+    assert res["currency"] == "USD"
 
 
 def test_tool_specs_neutral():
@@ -149,7 +247,7 @@ async def test_engine_runs_in_thread(ctx):
         return orig(op, payload)
 
     ctx.engine.call = spy
-    await run_tool("engine_finance", ctx, {"inputs": {}}, ["engine_finance"])
+    await run_tool("engine_unit_economics", ctx, UE, ["engine_unit_economics"])
     assert seen and seen[0] is not threading.main_thread()
 
 
