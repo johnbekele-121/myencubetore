@@ -304,3 +304,7 @@ a.mye-btn, a.mye-btn:hover { text-decoration: none; }
 .mye-banner[data-tone="danger"] .mye-banner-icon { color: var(--crit); }
 .mye-banner[data-tone="success"] { background: var(--good-bg); border-color: var(--good); }
 .mye-banner[data-tone="success"] .mye-banner-icon { color: var(--good); }
+@media (max-width: 639px) {
+  .mye-table[data-stack="true"] tbody tr:has(> td[data-select]) { position: relative; padding-right: calc(var(--space-3) + 48px); }
+  .mye-table[data-stack="true"] tbody td[data-select] { position: absolute; top: var(--space-1); right: var(--space-2); width: auto; padding: 0; }
+}
