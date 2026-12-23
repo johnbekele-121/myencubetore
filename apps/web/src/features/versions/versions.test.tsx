@@ -29,25 +29,52 @@ function setup(routes: Record<string, object | (() => Response)>) {
 }
 
 describe("Versions", () => {
-  it("lists versions with overall before to after and shows the diff", async () => {
+  it("lists versions in a table with author, summary and overall, and shows the diff", async () => {
     const user = userEvent.setup();
     const f = setup({
       [`GET ${base}/versions`]: makeVersions(),
       [`GET ${base}/diff`]: makeReportDiff({ thesisChanged: true, sourcesAdded: [makeSource(7)], findingsRemoved: [{ id: "finding:cfo:0", persona: "cfo", text: "Removed example finding.", grounding: { kind: "estimate", method: "m" } }] }),
     });
-    const list = await screen.findByRole("list", { name: "Versions" });
-    expect(list).toHaveTextContent("6.1 → 6.3");
-    expect(list).toHaveTextContent("n/a → 6.1");
-    expect(list).toHaveTextContent("founder:local");
+    const table = await screen.findByRole("region", { name: "Versions" });
+    expect(table).toHaveTextContent("You");
+    expect(table).toHaveTextContent("System");
+    expect(table).toHaveTextContent("6.3");
+    expect(table).toHaveTextContent("6.1");
+    expect(table).not.toHaveTextContent("founder:local");
+    expect(screen.getByRole("heading", { level: 1, name: "Versions" })).toBeInTheDocument();
     await user.click(document.querySelector('[data-anchor="btn:show-change"]') as HTMLElement);
-    expect(await screen.findByText("Findings added (1)")).toBeInTheDocument();
-    expect(screen.getByText("Findings removed (1)")).toBeInTheDocument();
-    expect(screen.getByText(/Regulatory risk: 4\.5 → 4\.8/)).toBeInTheDocument();
-    expect(screen.getByText("Thesis changed.")).toBeInTheDocument();
-    expect(screen.getByText("Sources added (1)")).toBeInTheDocument();
+    expect(await screen.findByText("Scores changed (1)")).toBeInTheDocument();
+    expect(screen.getByText("Regulatory risk")).toBeInTheDocument();
+    expect(screen.getByText("Removed")).toBeInTheDocument();
+    expect(screen.getByText("Removed example finding.")).toBeInTheDocument();
+    expect(screen.getByText(/Thesis changed/)).toBeInTheDocument();
+    expect(screen.getByText("Example source 7")).toBeInTheDocument();
     const call = f.calls.find((c) => c.url.includes("/diff"));
     expect(call?.url).toContain("from=1");
     expect(call?.url).toContain("to=2");
+  });
+
+  it("compares the two rows that are ticked", async () => {
+    const user = userEvent.setup();
+    const v = makeVersions();
+    const three = [...v, { ...(v[1] as (typeof v)[number]), version: 3 }];
+    const f = setup({ [`GET ${base}/versions`]: three, [`GET ${base}/diff`]: makeReportDiff({ from: 1, to: 3 }) });
+    await screen.findByRole("region", { name: "Versions" });
+    await user.click(screen.getByLabelText("Select version 2 to compare")); // untick 2
+    await user.click(screen.getByLabelText("Select version 1 to compare"));
+    await user.click(screen.getByRole("button", { name: "Show change" }));
+    await screen.findByLabelText(/Changes from version/);
+    const call = f.calls.find((c) => c.url.includes("/diff"));
+    expect(call?.url).toContain("from=1");
+    expect(call?.url).toContain("to=3");
+  });
+
+  it("disables compare unless two versions are ticked", async () => {
+    const user = userEvent.setup();
+    setup({ [`GET ${base}/versions`]: makeVersions() });
+    await screen.findByRole("region", { name: "Versions" });
+    await user.click(screen.getByLabelText("Select version 1 to compare"));
+    expect(screen.getByRole("button", { name: "Show change" })).toBeDisabled();
   });
 
   it("shows empty and error states", async () => {
@@ -77,9 +104,27 @@ describe("Versions", () => {
     expect(await screen.findByLabelText(/Changes from version/)).toBeInTheDocument();
     list.push({ ...last, version: last.version + 1 });
     await act(async () => invalidate(`report:${FIXTURE_IDEA_ID}:versions`));
-    await screen.findByRole("option", { name: `Version ${last.version + 1}`, selected: true });
-    expect(screen.getByLabelText("Compare to version")).toHaveValue(String(last.version + 1));
-    expect(screen.getByLabelText("Compare from version")).toHaveValue(String(last.version));
+    await screen.findByLabelText(`Select version ${last.version + 1} to compare`);
+    expect(screen.getByLabelText(`Select version ${last.version + 1} to compare`)).toBeChecked();
+    expect(screen.getByLabelText(`Select version ${last.version} to compare`)).toBeChecked();
+    expect(screen.getByLabelText("Select version 1 to compare")).not.toBeChecked();
     expect(screen.queryByLabelText(/Changes from version/)).toBeNull();
+  });
+});
+
+describe("Versions on a phone", () => {
+  it("stacks each version as a list item with the full summary", async () => {
+    const mm = (q: string) => ({ matches: true, media: q, addEventListener() {}, removeEventListener() {} }) as unknown as MediaQueryList;
+    window.matchMedia = mm as typeof window.matchMedia;
+    try {
+      setup({ [`GET ${base}/versions`]: makeVersions() });
+      const list = await screen.findByRole("list", { name: "Versions" });
+      expect(list).toHaveTextContent("Example reason: marked an assumption as passed");
+      expect(list).toHaveTextContent("You");
+      expect(screen.getByLabelText("Select version 2 to compare")).toBeChecked();
+    } finally {
+      // @ts-expect-error restore jsdom default (no matchMedia)
+      delete window.matchMedia;
+    }
   });
 });

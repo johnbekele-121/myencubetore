@@ -62,7 +62,8 @@ function setup(routes: Record<string, object | (() => unknown)>, extra?: React.R
 }
 
 describe("Q&A", () => {
-  it("groups questions by persona with status, why and rubric", async () => {
+  it("lists questions in a table with persona, dimension and status, and shows one answer box", async () => {
+    const user = userEvent.setup();
     setup({
       [`GET ${base}/questions`]: list([
         makeQuestion(),
@@ -70,16 +71,22 @@ describe("Q&A", () => {
         makeQuestion({ id: "q-3", by: "market", status: "answered", question: "Second market question?" }),
       ]),
     });
-    const market = await screen.findByRole("region", { name: "Questions from Market Analyst" });
-    expect(market).toHaveTextContent("Example question: who pays first?");
-    expect(market).toHaveTextContent("Second market question?");
-    expect(market).toHaveTextContent("Why: Example reason it matters.");
-    expect(market).toHaveTextContent("open");
-    expect(market).toHaveTextContent("answered");
-    expect(screen.getAllByRole("list", { name: "Rubric" })[0]).toHaveTextContent("Gives a number");
-    const comp = screen.getByRole("region", { name: "Questions from Compliance Counsel" });
-    expect(comp).toHaveTextContent("rejected");
-    expect(screen.getAllByRole("textbox")).toHaveLength(3);
+    const table = await screen.findByRole("region", { name: "Questions" });
+    expect(table).toHaveTextContent("Market Analyst");
+    expect(table).toHaveTextContent("Compliance Counsel");
+    expect(table).toHaveTextContent("Example question: who pays first?");
+    expect(table).toHaveTextContent("open");
+    expect(table).toHaveTextContent("answered");
+    expect(table).toHaveTextContent("rejected");
+    expect(screen.getByText(/1 open, 1 answered, 0 accepted, 1 rejected/)).toBeInTheDocument();
+    // the first open question is selected: its detail shows why and the rubric
+    const detail = screen.getByRole("region", { name: "Question detail" });
+    expect(detail).toHaveTextContent("Example reason it matters.");
+    expect(screen.getByRole("list", { name: "Rubric" })).toHaveTextContent("Gives a number");
+    expect(screen.getAllByRole("textbox")).toHaveLength(1);
+    await user.click(screen.getByRole("button", { name: "Example regulatory question?" }));
+    expect(screen.getByRole("region", { name: "Question detail" })).toHaveTextContent("Compliance Counsel");
+    expect(screen.getAllByRole("textbox")).toHaveLength(1);
   });
 
   it("shows the empty state", async () => {
@@ -108,7 +115,7 @@ describe("Q&A", () => {
     const post = f.calls.find((c) => c.method === "POST" && c.url.endsWith("/answers"));
     expect(post?.body).toEqual({ questionId: "q-1", answer: "My answer" });
     await waitFor(() => expect(f.calls.filter((c) => c.url.endsWith("/questions"))).toHaveLength(2)); // list invalidated
-    expect(screen.getByText("answered")).toBeInTheDocument();
+    expect(screen.getAllByText("answered").length).toBeGreaterThan(0);
   });
 
   it("invalidates report queries when a version is returned", async () => {
