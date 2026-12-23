@@ -2,8 +2,9 @@
 // the wasm-bindgen glue and the .wasm file are separate chunks/assets, fetched on first use only.
 // The client never computes scores itself: this calls the engine and returns what it says.
 import type { Dimension } from "@mye/contracts";
+import type { OverallOutput } from "../../lib/verdict";
 
-export interface OverallPreview {
+export interface OverallPreview extends Partial<Pick<OverallOutput, "verdict" | "assessed" | "total">> {
   overall: number;
   passesGate: boolean;
 }
@@ -32,8 +33,9 @@ function load(): Promise<Glue> {
 export async function previewOverall(input: { dimensions: Dimension[]; gate?: number }): Promise<OverallPreview> {
   const glue = await load();
   const env = JSON.parse(glue.dispatch(JSON.stringify({ op: "score.overall", input: { dimensions: input.dimensions, ...(input.gate !== undefined ? { gate: input.gate } : {}) } }))) as
-    | { ok: true; output: { overall: number; verdict: string } }
+    | { ok: true; output: OverallOutput }
     | { ok: false; error: { code: string; message: string } };
   if (!env.ok) throw new Error(env.error.message);
-  return { overall: env.output.overall, passesGate: env.output.verdict === "go" };
+  const { overall, verdict, assessed, total } = env.output;
+  return { overall, verdict, assessed, total, passesGate: verdict === "go" };
 }

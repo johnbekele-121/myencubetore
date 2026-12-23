@@ -310,4 +310,44 @@ describe("Report", () => {
       expect(screen.getByRole("button", { name: "Export PDF" })).toBeEnabled();
     });
   });
+
+  describe("assessed dimensions", () => {
+    const partial = () => {
+      const r = makeReport();
+      return makeReport({ dimensions: r.dimensions.map((d, i) => (i < 2 ? { ...d, assessed: false } : { ...d, assessed: true })) });
+    };
+
+    it("shows Not assessed without a score bar and a based-on caption", async () => {
+      previewOverall.mockResolvedValue({ overall: 6.3, passesGate: true, verdict: "go", assessed: 4, total: 6 });
+      const r = partial();
+      setup({ report: r });
+      await screen.findByText("Passes the gate");
+      const row = document.querySelector('[data-anchor="dim:market"]') as HTMLElement;
+      expect(row).toHaveTextContent("Not assessed");
+      expect(within(row).queryByRole("meter")).toBeNull();
+      expect(within(row).queryByLabelText(/score$/)).toBeNull();
+      const kpi = document.querySelector('[data-anchor="kpi:overall"]') as HTMLElement;
+      expect(kpi).toHaveTextContent("6.3 / 10");
+      expect(kpi).toHaveTextContent("Based on 4 of 6 dimensions");
+    });
+
+    it("labels the incomplete verdict, explains it and blocks approval", async () => {
+      previewOverall.mockResolvedValue({ overall: 6.3, passesGate: false, verdict: "incomplete", assessed: 2, total: 6 });
+      setup({ report: partial() });
+      const v = await screen.findByText("Incomplete");
+      expect(v.closest("[data-tone]")).toHaveAttribute("data-tone", "warn");
+      expect(screen.queryByText("Passes the gate")).toBeNull();
+      expect(screen.getByText("Too few dimensions were assessed for a verdict. Re-run due diligence.")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /Approve/ })).toBeDisabled();
+    });
+
+    it("leaves legacy reports unchanged", async () => {
+      setup();
+      await screen.findByText("Passes the gate");
+      expect(screen.queryByText("Not assessed")).toBeNull();
+      const kpi = document.querySelector('[data-anchor="kpi:overall"]') as HTMLElement;
+      expect(kpi).not.toHaveTextContent("/ 10");
+      expect(kpi).not.toHaveTextContent("Based on");
+    });
+  });
 });
