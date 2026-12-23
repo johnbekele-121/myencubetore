@@ -8,12 +8,13 @@ import { EngineError, type EngineClient } from "./engine.js";
 import { groundingViolations } from "./grounding.js";
 import { isInternal, LOCAL_USER_ID } from "./auth.js";
 import { founderViolations, ownershipViolations } from "./ownership.js";
+import { buildReportPdf, ideaTitle, slugify } from "./pdf/report-pdf.js";
 import { MAX_ANSWER_ATTEMPTS, type QaRepo } from "./qa-repo.js";
 import { sanitizeEvaluatorPatch } from "./qa-rules.js";
 import { ConflictError, type Repo } from "./repo.js";
 import { registerStageRoutes, type StageGenerator } from "./stages.js";
 import type { StageRepo } from "./stage-repo.js";
-import type { Idea } from "./types.js";
+import { DEFAULT_GATE, type Idea } from "./types.js";
 import { checkAnswerRequest, checkPatch, checkReport } from "./validate.js";
 
 export interface ApiDeps {
@@ -127,6 +128,29 @@ export function createApp(deps: ApiDeps) {
     const stored = Number.isInteger(v) && v > 0 ? await deps.repo.getVersion(idea.id, v) : null;
     if (!stored) throw new HTTPException(404, { message: `version ${raw} not found` });
     return c.json(stored);
+  });
+
+  /** Full due-diligence report as a PDF, built from the stored version. No model call. */
+  app.get("/ideas/:id/report.pdf", async (c) => {
+    const idea = await ideaOr404(c.get("userId"), c.req.param("id"));
+    const rawVersion = c.req.query("version");
+    const v = rawVersion === undefined ? idea.currentVersion : /^\d{1,9}$/.test(rawVersion) ? Number(rawVersion) : 0;
+    const stored = v > 0 ? await deps.repo.getVersion(idea.id, v) : null;
+    if (!stored) throw new HTTPException(404, { message: rawVersion === undefined ? "no report yet" : `version ${rawVersion} not found` });
+    const o = await engineOr502(() => deps.engine.overall(stored.report), true);
+    const data = await buildReportPdf({
+      ideaId: idea.id,
+      raw: idea.raw,
+      report: stored.report,
+      overall: o.overall,
+      passesGate: o.passesGate,
+      gate: stored.report.gate ?? DEFAULT_GATE,
+      questions: deps.qa?.listQuestions(idea.id) ?? [],
+    });
+    const name = `${slugify(ideaTitle(idea.raw))}-report-v${stored.report.version}.pdf`;
+    return new Response(data, {
+      headers: { "content-type": "application/pdf", "content-disposition": `attachment; filename="${name}"`, "x-content-type-options": "nosniff", "cache-control": "no-store" },
+    });
   });
 
   app.get("/reports/:ideaId/diff", async (c) => {
