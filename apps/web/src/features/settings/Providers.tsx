@@ -136,6 +136,7 @@ export function Providers({ api, providers }: { api: Api; providers: Provider[] 
       actions={<Button variant="primary" size="sm" onClick={() => setDialog({})}>Add provider</Button>}
     >
       <Table
+        stack
         label="Provider list"
         columns={columns}
         rows={providers}

@@ -32,5 +32,5 @@
 /* Edit mode */
 .st-row { display: grid; gap: var(--space-3); grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); align-items: start; padding: var(--space-3) 0; border-top: 1px solid var(--border); }
 .st-row > .mye-btn { justify-self: start; align-self: end; }
-.st-savebar { position: sticky; bottom: 0; z-index: var(--z-sticky); display: grid; gap: var(--space-2); padding: var(--space-3) 0; margin-top: calc(var(--space-3) * -1); background: var(--canvas); border-top: 1px solid var(--border-strong); }
+.st-savebar { position: sticky; bottom: 0; z-index: var(--z-sticky); display: grid; gap: var(--space-2); padding: var(--space-3) 0; margin-top: var(--space-3); background: var(--canvas); border-top: 1px solid var(--border-strong); }
 .st-doc .mye-table { min-width: 34rem; }

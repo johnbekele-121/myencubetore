@@ -92,9 +92,14 @@ export default function WorkspacePage() {
       header: "Idea",
       rowHeader: true,
       cell: (idea) => (
-        <button type="button" className="ws-open" data-open disabled={opening} onClick={() => void open(idea)}>
-          {idea.raw.split("\n")[0]}
-        </button>
+        <>
+          <button type="button" className="ws-open" data-open disabled={opening} onClick={() => void open(idea)}>
+            {idea.raw.split("\n")[0]}
+          </button>
+          <span className="ws-meta">
+            {idea.currentVersion > 0 ? `v${idea.currentVersion}` : "No report"} · <UpdatedCell idea={idea} />
+          </span>
+        </>
       ),
     },
     { id: "stage", header: "Stage", width: "10rem", cell: (idea) => <StatusDot tone={STAGE_TONE[idea.stage] ?? "neutral"}>{STAGE_LABEL[idea.stage] ?? idea.stage}</StatusDot> },
@@ -104,10 +109,10 @@ export default function WorkspacePage() {
   ];
 
   // The whole row opens the idea; the title button stays the keyboard and screen reader target.
-  const onRowClick = (ev: MouseEvent<HTMLDivElement>) => {
+  const onRowClick = (ev: MouseEvent<HTMLTableRowElement>) => {
     const t = ev.target as HTMLElement;
     if (t.closest("button, a")) return;
-    t.closest("tr")?.querySelector<HTMLButtonElement>("button[data-open]")?.click();
+    ev.currentTarget.querySelector<HTMLButtonElement>("button[data-open]")?.click();
   };
 
   return (
@@ -141,8 +146,8 @@ export default function WorkspacePage() {
           }
         />
       ) : sorted ? (
-        <div className="ws-table" onClick={onRowClick}>
-          <Table label="Ideas" columns={columns} rows={sorted} rowKey={(i) => i.id} />
+        <div className="ws-table">
+          <Table label="Ideas" columns={columns} rows={sorted} rowKey={(i) => i.id} stack rowProps={() => ({ onClick: onRowClick })} />
         </div>
       ) : null}
     </section>

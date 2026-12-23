@@ -13,6 +13,7 @@ vi.mock("../../api/client", async (orig) => {
   return { ...m, api: m.createApi({ fetch: (...a: Parameters<typeof fetch>) => fetchRef.current(...a) }) };
 });
 
+import { invalidatePrefix } from "../../state/useQuery";
 import { json, mockFetch } from "../../test/mockFetch";
 import { FIXTURE_IDEA_ID, makeIdea, makeReport, makeSource, makeStoredVersion } from "../../test/fixtures";
 import ReportPage from "./index";
@@ -74,7 +75,7 @@ describe("Report", () => {
     expect(document.querySelector('[data-anchor="finding:founder:0"]')).toHaveTextContent("From your profile");
     expect(document.querySelector('[data-anchor="finding:founder:0"]')).not.toHaveTextContent("node-example-1");
     expect(document.querySelector('[data-anchor="finding:cfo:0"]')).toHaveTextContent("Example back-of-envelope method");
-    await user.click(within(cited).getByRole("button", { name: "Open source 1" }));
+    await user.click(within(cited).getByRole("button", { name: "Source 1" }));
     await waitFor(() => expect(document.querySelector('[data-anchor="source:1"]')).toBeInTheDocument());
   });
 
@@ -166,7 +167,7 @@ describe("Report", () => {
     await screen.findByText("Passes the gate");
     await user.click(screen.getByRole("button", { name: "Edit score for Market size" }));
     previewOverall.mockResolvedValue({ overall: 6.9, passesGate: true });
-    const input = screen.getByLabelText("New score for Market size");
+    const input = screen.getByLabelText("New score (0 to 10)");
     await user.clear(input);
     await user.type(input, "9");
     expect(await screen.findByTestId("preview-overall")).toHaveTextContent("Preview: 6.9");
@@ -191,6 +192,50 @@ describe("Report", () => {
     await user.click(screen.getByRole("button", { name: "Edit score for Market size" }));
     await user.click(screen.getByRole("button", { name: "Save" }));
     expect(await screen.findByText(/Report changed, reload/)).toBeInTheDocument();
+  });
+
+  it("keeps the base version from when the editor opened and flags a newer report", async () => {
+    const user = userEvent.setup();
+    let latest = makeStoredVersion({ report: makeReport() });
+    const f = setup({
+      routes: {
+        [`GET ${base}/versions/latest`]: () => latest,
+        [`POST ${base}/patches`]: { version: 4, overallBefore: 6.3, overallAfter: 6.9, changed: ["market"] },
+      } as never,
+    });
+    await screen.findByText("Passes the gate");
+    await user.click(screen.getByRole("button", { name: "Edit score for Market size" }));
+    const input = screen.getByLabelText("New score (0 to 10)");
+    await user.clear(input);
+    await user.type(input, "9");
+    const next = makeReport();
+    latest = makeStoredVersion({ report: { ...next, version: next.version + 1 } });
+    invalidatePrefix(`report:${FIXTURE_IDEA_ID}:`);
+    expect(await screen.findByText(/The report changed to version 3 while you were editing/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(f.calls.some((c) => c.url.endsWith("/patches"))).toBe(true));
+    expect(f.calls.find((c) => c.url.endsWith("/patches"))?.body).toMatchObject({ baseVersion: 2 });
+  });
+
+  it("reloads the values onto the new version on request", async () => {
+    const user = userEvent.setup();
+    let latest = makeStoredVersion({ report: makeReport() });
+    const f = setup({
+      routes: {
+        [`GET ${base}/versions/latest`]: () => latest,
+        [`POST ${base}/patches`]: { version: 4, overallBefore: 6.3, overallAfter: 6.9, changed: ["market"] },
+      } as never,
+    });
+    await screen.findByText("Passes the gate");
+    await user.click(screen.getByRole("button", { name: "Edit score for Market size" }));
+    const next = makeReport();
+    latest = makeStoredVersion({ report: { ...next, version: next.version + 1 } });
+    invalidatePrefix(`report:${FIXTURE_IDEA_ID}:`);
+    await user.click(await screen.findByRole("button", { name: "Reload values" }));
+    expect(screen.queryByText(/while you were editing/)).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(f.calls.some((c) => c.url.endsWith("/patches"))).toBe(true));
+    expect(f.calls.find((c) => c.url.endsWith("/patches"))?.body).toMatchObject({ baseVersion: 3 });
   });
 
   it("shows an empty state for 404 and an error state with retry", async () => {

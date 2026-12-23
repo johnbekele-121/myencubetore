@@ -27,7 +27,7 @@ export function GroundingView({ finding, onOpenSource }: { finding: Finding; onO
         <Badge>cited</Badge>{" "}
         {g.sourceIds.map((id) =>
           onOpenSource ? (
-            <button key={id} type="button" className="rp-link" onClick={() => onOpenSource(id)} aria-label={`Open source ${id}`}>
+            <button key={id} type="button" className="rp-link" onClick={() => onOpenSource(id)}>
               [source {id}]
             </button>
           ) : (

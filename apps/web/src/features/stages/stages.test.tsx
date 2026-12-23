@@ -1,6 +1,6 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { Link, MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ANCHOR_RE, type BuildPlan, type PrototypeSpec, type StageState } from "@mye/contracts";
 
@@ -420,5 +420,64 @@ describe("anchors", () => {
       expect(`btn:${id}`).toMatch(ANCHOR_RE);
       expect(anchorWrites(`btn:${id}`, "click")).toBe(!id.startsWith("edit-"));
     }
+  });
+});
+
+describe("unsaved changes guard", () => {
+  function setupEditor(path: "prototype" | "plan") {
+    const f = mockFetch({
+      [`GET ${base}/stage`]: state({ stage: path }),
+      [`GET ${base}/prototype`]: spec(),
+      [`GET ${base}/plan`]: plan(),
+    } as never);
+    fetchRef.current = f;
+    render(
+      <MemoryRouter initialEntries={[`/ideas/${FIXTURE_IDEA_ID}/${path}`]}>
+        <Link to="/settings">Go to settings</Link>
+        <Routes>
+          <Route path="ideas/:ideaId/prototype" element={<Prototype />} />
+          <Route path="ideas/:ideaId/plan" element={<Plan />} />
+          <Route path="settings" element={<p>settings page</p>} />
+        </Routes>
+      </MemoryRouter>,
+    );
+  }
+
+  it("asks before leaving the prototype editor with edits, and Keep editing stays", async () => {
+    const user = userEvent.setup();
+    setupEditor("prototype");
+    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.type(screen.getByLabelText("Summary"), " more");
+    await user.click(screen.getByRole("link", { name: "Go to settings" }));
+    expect(await screen.findByRole("dialog")).toHaveTextContent("Discard changes?");
+    await user.click(screen.getByRole("button", { name: "Keep editing" }));
+    expect(screen.queryByText("settings page")).not.toBeInTheDocument();
+    expect(screen.getByRole("form", { name: "Edit prototype" })).toBeInTheDocument();
+    await user.click(screen.getByRole("link", { name: "Go to settings" }));
+    await user.click(await screen.findByRole("button", { name: "Discard changes" }));
+    expect(await screen.findByText("settings page")).toBeInTheDocument();
+  });
+
+  it("guards the plan editor too, and does not interfere when nothing changed", async () => {
+    const user = userEvent.setup();
+    setupEditor("plan");
+    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    await user.click(screen.getByRole("link", { name: "Go to settings" }));
+    expect(await screen.findByText("settings page")).toBeInTheDocument(); // pristine: no dialog
+  });
+
+  it("asks in the plan editor once it is dirty and warns on reload", async () => {
+    const user = userEvent.setup();
+    setupEditor("plan");
+    await user.click(await screen.findByRole("button", { name: "Edit" }));
+    const ev = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(ev);
+    expect(ev.defaultPrevented).toBe(false);
+    await user.type(within(screen.getByRole("group", { name: "Phase 1" })).getByLabelText("Name"), "x");
+    const dirty = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(dirty);
+    expect(dirty.defaultPrevented).toBe(true);
+    await user.click(screen.getByRole("link", { name: "Go to settings" }));
+    expect(await screen.findByRole("dialog")).toHaveTextContent("Discard changes?");
   });
 });

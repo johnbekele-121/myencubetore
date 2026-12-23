@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { ChatMessage, ChatMode } from "@mye/contracts";
+import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
+import type { ChatMode } from "@mye/contracts";
 import { Button, Icon, Kbd, Menu, SegmentedControl, Select, Spinner, StatusDot, Textarea } from "@mye/ui";
 import { api, ApiError, type PersonaCard } from "../../api/client";
 import { anchorProps, useAnchor } from "../../anchors";
@@ -7,23 +7,15 @@ import { personaList, useRun } from "../../state/runStore";
 import { useDraft } from "../../state/useDraft";
 import { useIdeas } from "../../state/ideas";
 import { invalidate, useQuery } from "../../state/useQuery";
+import { useLatest } from "../../state/useLatest";
 import { useUrlParam } from "../../state/useUrlState";
-import { clearTurn, loadSessions, loadTurn, saveSessions, saveTurn, type StoredTurn } from "./persist";
+import { chatReducer, initChatState } from "./chatState";
+import { clearTurn, saveSessions, saveTurn } from "./persist";
 import { ConfirmCard, CursorOverlay, useAgentCursor } from "./cursor/useAgentCursor";
 import type { ExecutorHooks } from "./cursor/executor";
 import { buildTurnRequest, MAX_MESSAGE_CHARS, MODES, PROMPTS } from "./request";
 import { LiveAgent, SavedMessage, Suggestions, UserBubble } from "./Transcript";
 import "./chat.css";
-
-interface Turn {
-  turnId: string;
-  sessionId: string;
-  scope: string;
-  mode: ChatMode;
-  sent: string;
-  /** Saved messages were reloaded after the run ended: the live view gives way to them. */
-  settled: boolean;
-}
 
 export interface ChatPanelProps {
   ideaId: string | undefined;
@@ -85,16 +77,8 @@ export function ChatPanel({ ideaId, onClose, open = true, onRequestOpen, executo
   const routeScope = scopeOf(ideaId);
   // session pointer per idea: sessionStorage + ?session= (the URL wins on load), so a refresh reattaches to the conversation
   const [sessionParam, setSessionParam] = useUrlParam("session", "", { replace: true });
-  const [sessions, setSessions] = useState<Record<string, string>>(() => {
-    const stored = loadSessions();
-    return sessionParam ? { ...stored, [routeScope]: sessionParam } : stored;
-  });
-  // a turn that was running when the page went away: shown as interrupted (the server may have finished it)
-  const [interrupted, setInterrupted] = useState<StoredTurn | null>(() => {
-    const t = loadTurn();
-    return t && t.scope === routeScope ? t : null;
-  });
-  const [turn, setTurn] = useState<Turn | null>(null);
+  const [state, dispatch] = useReducer(chatReducer, { sessionParam, routeScope }, initChatState);
+  const { sessions, interrupted, turn, messages, loadError, announcement } = state;
   const [mode, setMode] = useState<ChatMode>("chat");
   const [persona, setPersona] = useState("");
   const [multi, setMulti] = useState<string[]>([]);
@@ -102,8 +86,6 @@ export function ChatPanel({ ideaId, onClose, open = true, onRequestOpen, executo
   const [posting, setPosting] = useState(false);
   const [sendError, setSendError] = useState<string | undefined>();
   const [cancelError, setCancelError] = useState<string | undefined>();
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [loadError, setLoadError] = useState<string | undefined>();
 
   const run = useRun(turn?.turnId);
   const active = turn !== null && (run.phase === "connecting" || run.phase === "running");
@@ -122,21 +104,18 @@ export function ChatPanel({ ideaId, onClose, open = true, onRequestOpen, executo
   }, [sessions]);
   const synced = useRef<{ scope: string; value: string }>({ scope: routeScope, value: sessionParam });
   const mine = sessions[routeScope] ?? "";
+  const latest = useLatest({ active, turn, cursor, setSessionParam });
   useEffect(() => {
     if (synced.current.scope !== routeScope) synced.current = { scope: routeScope, value: sessionParam };
     if (sessionParam !== synced.current.value) {
       // the URL changed (back/forward, pasted link)
       synced.current.value = sessionParam;
-      if (!active)
-        setSessions((s) => {
-          const { [routeScope]: _drop, ...rest } = s;
-          return sessionParam ? { ...rest, [routeScope]: sessionParam } : rest;
-        });
+      if (!latest.current.active) dispatch({ type: "url-session", scope: routeScope, param: sessionParam });
     } else if (mine !== synced.current.value) {
       synced.current.value = mine;
-      setSessionParam(mine);
+      latest.current.setSessionParam(mine);
     }
-  }, [sessionParam, mine, routeScope]); // eslint-disable-line react-hooks/exhaustive-deps -- `active` and the setter are read at the moment the URL or pointer changes, not as triggers
+  }, [sessionParam, mine, routeScope, latest]);
 
   const personas = useQuery<PersonaCard[]>("personas", (signal) => api.personas.list({ signal }));
   const cards = personas.data ?? [];
@@ -145,24 +124,23 @@ export function ChatPanel({ ideaId, onClose, open = true, onRequestOpen, executo
   /* ---- saved messages ---- */
   const loadSeq = useRef(0);
   const loadedId = useRef<string | undefined>(undefined);
-  const loadSession = useCallback(async (id: string | undefined): Promise<boolean> => {
+  const loadSession = useCallback(async (id: string | undefined, settleTurnId?: string): Promise<boolean> => {
     const seq = ++loadSeq.current;
     // forget what was shown: a failed or emptied load must not make a later pick of the same session look "already loaded"
     loadedId.current = undefined;
     if (!id) {
-      setMessages([]);
-      setLoadError(undefined);
+      dispatch({ type: "messages-cleared" });
       return true;
     }
     try {
       const s = await api.chat.session(id);
       if (seq !== loadSeq.current) return false;
       loadedId.current = id;
-      setMessages(s.messages);
-      setLoadError(undefined);
+      // when a turn just ended, the saved messages and the end of the live view land in one event, so both are never on screen together
+      dispatch(settleTurnId ? { type: "turn-reloaded", turnId: settleTurnId, messages: s.messages } : { type: "messages-loaded", messages: s.messages });
       return true;
     } catch (e) {
-      if (seq === loadSeq.current) setLoadError(e instanceof ApiError ? e.error : "Could not load the conversation");
+      if (seq === loadSeq.current) dispatch({ type: "load-failed", error: e instanceof ApiError ? e.error : "Could not load the conversation" });
       return false;
     }
   }, []);
@@ -182,14 +160,7 @@ export function ChatPanel({ ideaId, onClose, open = true, onRequestOpen, executo
   useEffect(() => {
     if (!turnId || !turnSession || !terminal) return;
     clearTurn(turnId);
-    let live = true;
-    void loadSession(turnSession).then((ok) => {
-      if (!live) return;
-      if (ok) setTurn((t) => (t && t.turnId === turnId ? { ...t, settled: true } : t));
-    });
-    return () => {
-      live = false;
-    };
+    void loadSession(turnSession, turnId);
   }, [turnId, turnSession, terminal, loadSession]);
 
   // navigator steps run once the turn is done (steps arrive over SSE, reordered by seq)
@@ -212,16 +183,17 @@ export function ChatPanel({ ideaId, onClose, open = true, onRequestOpen, executo
   useEffect(() => {
     if (prevScope.current === routeScope) return;
     prevScope.current = routeScope;
-    if (cursor.running) {
+    const { cursor: c, turn: t } = latest.current;
+    if (c.running) {
       // the navigator moving around (e.g. to the workspace) is part of its plan; landing on another idea is not
-      if (routeScope !== "" && routeScope !== turn?.scope) cursor.stop();
+      if (routeScope !== "" && routeScope !== t?.scope) c.stop();
       return;
     }
-    if (turn?.settled) {
-      setTurn(null);
-      cursor.clear();
+    if (t?.settled) {
+      dispatch({ type: "scope-changed" });
+      c.clear();
     }
-  }, [routeScope]); // eslint-disable-line react-hooks/exhaustive-deps -- reacts to the route only; reads the current turn and cursor at that moment
+  }, [routeScope, latest]);
 
   /* ---- actions ---- */
   const send = async () => {
@@ -234,10 +206,8 @@ export function ChatPanel({ ideaId, onClose, open = true, onRequestOpen, executo
     try {
       const accepted = await api.chat.turn(buildTurnRequest({ mode, message, ideaId, sessionId: sessions[routeScope], persona, personas: multi }));
       const isNew = sessions[routeScope] !== accepted.sessionId;
-      setSessions((s) => ({ ...s, [routeScope]: accepted.sessionId }));
-      setTurn({ turnId: accepted.turnId, sessionId: accepted.sessionId, scope: routeScope, mode, sent: message, settled: false });
+      dispatch({ type: "turn-accepted", turn: { turnId: accepted.turnId, sessionId: accepted.sessionId, scope: routeScope, mode, sent: message, settled: false } });
       saveTurn({ turnId: accepted.turnId, sessionId: accepted.sessionId, scope: routeScope, sent: message });
-      setInterrupted(null);
       clearText();
       if (isNew && ideaId) invalidate(`chat:sessions:${ideaId}`);
     } catch (e) {
@@ -259,20 +229,14 @@ export function ChatPanel({ ideaId, onClose, open = true, onRequestOpen, executo
 
   const dismissInterrupted = () => {
     if (interrupted) clearTurn(interrupted.turnId);
-    setInterrupted(null);
+    dispatch({ type: "interrupted-dismissed" });
   };
 
   const pickSession = (id: string) => {
     if (active) return;
     cursor.clear();
-    setTurn(null);
-    dismissInterrupted();
-    setSessions((s) => {
-      const next = { ...s };
-      if (id) next[routeScope] = id;
-      else delete next[routeScope];
-      return next;
-    });
+    if (interrupted) clearTurn(interrupted.turnId);
+    dispatch({ type: "session-picked", scope: routeScope, id });
   };
 
   const toggleMulti = (id: string) => setMulti((m) => (m.includes(id) ? m.filter((x) => x !== id) : [...m, id]));
@@ -366,7 +330,10 @@ export function ChatPanel({ ideaId, onClose, open = true, onRequestOpen, executo
         ) : null}
       </div>
 
-      <div className="chat-log" ref={logRef} role="log" aria-live="polite" aria-label="Conversation" tabIndex={0}>
+      <div className="chat-log" ref={logRef} role="log" aria-live="off" aria-busy={active} aria-label="Conversation" tabIndex={0}>
+        <p className="sr-only" role="status" data-testid="chat-announce">
+          {announcement}
+        </p>
         {loadError ? <p className="chat-error">{loadError}</p> : null}
         <ol>
           {messages.map((m) => (

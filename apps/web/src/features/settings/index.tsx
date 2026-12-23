@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
 import type { Limits, SearchWrite, TierMap } from "@mye/contracts";
 import { Button, ConfirmDialog, ErrorState, PageHeader, Skeleton, useToast } from "@mye/ui";
 import { anchorProps } from "../../anchors";
 import { api as defaultApi, type Api, type SettingsView } from "../../api/client";
+import { useLeaveGuard } from "../../state/useLeaveGuard";
 import { invalidate, useQuery } from "../../state/useQuery";
 import "./settings.css";
 import { errorMessages } from "./errors";
@@ -200,55 +200,14 @@ export function SettingsScreen({ api, onDirtyChange = noop }: { api: Api; onDirt
 
 const noop = (): void => undefined;
 
-/** Warn before leaving with unsaved edits: tab close/reload (beforeunload) and in-app link clicks (a confirm step). */
-function useLeaveGuard(dirty: boolean) {
-  const navigate = useNavigate();
-  const [target, setTarget] = useState<string | null>(null);
-  useEffect(() => {
-    if (!dirty) return;
-    const onUnload = (e: BeforeUnloadEvent) => {
-      e.preventDefault();
-      e.returnValue = "";
-    };
-    const onClick = (e: MouseEvent) => {
-      if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
-      const a = (e.target as HTMLElement | null)?.closest?.("a[href]") as HTMLAnchorElement | null;
-      if (!a || a.target === "_blank" || a.origin !== window.location.origin) return;
-      const to = a.pathname + a.search + a.hash;
-      if (a.pathname === window.location.pathname && a.search === window.location.search) return;
-      e.preventDefault();
-      e.stopPropagation();
-      setTarget(to);
-    };
-    window.addEventListener("beforeunload", onUnload);
-    document.addEventListener("click", onClick, true);
-    return () => {
-      window.removeEventListener("beforeunload", onUnload);
-      document.removeEventListener("click", onClick, true);
-    };
-  }, [dirty]);
-  const dialog = (
-    <ConfirmDialog
-      open={target !== null}
-      title="Leave without saving?"
-      description="You have unsaved settings changes. If you leave, they are lost."
-      confirmLabel="Leave without saving"
-      cancelLabel="Stay on this page"
-      tone="danger"
-      onCancel={() => setTarget(null)}
-      onConfirm={() => {
-        const to = target;
-        setTarget(null);
-        if (to) navigate(to);
-      }}
-    />
-  );
-  return dialog;
-}
-
 export default function SettingsPage() {
   const [dirty, setDirty] = useState(false);
-  const guard = useLeaveGuard(dirty);
+  const guard = useLeaveGuard(dirty, {
+    title: "Leave without saving?",
+    description: "You have unsaved settings changes. If you leave, they are lost.",
+    confirmLabel: "Leave without saving",
+    cancelLabel: "Stay on this page",
+  });
   return (
     <section className="set" aria-label="Settings">
       <PageHeader title="Settings" description="Model providers, tiers, search and run limits for this workspace." />

@@ -3,6 +3,7 @@
 import { useEffect } from "react";
 import { subscribeRun } from "@mye/events";
 import { api } from "../api/client";
+import { pollRunStatus } from "./pollRunStatus";
 import { onReportWritten, onRunTerminal, keys } from "./invalidate";
 import { useQuery } from "./useQuery";
 
@@ -39,7 +40,13 @@ export function trackRun(ideaId: string, runId: string): void {
       api.runs.status(runId, { signal: ctl.signal }).then(
         (st) => {
           if (st.state === "done" || st.state === "error") finish();
-          else untrackRun(runId);
+          else {
+            // still queued or running but the stream is unavailable: poll with backoff, then finish
+            void pollRunStatus(runId, ctl.signal).then((end) => {
+              if (end) finish();
+              else if (!ctl.signal.aborted) untrackRun(runId);
+            });
+          }
         },
         () => untrackRun(runId),
       );
