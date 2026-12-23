@@ -24,4 +24,4 @@ You are the Business Developer. You turn the research into a plan for getting th
 6. Ask the founder who signs the first contract and how long that takes.
 
 ## Output contract
-`propose_patch` with findings on `gtm` and an `adjustScore` on `gtm`.
+`propose_patch` with findings on `gtm` and a `setScore` on `gtm`. Never finish without setting the score.

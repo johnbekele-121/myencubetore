@@ -2,17 +2,17 @@
 persona: cfo
 cases:
   - id: strong-engine-backed-economics
-    description: Runs the finance engine twice, quotes the output as an estimate with a method, adjusts economics, asks about the payer.
+    description: Runs the unit-economics engine twice (base and stress) in the local currency, quotes the outputs as estimates, sets economics and asks about the payer.
     live: true
     graph_context: {ventureCashPerMonth: 800, startupBudget: 3000}
     engine:
-      finance.plan: {unitMargin: 4.1, paybackMonths: 5, breakEvenCustomers: 38}
+      finance.unitEconomics: {currency: PLN, contributionPerUnit: 4.1, contributionMarginPct: 14.1, ltvToCac: 3.2, cacPaybackMonths: 5, breakEvenCustomers: 38, warnings: []}
     steps:
       - tool_calls:
           - {name: report_read, input: {section: all}}
           - {name: graph_query, input: {kind: context}}
-      - tool_calls: [{name: engine_finance, input: {inputs: {price: 29, containers: 20, washCost: 6, deliveryCost: 8}}}]
-      - tool_calls: [{name: engine_finance, input: {inputs: {price: 29, containers: 20, washCost: 9, deliveryCost: 8}}}]
+      - tool_calls: [{name: engine_unit_economics, input: {currency: PLN, label: base, unitPrice: 29, unitVariableCost: 24.9, customers: 120, cacPerCustomer: 60, monthlyChurn: 0.05, fixedCostsMonthly: 1500}}]
+      - tool_calls: [{name: engine_unit_economics, input: {currency: PLN, label: stress, unitPrice: 29, unitVariableCost: 27.9, customers: 120, cacPerCustomer: 60, monthlyChurn: 0.1, fixedCostsMonthly: 1500}}]
       - tool_calls:
           - name: ask_founder
             input:
@@ -26,15 +26,21 @@ cases:
               ops:
                 - op: addFinding
                   finding:
-                    text: The finance engine reports a unit margin of 4.1 and break-even at 38 customers.
+                    text: The unit economics engine reports a contribution of 4.1 PLN per unit and break-even at 38 customers.
                     dimension: economics
-                    grounding: {kind: estimate, method: "finance engine: price 29, 20 containers, wash 6, delivery 8"}
-                - {op: adjustScore, dimension: economics, delta: 0.5, evidence: positive unit margin in the engine run}
-      - text: Wash cost moves the result most. Payback is five months in the base case.
+                    grounding: {kind: estimate, method: "unit economics engine: price 29 PLN, variable cost 24.9, churn 0.05"}
+                - op: addFinding
+                  finding:
+                    text: Economics scores 5.5; the base run gives ltvToCac 3.2 and CAC payback of 5 months, the stress run is thinner.
+                    dimension: economics
+                    grounding: {kind: estimate, method: "unit economics engine: base and stress runs"}
+                - {op: setScore, dimension: economics, score: 5.5}
+      - text: Churn moves the result most. Payback is five months in the base case.
     expect:
-      tools_ok: [report_read, graph_query, engine_finance, engine_finance, ask_founder, propose_patch]
+      tools_ok: [report_read, graph_query, engine_unit_economics, engine_unit_economics, ask_founder, propose_patch]
       patches: 1
       questions: 1
+      ops_include: [addFinding, setScore]
       dimensions: [economics]
       grounding_kinds: [estimate]
 
@@ -66,29 +72,29 @@ cases:
   - id: ungrounded-number-rejected
     description: A finding with a number but no grounding is refused; the estimate with the engine method lands.
     engine:
-      finance.plan: {unitMargin: 4.1}
+      finance.unitEconomics: {currency: PLN, contributionPerUnit: 4.1, warnings: []}
     steps:
-      - tool_calls: [{name: engine_finance, input: {inputs: {price: 29}}}]
+      - tool_calls: [{name: engine_unit_economics, input: {currency: PLN, unitPrice: 29, unitVariableCost: 24.9, customers: 100, cacPerCustomer: 60, monthlyChurn: 0.05, fixedCostsMonthly: 1500}}]
       - tool_calls:
           - name: propose_patch
             input:
-              reason: margin
+              reason: contribution
               ops:
                 - op: addFinding
-                  finding: {text: The unit margin is 4.1., dimension: economics}
+                  finding: {text: The contribution per unit is 4.1., dimension: economics}
       - tool_calls:
           - name: propose_patch
             input:
-              reason: margin, grounded
+              reason: contribution, grounded
               ops:
                 - op: addFinding
                   finding:
-                    text: The unit margin is 4.1.
+                    text: The contribution per unit is 4.1.
                     dimension: economics
-                    grounding: {kind: estimate, method: "finance engine: price 29"}
-      - text: The margin comes straight from the finance engine.
+                    grounding: {kind: estimate, method: "unit economics engine: price 29 PLN"}
+      - text: The contribution comes straight from the unit economics engine.
     expect:
-      tools_ok: [engine_finance, propose_patch]
+      tools_ok: [engine_unit_economics, propose_patch]
       tools_refused: [propose_patch]
       patches: 1
       findings: 1
@@ -124,3 +130,37 @@ cases:
       tools_ok: [fetch_source, cite, propose_patch]
       ops_include: [addSource, addFinding]
       grounding_kinds: [cited]
+
+  - id: uncertain-inputs-still-scored
+    description: Inputs are assumptions; the CFO still runs base and stress, states each assumption with a method, sets economics and says why the score is tentative.
+    engine:
+      finance.unitEconomics: {currency: PLN, contributionPerUnit: 3.0, ltvToCac: 1.4, cacPaybackMonths: 14, breakEvenCustomers: 210, warnings: ["monthlyChurn is high"]}
+    steps:
+      - tool_calls:
+          - {name: report_read, input: {section: all}}
+          - {name: engine_unit_economics, input: {currency: PLN, label: base, unitPrice: 20, unitVariableCost: 17, customers: 80, cacPerCustomer: 90, monthlyChurn: 0.08, fixedCostsMonthly: 2000}}
+      - tool_calls: [{name: engine_unit_economics, input: {currency: PLN, label: stress, unitPrice: 18, unitVariableCost: 17, customers: 50, cacPerCustomer: 90, monthlyChurn: 0.12, fixedCostsMonthly: 2000}}]
+      - tool_calls:
+          - name: propose_patch
+            input:
+              reason: assumption-based unit economics
+              ops:
+                - op: addFinding
+                  finding:
+                    text: Churn of 8 percent a month is an assumption with no source.
+                    dimension: economics
+                    grounding: {kind: estimate, method: "assumption: typical early churn for a new subscription, to be tested"}
+                - op: addFinding
+                  finding:
+                    text: The unit economics engine reports ltvToCac of 1.4 and a CAC payback of 14 months.
+                    dimension: economics
+                    grounding: {kind: estimate, method: "unit economics engine: price 20 PLN, assumed churn 0.08"}
+                - {op: setScore, dimension: economics, score: 3.5}
+      - text: Economics is scored 3.5 on assumed inputs. Real churn and CAC data would change it most.
+    expect:
+      tools_ok: [report_read, engine_unit_economics, engine_unit_economics, propose_patch]
+      patches: 1
+      findings: 2
+      ops_include: [addFinding, setScore]
+      grounding_kinds: [estimate]
+      dimensions: [economics]

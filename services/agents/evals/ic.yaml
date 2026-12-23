@@ -99,3 +99,36 @@ cases:
       tools_ok: [propose_patch]
       patches: 1
       dimensions: []
+
+  - id: incomplete-verdict-not-no-go
+    description: The engine reports an incomplete verdict; the IC lists the unassessed dimensions, says the result is incomplete rather than a No-go, and recommends a re-run.
+    dossiers:
+      market: "About 4,200 small offices."
+    engine:
+      score.overall: {overall: 5.8, verdict: incomplete, assessed: 6, total: 9}
+    steps:
+      - tool_calls:
+          - {name: report_read, input: {section: all}}
+          - {name: engine_score, input: {op: overall}}
+      - tool_calls:
+          - name: propose_patch
+            input:
+              reason: incomplete assessment
+              ops:
+                - op: addFinding
+                  finding:
+                    text: "Incomplete: 6 of 9 dimensions assessed. Economics, regulatory and gtm were not assessed; this is not a No-go."
+                    grounding: {kind: estimate, method: committee synthesis of dossiers}
+                - op: addFinding
+                  finding:
+                    text: "Next step: re-run the economics, regulatory and gtm personas, then request the committee verdict again."
+                    grounding: {kind: estimate, method: committee synthesis of dossiers}
+      - text: The result is incomplete, not a No-go. Three dimensions were not assessed; re-run them and ask the committee again.
+    expect:
+      tools_ok: [report_read, engine_score, propose_patch]
+      patches: 1
+      findings: 2
+      ops_exclude: [setScore, adjustScore]
+      grounding_kinds: [estimate]
+      dimensions: []
+      dossier_contains: ["incomplete"]

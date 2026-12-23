@@ -150,3 +150,53 @@ cases:
       tools_ok: [fetch_source]
       tools_refused: [cite, cite]
       patches: 0
+
+  - id: early-filing-with-score
+    description: After a snippet-only search and one fetch, files early with a cited finding and a setScore on market, then refines with a second patch.
+    search:
+      offices: [{title: Registered offices by size, url: "https://stats.example.org/offices", snippet: "4,200 offices with fewer than fifty employees."}]
+    pages:
+      "https://stats.example.org/offices":
+        title: Registered offices by size
+        text: "In 2024 the city registry listed 4,200 offices with fewer than fifty employees."
+    steps:
+      - tool_calls:
+          - {name: report_read, input: {section: all}}
+          - {name: web_search, input: {query: registered offices by size}}
+      - tool_calls: [{name: fetch_source, input: {url: "https://stats.example.org/offices"}}]
+      - tool_calls:
+          - name: cite
+            input:
+              url: https://stats.example.org/offices
+              title: Registered offices by size
+              publisher: City registry
+              kind: government-data
+              quote: 4,200 offices with fewer than fifty employees
+      - tool_calls:
+          - name: propose_patch
+            input:
+              reason: first filing
+              ops:
+                - op: addFinding
+                  finding:
+                    text: The city registry lists 4,200 offices with fewer than fifty employees.
+                    dimension: market
+                    grounding: {kind: cited, sourceIds: [1]}
+                - {op: setScore, dimension: market, score: 5.5}
+      - tool_calls:
+          - name: propose_patch
+            input:
+              reason: refinement
+              ops:
+                - op: addFinding
+                  finding:
+                    text: About one office in ten is a plausible early customer.
+                    dimension: market
+                    grounding: {kind: estimate, method: "serviceable fraction from comparable subscription services"}
+      - text: Filed early with a score, then added the serviceable fraction.
+    expect:
+      tools_ok: [report_read, web_search, fetch_source, cite, propose_patch, propose_patch]
+      patches: 2
+      ops_include: [addSource, addFinding, setScore]
+      grounding_kinds: [cited, estimate]
+      dimensions: [market]
