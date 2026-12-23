@@ -1,84 +1,81 @@
-import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
-import { NavLink, Outlet, useLocation } from "react-router-dom";
-import { Badge, Button, Spinner } from "@mye/ui";
-import { anchorProps, useAnchor } from "../anchors";
-import { STAGE_NAV, TOP_NAV, type NavItem } from "./nav";
-import { useIdeaId } from "./useIdeaId";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { Link, Outlet, useLocation, useNavigate } from "react-router-dom";
+import { AppFrame, Breadcrumbs, Button, Icon, Kbd, Menu, NavItem, NavSection, Spinner, Tooltip, type Crumb, type MenuItem } from "@mye/ui";
+import { useAnchor, anchorProps } from "../anchors";
+import { useIdeas } from "../state/ideas";
 import { useRunWatcher } from "../state/runWatcher";
 import { useUrlParam } from "../state/useUrlState";
-import { useTheme } from "./theme";
+import { NAV_GROUPS, pageName, shortTitle, TOP_NAV, type NavItem as NavDef } from "./nav";
+import { useIdeaId, useRememberedIdea } from "./useIdeaId";
+import { useTheme, type ThemeChoice } from "./theme";
 import "./app.css";
 
 // Loaded on first open; stays mounted afterwards so a running turn and the agent cursor survive navigation.
 const ChatPanel = lazy(() => import("../features/chat"));
 
-/** Keeps the last idea the user looked at, so nav stays usable on / and /settings. Persisted in localStorage (an id, not a secret). */
-const LAST_IDEA_KEY = "mye.lastIdea";
-const IDEA_ID = /^[A-Za-z0-9_-]{1,64}$/;
+const NARROW = "(max-width: 899px)";
+const DOCK = "(min-width: 1200px)";
+const PHONE = "(max-width: 639px)";
+const MAX_SWITCHER_IDEAS = 12;
+const THEME_LABEL: Record<ThemeChoice, string> = { system: "System", light: "Light", dark: "Dark" };
 
-function readLastIdea(): string | undefined {
-  try {
-    const v = localStorage.getItem(LAST_IDEA_KEY);
-    return v && IDEA_ID.test(v) ? v : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-/** The idea in the URL, else the last one opened. Kept in localStorage (an id, not a secret) so the
- * stage nav still points at it after a reload on /profile or /settings. */
-function useRememberedIdea(): string | undefined {
-  const current = useIdeaId();
-  const last = useRef<string | undefined>(undefined);
-  if (last.current === undefined) last.current = readLastIdea();
-  if (current) last.current = current;
-  useEffect(() => {
-    if (!current) return;
-    try {
-      localStorage.setItem(LAST_IDEA_KEY, current);
-    } catch {
-      // storage unavailable (private mode): fall back to memory only
-    }
-  }, [current]);
-  return current ?? last.current;
-}
-
-function NavEntry({ item, ideaId, variant }: { item: NavItem; ideaId: string | undefined; variant: "stage" | "top" }) {
-  const cls = `nav-link nav-${variant}`;
-  const inner: ReactNode = (
-    <>
-      <span>{item.label}</span>
-      {item.disabled ? <Badge>Soon</Badge> : null}
-    </>
+/** matchMedia as external store; without matchMedia (old test envs) the fallback applies. */
+function useMedia(query: string, fallback: boolean): boolean {
+  const subscribe = useCallback(
+    (cb: () => void) => {
+      if (typeof window.matchMedia !== "function") return () => {};
+      const mq = window.matchMedia(query);
+      mq.addEventListener?.("change", cb);
+      return () => mq.removeEventListener?.("change", cb);
+    },
+    [query],
   );
+  const get = () => (typeof window.matchMedia === "function" ? window.matchMedia(query).matches : fallback);
+  return useSyncExternalStore(subscribe, get, () => fallback);
+}
+
+export type ChatLayout = "dock" | "sheet" | "full";
+
+function NavEntry({ item, ideaId, pathname }: { item: NavDef; ideaId: string | undefined; pathname: string }) {
   const blocked = item.disabled || (item.needsIdea && !ideaId);
+  const common = { ...(item.icon ? { icon: item.icon } : {}), ...anchorProps(item.area, item.id) };
   if (blocked || !item.to) {
+    const why = item.disabled ? "Available in a later phase" : "Select an idea to use this";
     return (
-      <button
-        type="button"
-        className={cls}
-        disabled
-        title={item.disabled ? "Available in a later phase" : "Select an idea first"}
-        {...anchorProps(item.area, item.id)}
-      >
-        {inner}
-      </button>
+      <NavItem component="button" type="button" disabled title={why} {...common}>
+        {item.label}
+      </NavItem>
     );
   }
+  const to = item.to(ideaId);
+  const active = to === "/" ? pathname === "/" : pathname === to || pathname.startsWith(`${to}/`);
   return (
-    <NavLink to={item.to(ideaId)} end={item.id === "workspace"} className={({ isActive }) => `${cls}${isActive ? " is-active" : ""}`} {...anchorProps(item.area, item.id)}>
-      {inner}
-    </NavLink>
+    <NavItem component={Link} to={to} active={active} {...common}>
+      {item.label}
+    </NavItem>
   );
 }
+
+const isTyping = (t: EventTarget | null) => {
+  const el = t as HTMLElement | null;
+  return !!el && (el.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName));
+};
 
 export function Shell() {
   const ideaId = useRememberedIdea();
-  const [theme, cycleTheme] = useTheme();
-  const [navOpen, setNavOpen] = useState(false);
-  const { pathname } = useLocation();
-  const main = useRef<HTMLElement>(null);
   const routeIdea = useIdeaId();
+  const { pathname } = useLocation();
+  const navigate = useNavigate();
+  const [theme, , setTheme] = useTheme();
+  const ideas = useIdeas();
+
+  const narrow = useMedia(NARROW, false);
+  const dockWide = useMedia(DOCK, true);
+  const phone = useMedia(PHONE, false);
+  const chatLayout: ChatLayout = phone ? "full" : dockWide ? "dock" : "sheet";
+
+  const [navOpen, setNavOpen] = useState(false);
+  const [collapsed, setCollapsed] = useState(false);
   useRunWatcher(routeIdea);
   // ?chat=1 restores the open dock after a refresh. State stays the source of truth (links drop the query), the URL mirrors it.
   const [chatParam, setChatParam] = useUrlParam("chat", "", { replace: true });
@@ -89,56 +86,200 @@ export function Shell() {
     if (chatParam !== want) setChatParam(want);
   }, [chatOpen, chatParam, setChatParam]);
   const openChat = useAnchor("btn", "open-chat");
+  const switcher = useRef<HTMLDivElement>(null);
+  const sidebar = useRef<HTMLDivElement>(null);
+  const focusSwitcherNext = useRef(false);
+  const firstRoute = useRef(true);
 
-  // close the mobile nav and move focus to the content on route change
+  const ideaList = ideas.data;
+  const ideaRaw = (id: string | undefined) => ideaList?.find((i) => i.id === id)?.raw;
+  const currentTitle = ideaId ? (ideaList ? shortTitle(ideaRaw(ideaId)) : "Loading idea") : undefined;
+  const fullTitle = ideaId && ideaList ? shortTitle(ideaRaw(ideaId), 200) : undefined;
+  const routeTitle = routeIdea ? (ideaList && ideaRaw(routeIdea) !== undefined ? shortTitle(ideaRaw(routeIdea)) : "Idea") : undefined;
+  const page = pageName(pathname);
+  const docTitle = [page, routeTitle, "myencubetore"].filter(Boolean).join(" · ");
+
   useEffect(() => {
+    document.title = docTitle;
+  }, [docTitle]);
+
+  // route change: close the drawer and move focus to the page heading (it may still be lazy-loading)
+  useEffect(() => {
+    if (firstRoute.current) {
+      firstRoute.current = false;
+      return;
+    }
     setNavOpen(false);
-    main.current?.focus({ preventScroll: true });
+    const main = document.getElementById("main");
+    if (!main) return;
+    const focusH1 = () => {
+      const h1 = main.querySelector("h1");
+      if (!h1) return false;
+      h1.setAttribute("tabindex", "-1");
+      h1.focus({ preventScroll: false });
+      return true;
+    };
+    if (focusH1()) return;
+    main.focus({ preventScroll: true });
+    const obs = new MutationObserver(() => {
+      if (focusH1()) obs.disconnect();
+    });
+    obs.observe(main, { childList: true, subtree: true });
+    const t = setTimeout(() => obs.disconnect(), 5000);
+    return () => {
+      obs.disconnect();
+      clearTimeout(t);
+    };
   }, [pathname]);
 
-  return (
-    <div className="shell" data-chat={chatOpen ? "open" : "closed"}>
-      <a className="skip" href="#main">
-        Skip to content
-      </a>
-      <header className="topbar">
-        <Button variant="ghost" size="sm" className="nav-toggle" aria-expanded={navOpen} aria-controls="stage-nav" onClick={() => setNavOpen((o) => !o)}>
-          Menu
-        </Button>
-        <span className="brand">myencubetore</span>
-        {ideaId ? <span className="idea-pill" title={ideaId}>{ideaId}</span> : null}
-        <nav className="topnav" aria-label="Top">
-          {TOP_NAV.map((i) => (
-            <NavEntry key={i.id} item={i} ideaId={ideaId} variant="top" />
-          ))}
-        </nav>
-        <Button
-          variant="ghost"
-          size="sm"
-          aria-expanded={chatOpen}
-          aria-controls="chat-dock"
-          onClick={() => {
-            setChatLoaded(true);
-            setChatOpen((o) => !o);
-          }}
-          {...openChat}
-        >
-          Chat
-        </Button>
-        <Button variant="ghost" size="sm" onClick={cycleTheme} aria-label={`Theme: ${theme}. Change theme`}>
-          {theme === "system" ? "Auto" : theme === "light" ? "Light" : "Dark"}
-        </Button>
-      </header>
-      <nav id="stage-nav" className="stagenav" aria-label="Stages" data-open={navOpen ? "true" : "false"}>
-        {STAGE_NAV.map((i) => (
-          <NavEntry key={i.id} item={i} ideaId={ideaId} variant="stage" />
+  const focusSwitcher = useCallback(() => {
+    if (narrow) {
+      focusSwitcherNext.current = true;
+      setNavOpen(true);
+      return;
+    }
+    setCollapsed(false);
+    // when collapsed the switcher is display:none until the re-render lands
+    setTimeout(() => switcher.current?.querySelector<HTMLElement>("button")?.focus(), 0);
+  }, [narrow]);
+
+  // opening the drawer moves focus inside it (to the switcher when it was asked for)
+  useEffect(() => {
+    if (!navOpen) return;
+    const target = focusSwitcherNext.current ? switcher.current?.querySelector<HTMLElement>("button") : sidebar.current?.querySelector<HTMLElement>("a,button:not([disabled])");
+    focusSwitcherNext.current = false;
+    target?.focus();
+  }, [navOpen]);
+
+  const toggleSidebar = useCallback(() => (narrow ? setNavOpen((o) => !o) : setCollapsed((c) => !c)), [narrow]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        focusSwitcher();
+        return;
+      }
+      if (e.ctrlKey || e.metaKey || e.altKey || isTyping(e.target)) return;
+      if (e.key === "[") {
+        e.preventDefault();
+        toggleSidebar();
+      } else if (e.key === "/") {
+        e.preventDefault();
+        focusSwitcher();
+      } else if (e.key === "Escape" && navOpen) {
+        setNavOpen(false);
+      }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [focusSwitcher, toggleSidebar, navOpen]);
+
+  // sheet and full-screen chat close on Escape (the dock is part of the page and does not)
+  useEffect(() => {
+    if (!chatOpen || chatLayout === "dock") return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !e.defaultPrevented) setChatOpen(false);
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [chatOpen, chatLayout]);
+
+  const seg = pathname.split("/")[3];
+  const switchTo = (id: string) => navigate(`/ideas/${encodeURIComponent(id)}/${routeIdea && seg ? seg : "report"}`);
+  const sorted = ideaList ? [...ideaList].sort((a, b) => (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : 0)) : [];
+  const switcherItems: MenuItem[] = [
+    ...sorted.slice(0, MAX_SWITCHER_IDEAS).map((i): MenuItem => ({ id: i.id, label: shortTitle(i.raw), ...(i.id === ideaId ? { icon: "check" as const } : {}), onSelect: () => switchTo(i.id) })),
+    { id: "__new", label: "New idea", icon: "plus", onSelect: () => navigate("/?new=1") },
+    ...(sorted.length > 0 ? [{ id: "__all", label: "All ideas", icon: "dashboard" as const, onSelect: () => navigate("/") }] : []),
+  ];
+
+  const themeItems: MenuItem[] = (["system", "light", "dark"] as const).map((t) => ({
+    id: t,
+    label: THEME_LABEL[t],
+    icon: t === theme ? "check" : t === "system" ? "monitor" : t === "light" ? "sun" : "moon",
+    onSelect: () => setTheme(t),
+  }));
+
+  const crumbs: Crumb[] = [{ id: "ws", label: "Workspace", href: "/" }];
+  if (routeIdea) crumbs.push({ id: "idea", label: <span className="shell-crumb-idea" title={routeTitle}>{routeTitle}</span>, href: `/ideas/${encodeURIComponent(routeIdea)}/report` });
+  if (pathname !== "/") crumbs.push({ id: "page", label: page });
+
+  const sidebarNode: ReactNode = (
+    <div className="shell-side" ref={sidebar}>
+      <div className="shell-brand">
+        <span className="shell-brand-name">myencubetore</span>
+      </div>
+      <div className="shell-switcher" ref={switcher} title={`${fullTitle ? `${fullTitle}. ` : ""}Switch idea (/ or Ctrl+K)`}>
+        <Menu label={currentTitle ?? "Select idea"} items={switcherItems} variant="secondary" />
+      </div>
+      <div className="shell-groups">
+        {NAV_GROUPS.map((g) => (
+          <NavSection key={g.id} {...(g.label ? { label: g.label } : {})}>
+            {g.items.map((i) => (
+              <NavEntry key={i.id} item={i} ideaId={ideaId} pathname={pathname} />
+            ))}
+          </NavSection>
         ))}
-      </nav>
-      <main id="main" ref={main} tabIndex={-1} className="content">
+      </div>
+      <div className="shell-bottom">
+        <NavSection label="Account">
+          {TOP_NAV.map((i) => (
+            <NavEntry key={i.id} item={i} ideaId={ideaId} pathname={pathname} />
+          ))}
+        </NavSection>
+        <div className="shell-theme">
+          <Menu label={`Theme: ${THEME_LABEL[theme]}`} items={themeItems} variant="ghost" size="sm" />
+        </div>
+      </div>
+    </div>
+  );
+
+  const topbarNode: ReactNode = (
+    <>
+      <Tooltip
+        content={
+          <>
+            {narrow ? "Open navigation" : collapsed ? "Expand sidebar" : "Collapse sidebar"} <Kbd>[</Kbd>
+          </>
+        }
+      >
+        <Button variant="ghost" iconOnly aria-label={narrow ? "Open navigation" : collapsed ? "Expand sidebar" : "Collapse sidebar"} aria-expanded={narrow ? navOpen : !collapsed} aria-controls="shell-sidebar" onClick={toggleSidebar}>
+          <Icon name={narrow ? "menu" : "panel-left"} />
+        </Button>
+      </Tooltip>
+      <div className="shell-crumbs">
+        <Breadcrumbs items={crumbs} renderLink={(c, p) => <Link to={c.href ?? "/"} className={p.className}>{c.label}</Link>} />
+      </div>
+      <Button
+        variant="ghost"
+        className="shell-chat-btn"
+        aria-label="Chat"
+        aria-expanded={chatOpen}
+        aria-controls="chat-dock"
+        onClick={() => {
+          setChatLoaded(true);
+          setChatOpen((o) => !o);
+        }}
+        {...openChat}
+      >
+        <Icon name="questions" />
+        <span className="shell-chat-text">Chat</span>
+      </Button>
+    </>
+  );
+
+  return (
+    <div className="shell" data-collapsed={collapsed ? "true" : "false"} data-chat={chatOpen ? "open" : "closed"} data-chat-layout={chatLayout}>
+      <AppFrame sidebar={<div id="shell-sidebar">{sidebarNode}</div>} topbar={topbarNode} sidebarOpen={navOpen} onSidebarClose={() => setNavOpen(false)}>
         <Outlet />
-      </main>
+      </AppFrame>
+      <p className="sr-only" role="status" aria-live="polite">
+        {docTitle}
+      </p>
       {chatLoaded ? (
-        <aside id="chat-dock" className="chat-dock" aria-label="Chat" hidden={!chatOpen}>
+        <aside id="chat-dock" className="shell-chat" aria-label="Chat" hidden={!chatOpen}>
           <Suspense fallback={<Spinner label="Loading chat" />}>
             <ChatPanel ideaId={routeIdea} open={chatOpen} onRequestOpen={() => setChatOpen(true)} onClose={() => setChatOpen(false)} />
           </Suspense>

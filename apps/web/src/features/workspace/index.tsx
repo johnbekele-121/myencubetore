@@ -1,17 +1,18 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import type { Scenario } from "@mye/contracts";
 import { Badge, Button, Chip, EmptyState, ErrorState, Spinner, useToast } from "@mye/ui";
 import { api, ApiError, type Idea } from "../../api/client";
 import { anchorProps } from "../../anchors";
+import { IDEAS_KEY, useIdeas } from "../../state/ideas";
 import { onRunStarted } from "../../state/invalidate";
 import { trackRun } from "../../state/runWatcher";
 import { useDraft } from "../../state/useDraft";
-import { invalidate, useQuery } from "../../state/useQuery";
+import { invalidate } from "../../state/useQuery";
 import { COUNTRIES, countryName } from "./countries";
 import "./workspace.css";
 
-export const IDEAS_KEY = "ideas";
+export { IDEAS_KEY };
 const RAW_MIN = 10;
 const RAW_MAX = 4000;
 const MARKETS = ["US", "GB", "DE", "FR", "CA", "AU"] as const;
@@ -23,8 +24,13 @@ const errorParts = (e: unknown): { message: string; details: string[] } =>
   e instanceof ApiError ? { message: e.error, details: e.messages } : { message: e instanceof Error ? e.message : "Unexpected error", details: [] };
 
 export default function WorkspacePage() {
-  const ideas = useQuery<Idea[]>(IDEAS_KEY, (signal) => api.ideas.list({ signal }));
-  const [formOpen, setFormOpen] = useState(false);
+  const ideas = useIdeas();
+  const { search } = useLocation();
+  const [formOpen, setFormOpen] = useState(() => new URLSearchParams(search).get("new") === "1");
+  // the shell's "New idea" menu item navigates to /?new=1
+  useEffect(() => {
+    if (new URLSearchParams(search).get("new") === "1") setFormOpen(true);
+  }, [search]);
   const [opening, setOpening] = useState(false);
   const openingRef = useRef(false);
   const ctlRef = useRef<AbortController | null>(null);

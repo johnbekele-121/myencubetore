@@ -120,7 +120,7 @@ export function Menu({ label, items, iconOnly = false, align = "start", variant 
         }}
         onKeyDown={onTriggerKey}
       >
-        {iconOnly ? <Icon name="more" /> : label}
+        {iconOnly ? <Icon name="more" /> : <span className="mye-menu-label">{label}</span>}
         {iconOnly ? null : <Icon name="chevron-down" size={14} />}
       </Button>
       {open ? (

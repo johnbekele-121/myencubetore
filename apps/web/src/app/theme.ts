@@ -13,7 +13,7 @@ function read(): ThemeChoice {
 }
 
 /** Theme choice (non-secret) kept in localStorage; "system" follows prefers-color-scheme via tokens.css. */
-export function useTheme(): [ThemeChoice, () => void] {
+export function useTheme(): [ThemeChoice, () => void, (t: ThemeChoice) => void] {
   const [theme, setTheme] = useState<ThemeChoice>(read);
   useEffect(() => {
     const root = document.documentElement;
@@ -27,5 +27,5 @@ export function useTheme(): [ThemeChoice, () => void] {
     }
   }, [theme]);
   const cycle = useCallback(() => setTheme((t) => (t === "system" ? "light" : t === "light" ? "dark" : "system")), []);
-  return [theme, cycle];
+  return [theme, cycle, setTheme];
 }
