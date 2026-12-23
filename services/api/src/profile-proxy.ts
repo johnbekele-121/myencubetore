@@ -17,7 +17,7 @@ const MESSAGES: Record<string, string> = {
   too_large: "the import is too large",
   invalid_request: "the request was not accepted",
   too_many_pending: "review or remove pending facts before importing more",
-  too_many_documents: "too many saved documents; delete some before importing more",
+  too_many_documents: "Too many imported documents. Wait for the queue to finish or delete old documents first.",
   not_retryable: "only failed documents can be retried",
   document_busy: "the document is still being processed",
   extraction_failed: "no usable facts were extracted; nothing was stored",

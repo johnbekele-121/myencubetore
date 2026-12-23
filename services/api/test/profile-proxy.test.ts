@@ -150,7 +150,7 @@ describe("profile proxy", () => {
   it("maps document error codes to fixed messages", async () => {
     const secret = "profile-text-that-must-not-leak";
     for (const [status, code, msg] of [
-      [409, "too_many_documents", "too many saved documents"],
+      [409, "too_many_documents", "Too many imported documents"],
       [409, "too_many_pending", "pending facts"],
       [409, "not_retryable", "only failed"],
       [409, "document_busy", "still being processed"],

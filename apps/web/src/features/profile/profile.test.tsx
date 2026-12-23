@@ -157,6 +157,27 @@ describe("profile documents", () => {
     expect(fetch.calls.filter((c) => c.url.startsWith("/v1/profile/documents")).length).toBe(n);
   }, 15_000);
 
+  it("refreshes facts when a document is first seen already done after an import", async () => {
+    let docs: ProfileDocument[] = [];
+    let factCalls = 0;
+    const { user } = setup({
+      "GET /v1/profile/documents": () => ({ documents: docs }),
+      "GET /v1/profile/facts": () => {
+        factCalls += 1;
+        return { facts: docs.length ? [fact("f_0a1b", "Writes production Python")] : [], imports: [] };
+      },
+      "POST /v1/profile/import": () => {
+        docs = [doc("d_0a1b2c3d", { status: "done" })];
+        return json({ document: docs[0], reused: false }, 202);
+      },
+    });
+    await screen.findByText("No documents yet");
+    await user.type(screen.getByLabelText("Text to import"), "some text");
+    await user.click(screen.getByRole("button", { name: "Import" }));
+    expect(await screen.findByText("Writes production Python")).toBeInTheDocument();
+    expect(factCalls).toBeGreaterThanOrEqual(2);
+  });
+
   it("retries a failed document", async () => {
     let status: ProfileDocument["status"] = "failed";
     const { fetch, user } = setup({
@@ -242,12 +263,21 @@ describe("profile import", () => {
     expect(screen.getByLabelText("Text to import")).toHaveValue("");
   });
 
+  it("a 202 with reused:false shows Saved, not Already imported", async () => {
+    const { user } = setup({ "POST /v1/profile/import": () => json({ document: doc("d_0a1b2c3d", { status: "queued" }), reused: false }, 202) });
+    await screen.findByText("Pending review (0)");
+    await user.type(screen.getByLabelText("Text to import"), "some text");
+    await user.click(screen.getByRole("button", { name: "Import" }));
+    expect(await screen.findByText(/Saved\. Processing in the background/)).toBeInTheDocument();
+    expect(screen.queryByText(/Already imported/)).toBeNull();
+  });
+
   it("keeps the text when the import is rejected", async () => {
     const { user } = setup({ "POST /v1/profile/import": () => apiError(409, "too_many_documents") });
     await screen.findByText("Pending review (0)");
     await user.type(screen.getByLabelText("Text to import"), "keep me");
     await user.click(screen.getByRole("button", { name: "Import" }));
-    expect(await screen.findByText("Conflict")).toBeInTheDocument();
+    expect(await screen.findByText("Too many imported documents")).toBeInTheDocument();
     expect(screen.getByLabelText("Text to import")).toHaveValue("keep me");
   });
 

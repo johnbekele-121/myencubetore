@@ -23,6 +23,7 @@ export function profileProblem(e: unknown): ProfileProblem {
     case 0:
       return { title: "Could not reach the server", detail: "Check that the app is running and try again." };
     case 409:
+      if (code === "too_many_documents") return { title: "Too many imported documents", detail: "Wait for the queue to finish or delete old documents first." };
       return code === "too_many_pending"
         ? { title: "Too many facts waiting for review", detail: "Confirm or remove pending facts, then import again." }
         : { title: "Conflict", detail: "The request conflicts with the current state." };

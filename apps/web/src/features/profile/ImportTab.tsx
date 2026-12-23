@@ -86,7 +86,7 @@ export function ImportTab({ api }: { api: Api }) {
     setResult(null);
     try {
       const r = await api.profile.import({ text, source: source.trim() });
-      setResult(r.reused ? `Already imported on ${formatWhen(r.document.createdAt)}; nothing new to process.` : "Saved. Processing in the background\u2026");
+      setResult(r.reused && ["done", "queued", "processing"].includes(r.document.status) ? `Already imported on ${formatWhen(r.document.createdAt)}; nothing new to process.` : "Saved. Processing in the background\u2026");
       setText("");
       invalidatePrefix("profile:");
     } catch (e) {

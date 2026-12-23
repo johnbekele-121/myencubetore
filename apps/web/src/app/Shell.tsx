@@ -10,7 +10,7 @@ import "./app.css";
 // Loaded on first open; stays mounted afterwards so a running turn and the agent cursor survive navigation.
 const ChatPanel = lazy(() => import("../features/chat"));
 
-/** Keeps the last idea the user looked at, so nav stays usable on / and /settings. In memory only. */
+/** Keeps the last idea the user looked at, so nav stays usable on / and /settings. Persisted in localStorage (an id, not a secret). */
 const LAST_IDEA_KEY = "mye.lastIdea";
 const IDEA_ID = /^[A-Za-z0-9_-]{1,64}$/;
 

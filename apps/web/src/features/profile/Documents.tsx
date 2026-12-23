@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Badge, Button, Card, EmptyState, ErrorState, Spinner, useToast } from "@mye/ui";
 import { anchorProps } from "../../anchors";
 import type { Api, ProfileDocument, ProfileDocumentList, ProfileDocumentStatus } from "../../api/client";
-import { invalidate, invalidatePrefix, useQuery } from "../../state/useQuery";
+import { dropQuery, invalidate, invalidatePrefix, useQuery } from "../../state/useQuery";
 import { KEYS, ProblemView } from "./common";
 import { profileProblem } from "./errors";
 import { droppedSummary } from "./dropped";
@@ -30,13 +30,14 @@ function DocumentRow({ api, doc, onChanged, onProblem }: { api: Api; doc: Profil
   const [busy, setBusy] = useState(false);
   const [open, setOpen] = useState(false);
 
-  async function act(fn: () => Promise<unknown>, done: string) {
+  async function act(fn: () => Promise<unknown>, done: string, removes = false) {
     setBusy(true);
     onProblem(null);
     try {
       await fn();
       toast.push({ message: done, tone: "good" });
       invalidatePrefix("profile:");
+      if (removes) dropQuery(KEYS.document(doc.id));
       onChanged();
     } catch (e) {
       onProblem(e);
@@ -73,7 +74,7 @@ function DocumentRow({ api, doc, onChanged, onProblem }: { api: Api; doc: Profil
           </Button>
         ) : null}
         {doc.status === "done" || doc.status === "failed" ? (
-          <Button size="sm" variant="ghost" disabled={busy} aria-label={`Delete: ${label}`} onClick={() => void act(() => api.profile.deleteDocument(doc.id), "Document deleted")} {...anchorProps("btn", "delete-document", doc.id)}>
+          <Button size="sm" variant="ghost" disabled={busy} aria-label={`Delete: ${label}`} onClick={() => void act(() => api.profile.deleteDocument(doc.id), "Document deleted", true)} {...anchorProps("btn", "delete-document", doc.id)}>
             Delete
           </Button>
         ) : null}
@@ -99,16 +100,25 @@ export function DocumentsSection({ api }: { api: Api }) {
     return () => clearInterval(t);
   }, [active]);
 
-  // a document that finished since the last list: new facts are waiting for review
-  const seen = useRef<Map<string, ProfileDocumentStatus>>(new Map());
+  // New facts may be waiting for review when: a document moves into done, a document first appears (after the
+  // initial load) already done, or the set of active documents empties. Handles processing that ends between polls.
+  const seen = useRef<Map<string, ProfileDocumentStatus> | null>(null);
+  const hadActive = useRef(false);
   useEffect(() => {
     if (!q.data) return;
+    const list = q.data.documents;
+    const prev = seen.current;
     let finished = false;
-    for (const d of q.data.documents) {
-      const before = seen.current.get(d.id);
-      if (before !== undefined && before !== "done" && d.status === "done") finished = true;
-      seen.current.set(d.id, d.status);
+    if (prev) {
+      for (const d of list) {
+        const before = prev.get(d.id);
+        if (d.status === "done" && before !== "done") finished = true;
+      }
+      if (hadActive.current && !list.some(isActive)) finished = true;
     }
+    // prune ids that are gone
+    seen.current = new Map(list.map((d) => [d.id, d.status]));
+    hadActive.current = list.some(isActive);
     if (finished) invalidate(KEYS.facts);
   }, [q.data]);
 

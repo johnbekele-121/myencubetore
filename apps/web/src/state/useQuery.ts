@@ -81,6 +81,14 @@ export function invalidatePrefix(prefix: string): void {
   for (const k of [...cache.keys()]) if (k.startsWith(prefix)) invalidate(k);
 }
 
+/** Remove one key from the cache (e.g. after the underlying item is deleted). */
+export function dropQuery(key: string): void {
+  const e = cache.get(key);
+  if (!e) return;
+  e.ctl?.abort();
+  if (e.subs.size === 0) cache.delete(key);
+}
+
 export function clearQueryCache(): void {
   for (const e of cache.values()) e.ctl?.abort();
   cache.clear();
