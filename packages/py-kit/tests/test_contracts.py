@@ -409,3 +409,69 @@ def test_idea_digest_models_agree_with_schema():
     with pytest.raises(ValueError):
         IdeaUpdate()
     assert _ideas_errors("IdeaUpdate", {})
+
+
+# ---------- engine defs ----------
+def engine_errors(name: str, payload):
+    ref = {"$ref": f"{schemas.BASE_URI}engine.schema.json#/$defs/{name}"}
+    v = Draft202012Validator(ref, registry=schemas._registry())
+    return [e.message for e in v.iter_errors(payload)]
+
+
+_UE = {"currency": "USD", "unitPrice": 20, "unitVariableCost": 4, "customers": 500, "cacPerCustomer": 60,
+       "monthlyChurn": 0.05, "fixedCostsMonthly": 3000}
+
+
+@pytest.mark.parametrize(
+    "patch",
+    [
+        {}, {"label": "base", "upfrontCapex": 100, "unitsPerCustomerMonthly": 2},
+        {"monthlyChurn": 0}, {"monthlyChurn": 1.5}, {"monthlyChurn": 1}, {"unitVariableCost": -1},
+        {"currency": "usd"}, {"unitPrice": 0}, {"customers": 1.5}, {"surprise": 1}, {"label": "x" * 81},
+    ],
+)
+def test_unit_economics_input_pydantic_and_schema_agree(patch):
+    from mye_kit.contracts import UnitEconomicsInput
+    from pydantic import ValidationError
+
+    payload = {**_UE, **patch}
+    schema_ok = engine_errors("UnitEconomicsInput", payload) == []
+    try:
+        UnitEconomicsInput.model_validate(payload)
+        model_ok = True
+    except ValidationError:
+        model_ok = False
+    assert schema_ok == model_ok, payload
+
+
+def test_unit_economics_output_and_overall_match_schema():
+    from mye_kit.contracts import OverallOutput, UnitEconomicsOutput
+
+    out = UnitEconomicsOutput(
+        currency="USD", contribution_per_unit=16, contribution_margin_pct=80,
+        contribution_per_customer_monthly=16, customer_lifetime_months=20, ltv=320, ltv_to_cac=None,
+        cac_payback_months=None, break_even_customers=None, monthly_profit_at_volume=-100,
+        capex_payback_months=None, warnings=["below_break_even"],
+    )
+    d = out.dump()
+    assert d["ltvToCac"] is None and "label" not in d
+    assert engine_errors("UnitEconomicsOutput", d) == []
+    for verdict in ("go", "conditional", "no-go", "incomplete"):
+        o = OverallOutput(overall=6.0, verdict=verdict, assessed=7, total=9)
+        assert engine_errors("OverallOutput", o.dump()) == []
+    assert engine_errors("OverallOutput", {"overall": 1, "verdict": "maybe", "assessed": 1, "total": 1})
+
+
+def test_dimension_assessed_roundtrips_and_is_optional():
+    d = Dimension(key="market", label="Market", weight=1, score=5, owner="intel")
+    assert "assessed" not in d.dump()
+    d2 = Dimension(key="market", label="Market", weight=1, score=5, owner="intel", assessed=False)
+    assert d2.dump()["assessed"] is False
+    assert schemas.errors("report", {**sample_report().dump(), "dimensions": [d2.dump()]}) == []
+
+
+def test_engine_ops_match_schema_enum():
+    from mye_kit.contracts import ENGINE_OPS
+
+    assert "finance.unitEconomics" in ENGINE_OPS
+    assert sorted(ENGINE_OPS) == sorted(schemas.load_schema("engine")["properties"]["op"]["enum"])

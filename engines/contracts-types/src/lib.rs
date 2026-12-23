@@ -71,6 +71,8 @@ pub struct Dimension {
     #[serde(default)]
     pub manual: bool,
     pub owner: PersonaId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assessed: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

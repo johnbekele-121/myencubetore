@@ -45,6 +45,7 @@ class Dimension(Model):
     score: Annotated[float, Field(ge=0, le=10)]
     manual: bool = False
     owner: PersonaId
+    assessed: bool | None = None
 
 
 class CitedGrounding(Model):
@@ -256,9 +257,59 @@ class PersonaSpec(Model):
 # ---------- engine ----------
 EngineOp = Literal[
     "score.overall", "score.applyPatch", "graph.coverage", "graph.founderFit", "graph.capabilities",
-    "finance.plan", "search.query", "sensitivity.filter",
+    "finance.plan", "finance.unitEconomics", "search.query", "sensitivity.filter",
 ]
 ENGINE_OPS: tuple[str, ...] = EngineOp.__args__  # type: ignore[attr-defined]
+
+
+Verdict = Literal["go", "conditional", "no-go", "incomplete"]
+UnitEconomicsWarning = Literal[
+    "negative_contribution", "ltv_below_cac", "ltv_below_3x_cac", "high_churn", "below_break_even",
+]
+Currency = Annotated[str, Field(pattern=r"^[A-Z]{3}$")]
+
+
+class OverallOutput(Model):
+    overall: float
+    verdict: Verdict
+    assessed: Annotated[int, Field(ge=0)]
+    total: Annotated[int, Field(ge=0)]
+
+
+class UnitEconomicsInput(Model):
+    currency: Currency
+    unit_price: Annotated[float, Field(gt=0, le=1e12)]
+    unit_variable_cost: Annotated[float, Field(ge=0, le=1e12)]
+    customers: Annotated[int, Field(ge=0, le=1_000_000_000)]
+    cac_per_customer: Annotated[float, Field(ge=0, le=1e12)]
+    monthly_churn: Annotated[float, Field(gt=0, le=1)]
+    fixed_costs_monthly: Annotated[float, Field(ge=0, le=1e12)]
+    units_per_customer_monthly: Annotated[float, Field(gt=0, le=1e9)] | None = None
+    upfront_capex: Annotated[float, Field(ge=0, le=1e12)] | None = None
+    label: Annotated[str, Field(max_length=80)] | None = None
+
+
+class UnitEconomicsOutput(Model):
+    label: str | None = None
+    currency: Currency
+    contribution_per_unit: float
+    contribution_margin_pct: float
+    contribution_per_customer_monthly: float
+    customer_lifetime_months: float
+    ltv: float
+    ltv_to_cac: float | None
+    cac_payback_months: float | None
+    break_even_customers: int | None
+    monthly_profit_at_volume: float
+    capex_payback_months: float | None
+    warnings: list[UnitEconomicsWarning]
+
+    def dump(self) -> dict[str, Any]:
+        # Nullable result fields are required by the schema, so keep explicit nulls; only drop label.
+        out = self.model_dump(mode="json", by_alias=True)
+        if out.get("label") is None:
+            out.pop("label", None)
+        return out
 
 
 class Requirement(Model):
