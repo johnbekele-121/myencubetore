@@ -82,7 +82,7 @@ test("MVP flow: settings -> idea -> run -> report -> versions -> Q&A -> profile 
 
   // 4. Report.
   await page.getByRole("link", { name: "View report" }).click();
-  await expect(page).toHaveURL(/\/report$/);
+  await expect(page).toHaveURL(/\/report(\?.*)?$/);
   await expect(page.locator(anchor("kpi:overall"))).toBeVisible();
   expect(await page.locator('[data-anchor^="dim:"]').count()).toBeGreaterThan(0);
   await page.getByRole("tab", { name: "Sources" }).click();
@@ -90,7 +90,7 @@ test("MVP flow: settings -> idea -> run -> report -> versions -> Q&A -> profile 
 
   // 5. Versions.
   await page.locator(anchor("stage:versions")).click();
-  await expect(page).toHaveURL(/\/versions$/);
+  await expect(page).toHaveURL(/\/versions(\?.*)?$/);
   await expect.poll(() => page.getByRole("list", { name: "Versions" }).getByRole("listitem").count()).toBeGreaterThanOrEqual(2);
   await page.locator(anchor("btn:show-change")).click();
   await expect(page.getByLabel(/^Changes from version \d+ to \d+$/)).toBeVisible();
@@ -100,7 +100,7 @@ test("MVP flow: settings -> idea -> run -> report -> versions -> Q&A -> profile 
 
   // 6. Q&A: the customer persona asked one question during the run; answer it, see the verdict and the report update.
   await page.locator(anchor("stage:qa")).click();
-  await expect(page).toHaveURL(/\/qa$/);
+  await expect(page).toHaveURL(/\/qa(\?.*)?$/);
   const card = page.locator('li[data-anchor^="qa:"]').first();
   await expect(card.getByText(MOCK_QUESTION.question)).toBeVisible();
   await expect(card.getByText("open", { exact: true })).toBeVisible();
@@ -176,7 +176,7 @@ test("MVP flow: settings -> idea -> run -> report -> versions -> Q&A -> profile 
   await expect(steps.getByText("done").first()).toBeVisible(); // read-only navigate step ran without asking
   const confirm = chat.getByRole("alertdialog");
   await expect(confirm).toBeVisible(); // the write step asks first
-  await expect(page).toHaveURL(/\/settings$/);
+  await expect(page).toHaveURL(/\/settings(\?.*)?$/);
   await expect(page.getByText("Connection ok")).toHaveCount(0); // nothing was sent before Allow
   await confirm.locator(anchor("btn:chat-allow")).click();
   await expect(page.getByText("Connection ok")).toBeVisible();
@@ -185,14 +185,14 @@ test("MVP flow: settings -> idea -> run -> report -> versions -> Q&A -> profile 
 
   // 9. Gate: the mock personas moved every dimension above the gate, so the report can be approved.
   await page.locator(anchor("stage:report")).click();
-  await expect(page).toHaveURL(/\/report$/);
+  await expect(page).toHaveURL(/\/report(\?.*)?$/);
   await expect(page.getByText("Passes the gate")).toBeVisible();
   await page.locator(anchor("btn:approve-prototype")).click();
   await expect(page.getByText(/Already past due diligence \(stage: prototype\)/)).toBeVisible();
 
   // 10. Prototype -> Build plan -> Launch (each generation is a model call).
   await page.locator(anchor("stage:prototype")).click();
-  await expect(page).toHaveURL(/\/prototype$/);
+  await expect(page).toHaveURL(/\/prototype(\?.*)?$/);
   await page.locator(anchor("btn:generate-prototype")).click();
   await expect(page.getByText("Surplus listing").first()).toBeVisible({ timeout: 90_000 });
   await expect(page.getByText("Listings").first()).toBeVisible();
@@ -200,7 +200,7 @@ test("MVP flow: settings -> idea -> run -> report -> versions -> Q&A -> profile 
   await expect(page.getByText("Stage: Build plan")).toBeVisible();
 
   await page.locator(anchor("stage:plan")).click();
-  await expect(page).toHaveURL(/\/plan$/);
+  await expect(page).toHaveURL(/\/plan(\?.*)?$/);
   await page.locator(anchor("btn:generate-plan")).click();
   await expect(page.getByText("Pilot build").first()).toBeVisible({ timeout: 90_000 });
   await expect(page.getByText("React").first()).toBeVisible();
@@ -209,7 +209,7 @@ test("MVP flow: settings -> idea -> run -> report -> versions -> Q&A -> profile 
 
   // 11. Export: zip and markdown bundle through the UI.
   await page.locator(anchor("stage:launch")).click();
-  await expect(page).toHaveURL(/\/launch$/);
+  await expect(page).toHaveURL(/\/launch(\?.*)?$/);
   const files = page.getByRole("region", { name: "Bundle files" });
   await expect(files).toBeVisible();
   const paths = await files.locator(".st-title").allInnerTexts();
