@@ -117,9 +117,9 @@ describe("privacy", () => {
 });
 
 describe("ideas schema", () => {
-  const digest = { title: "Inpost kind of service in Ethiopia", summary: "A parcel locker network for online shoppers in Ethiopia." };
+  const digest = { title: "Cargo-bike rental for city couriers", summary: "Pay-per-hour cargo bikes for independent couriers in mid-sized cities." };
   it("accepts valid digest request, digest and update", () => {
-    expect(check(schemas.ideas, "IdeaDigestRequest", { raw: "create inpost kide of service in ethiopia" })).toBe(true);
+    expect(check(schemas.ideas, "IdeaDigestRequest", { raw: "rent cargo bikse to city courirs by the hour" })).toBe(true);
     expect(check(schemas.ideas, "IdeaDigest", digest)).toBe(true);
     expect(check(schemas.ideas, "IdeaUpdate", { title: "New name" })).toBe(true);
     expect(check(schemas.ideas, "IdeaUpdate", { summary: digest.summary })).toBe(true);

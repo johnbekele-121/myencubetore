@@ -397,7 +397,7 @@ def _ideas_errors(name: str, payload):
 def test_idea_digest_models_agree_with_schema():
     from mye_kit.contracts import IdeaDigest, IdeaDigestRequest, IdeaUpdate
 
-    d = IdeaDigest(title="Parcel lockers", summary="A parcel locker network for shoppers in Ethiopia.")
+    d = IdeaDigest(title="Cargo-bike rental", summary="Pay-per-hour cargo bikes for couriers in mid-sized cities.")
     assert _ideas_errors("IdeaDigest", d.dump()) == []
     assert IdeaDigest.model_validate(d.dump()) == d
     assert _ideas_errors("IdeaDigestRequest", IdeaDigestRequest(raw="x" * 10).dump()) == []
