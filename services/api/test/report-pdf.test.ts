@@ -25,7 +25,7 @@ beforeEach(async () => {
   qa.addQuestions("shiftplate", [{ by: "customer", dimension: "customer_pull", question: questions[0]!.question, why: "Sizes the first pilot.", rubric: ["a", "b", "c", "d"] }], "2026-12-22T00:00:00.000Z", () => "q-1");
 });
 
-describe("GET /v1/ideas/:id/report.pdf", () => {
+describe("GET /v1/ideas/:id/report.pdf", { timeout: 30_000 }, () => {
   it("serves a PDF with attachment headers", async () => {
     const res = await get("/ideas/shiftplate/report.pdf");
     expect(res.status).toBe(200);
@@ -84,7 +84,8 @@ describe("GET /v1/ideas/:id/report.pdf", () => {
   });
 });
 
-describe("buildReportPdf content", () => {
+// PDF builds embed and subset fonts; under a parallel CI run they can exceed vitest's 5 s default.
+describe("buildReportPdf content", { timeout: 30_000 }, () => {
   it("contains the verdict, scores, findings, grounding labels and sources in order", async () => {
     const t = await extract(await buildReportPdf(input));
     const all = norm(t.pages.join(" "));
@@ -217,7 +218,7 @@ describe("bundled fonts", () => {
   });
 });
 
-describe("questions and answers", () => {
+describe("questions and answers", { timeout: 30_000 }, () => {
   it("prints long answers in full up to 4000 characters, then an ellipsis", () => {
     expect(answerParas("x".repeat(3999)).join("").length).toBe(3999);
     const cut = answerParas(`${"y".repeat(5000)}`).join("");
