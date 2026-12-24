@@ -14,6 +14,7 @@ dependencies = [
   "starlette>=0.40",
   "uvicorn>=0.32",
   "mye-profile",
+  "pypdf>=7.4.2",
 ]
 
 [project.scripts]

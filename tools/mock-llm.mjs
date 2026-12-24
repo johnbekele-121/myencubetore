@@ -39,6 +39,18 @@ const PATCHES = {
       { op: "adjustScore", dimension: d, delta: 2, evidence: "mock model" },
     ]),
   }])),
+  // The investment committee files its verdict as a finding; a verdict persona that files nothing counts as failed.
+  ic: {
+    reason: "mock ic",
+    ops: [{
+      op: "addFinding",
+      finding: {
+        id: "f-ic-verdict", persona: "ic",
+        text: "Synthetic mock verdict from the investment committee.",
+        grounding: { kind: "estimate", method: "mock model" },
+      },
+    }],
+  },
 };
 // One grilling question, from the customer persona (answered in the Q&A step of the e2e flow).
 export const MOCK_QUESTION = {

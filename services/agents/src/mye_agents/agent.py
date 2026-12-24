@@ -47,6 +47,13 @@ _MAX_TRUNCATION_RECOVERIES = 2
 _TRUNCATED_MSG = ("output was truncated at the token limit; send a smaller call "
                   "(e.g. fewer ops per propose_patch)")
 _BUDGET_MSG = "tool call budget exceeded for this turn"
+FILING_RESERVE = 3  # tool calls kept back so a researcher can always file its findings
+FILING_TOOLS = ("propose_patch", "cite", "ask_founder")
+FREE_FAILURES = 4  # failed fetch_source / web_search calls per persona that do not use budget
+_FREE_FAIL_TOOLS = frozenset({"fetch_source", "web_search"})
+_FILING_NOTE = ("You have {n} tool calls left. Stop researching and file your findings now with "
+                "propose_patch (scores for your dimensions included).")
+NO_FINDINGS = "no findings filed"
 _log = logging.getLogger(__name__)
 _FINAL_PROMPT = (
     "You have used your tool budget. Do not call any more tools. "
@@ -76,6 +83,11 @@ class AgentResult:
     tool_calls: int = 0
     duration_ms: int = 0
     error: str | None = None
+
+
+def _must_file(persona: Persona) -> bool:
+    """Personas that own a dimension or write the verdict must leave a proposal; others may only talk."""
+    return bool(persona.spec.owns) or persona.spec.output == "verdict"
 
 
 def _mask(value: Any) -> Any:
@@ -144,6 +156,7 @@ class AgentLoop:
     def __init__(
         self, router: Any, publisher: Any, *, text_flush_ms: int = 50, text_flush_chars: int = 400,
         deadline_s: float = 600.0, tool_descriptions: dict[str, str] | None = None,
+        strict_filing: bool = True,
     ) -> None:
         """router: mye_agents.router.Router; publisher: mye_kit.events.EventPublisher."""
         self.router = router
@@ -151,6 +164,8 @@ class AgentLoop:
         self.text_flush_ms = text_flush_ms
         self.text_flush_chars = text_flush_chars
         self.deadline_s = deadline_s
+        # pipeline runs: keep calls back for filing and fail a persona that files nothing (chat turns opt out)
+        self.strict_filing = strict_filing
         self.tool_descriptions = tool_descriptions or {}  # name -> description shown to the model (chat mode)
 
     def _pub(self, run_id: str, type_: str, **payload: Any) -> None:
@@ -178,6 +193,8 @@ class AgentLoop:
                 err = await self._loop(persona, inputs, ctx, result)
             if err:
                 result.error = err
+            elif self.strict_filing and _must_file(persona) and not ctx.patches:
+                result.error = NO_FINDINGS
             else:
                 result.ok = True
         except (BudgetExceeded, NoProviderAvailable) as e:
@@ -220,11 +237,25 @@ class AgentLoop:
         tags = {"persona": persona.id, "run": inputs.run_id}
         messages: list[Message] = [Message.user(_first_message(persona, inputs))]
         calls_made = 0
+        free_used = 0
+        noted = False
         recoveries = 0
         final = False
         error: str | None = None
-        for _turn in range(spec.max_tool_calls + 3 + _MAX_TRUNCATION_RECOVERIES):
-            req = ChatRequest(system=persona.prompt, messages=list(messages), tools=tools,
+        filing_set = [t for t in FILING_TOOLS if t in spec.tools]
+        for _turn in range(spec.max_tool_calls + 3 + _MAX_TRUNCATION_RECOVERIES + FREE_FAILURES):
+            remaining = spec.max_tool_calls - calls_made
+            filing = (self.strict_filing and bool(filing_set) and not final
+                      and remaining <= FILING_RESERVE and not ctx.patches)
+            offered = [t for t in tools if t.name in filing_set] if filing else tools
+            if filing and not noted:
+                noted = True
+                note = TextBlock(_FILING_NOTE.format(n=max(remaining, 0)))
+                if messages[-1].role == "user":
+                    messages[-1].content.append(note)
+                else:  # pragma: no cover  (the loop always ends a round with a user message)
+                    messages.append(Message("user", [note]))
+            req = ChatRequest(system=persona.prompt, messages=list(messages), tools=offered,
                               tool_choice="none" if final else "auto", tags=tags)
             response = await self._turn(spec.tier, req, inputs, agent_id)
             result.usage = _add(result.usage, response.usage)
@@ -243,11 +274,17 @@ class AgentLoop:
                 continue
             allowed = max(0, min(spec.max_tool_calls - calls_made, _MAX_CALLS_PER_TURN))
             run_now, surplus = calls[:allowed], calls[allowed:]
-            executed = await asyncio.gather(*(self._call(c, persona, inputs, ctx) for c in run_now))
+            allowed_tools = filing_set if filing else persona.spec.tools
+            executed = await asyncio.gather(
+                *(self._call(c, persona, inputs, ctx, allowed_tools) for c in run_now))
             by_id = {r.call_id: r for r in executed}
             by_id.update({c.id: ToolResult(c.id, _BUDGET_MSG, is_error=True) for c in surplus})
             content: list[Any] = [by_id[c.id] for c in calls]
-            calls_made += len(run_now)
+            for c, r in zip(run_now, executed, strict=True):
+                if c.name in _FREE_FAIL_TOOLS and r.is_error and free_used < FREE_FAILURES:
+                    free_used += 1  # a dead link or empty search must not eat the research budget
+                else:
+                    calls_made += 1
             result.tool_calls = calls_made
             if calls_made >= spec.max_tool_calls:
                 final = True
@@ -285,14 +322,16 @@ class AgentLoop:
         return response
 
     async def _call(
-        self, call: ToolCall, persona: Persona, inputs: AgentInputs, ctx: ToolContext
+        self, call: ToolCall, persona: Persona, inputs: AgentInputs, ctx: ToolContext,
+        allowed: list[str] | None = None,
     ) -> ToolResult:
         agent_id = persona.id
         self._pub(inputs.run_id, "tool.call", agentId=agent_id, callId=call.id, tool=call.name,
                                summary=_summary(call.name, call.input))
         t0 = time.monotonic()
         try:
-            out = await run_tool(call.name, ctx, call.input, allowed=persona.spec.tools)
+            out = await run_tool(call.name, ctx, call.input,
+                                 allowed=persona.spec.tools if allowed is None else allowed)
             content = _render(out)
             res = ToolResult(call.id, content)
         except ToolError as e:

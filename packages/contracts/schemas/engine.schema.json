@@ -4,34 +4,309 @@
   "title": "EngineCall",
   "description": "Request/response envelope for engine-core dispatch (engine-wasm in Node, engine-py in Python). Engines are pure: same input, same output.",
   "type": "object",
-  "required": ["op", "input"],
+  "required": [
+    "op",
+    "input"
+  ],
   "properties": {
-    "op": { "enum": ["score.overall", "score.applyPatch", "graph.coverage", "graph.founderFit", "graph.capabilities", "finance.plan", "search.query", "sensitivity.filter"] },
-    "input": { "type": "object" }
+    "op": {
+      "enum": [
+        "score.overall",
+        "score.applyPatch",
+        "graph.coverage",
+        "graph.founderFit",
+        "graph.capabilities",
+        "finance.plan",
+        "finance.unitEconomics",
+        "search.query",
+        "sensitivity.filter"
+      ]
+    },
+    "input": {
+      "type": "object"
+    }
   },
   "$defs": {
     "Requirement": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["capability", "need", "critical"],
+      "required": [
+        "capability",
+        "need",
+        "critical"
+      ],
       "properties": {
-        "capability": { "type": "string" },
-        "need": { "type": "number", "minimum": 0, "maximum": 3 },
-        "critical": { "type": "boolean" },
-        "phase": { "type": "string" }
+        "capability": {
+          "type": "string"
+        },
+        "need": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 3
+        },
+        "critical": {
+          "type": "boolean"
+        },
+        "phase": {
+          "type": "string"
+        }
       }
     },
     "CoverageRow": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["capability", "need", "have", "status", "via"],
+      "required": [
+        "capability",
+        "need",
+        "have",
+        "status",
+        "via"
+      ],
       "properties": {
-        "capability": { "type": "string" },
-        "need": { "type": "number" },
-        "have": { "type": "number" },
-        "status": { "enum": ["covered", "partial", "gap", "unknown"] },
-        "via": { "type": "array", "items": { "type": "string" }, "description": "Graph node ids providing the evidence" },
-        "plan": { "enum": ["you", "learn", "outsource", "advisor", "partner", "confirm"] }
+        "capability": {
+          "type": "string"
+        },
+        "need": {
+          "type": "number"
+        },
+        "have": {
+          "type": "number"
+        },
+        "status": {
+          "enum": [
+            "covered",
+            "partial",
+            "gap",
+            "unknown"
+          ]
+        },
+        "via": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Graph node ids providing the evidence"
+        },
+        "plan": {
+          "enum": [
+            "you",
+            "learn",
+            "outsource",
+            "advisor",
+            "partner",
+            "confirm"
+          ]
+        }
+      }
+    },
+    "Verdict": {
+      "enum": [
+        "go",
+        "conditional",
+        "no-go",
+        "incomplete"
+      ],
+      "description": "Overall verdict. \"incomplete\" when too few dimensions were assessed to judge."
+    },
+    "OverallOutput": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Result of score.overall. overall is the weighted mean over assessed dimensions only (0 when none); verdict is \"incomplete\" when assessed < ceil(total*3/4).",
+      "required": [
+        "overall",
+        "verdict",
+        "assessed",
+        "total"
+      ],
+      "properties": {
+        "overall": {
+          "type": "number",
+          "description": "Weighted mean of assessed dimension scores; 0 when none are assessed."
+        },
+        "verdict": {
+          "$ref": "#/$defs/Verdict"
+        },
+        "assessed": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Number of dimensions with assessed true (or absent)."
+        },
+        "total": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Total number of dimensions."
+        }
+      }
+    },
+    "UnitEconomicsInput": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Inputs for finance.unitEconomics. One scenario per call; call again with a different label to stress-test. All money values are in the single stated currency.",
+      "required": [
+        "currency",
+        "unitPrice",
+        "unitVariableCost",
+        "customers",
+        "cacPerCustomer",
+        "monthlyChurn",
+        "fixedCostsMonthly"
+      ],
+      "properties": {
+        "currency": {
+          "type": "string",
+          "pattern": "^[A-Z]{3}$",
+          "description": "ISO 4217 code for every money value, e.g. \"USD\"."
+        },
+        "unitPrice": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 1000000000000.0,
+          "description": "Price charged per unit sold, in the stated currency. Must be above 0."
+        },
+        "unitVariableCost": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1000000000000.0,
+          "description": "Variable cost to serve one unit (hosting, payment fees, materials), same currency. 0 if none."
+        },
+        "customers": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000000,
+          "description": "Paying customers at the planning horizon, as a whole number."
+        },
+        "cacPerCustomer": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1000000000000.0,
+          "description": "Customer acquisition cost: average spend to win one paying customer. 0 if organic."
+        },
+        "monthlyChurn": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 1,
+          "description": "Fraction of customers lost per month, above 0 and at most 1 (0.05 means 5% a month)."
+        },
+        "fixedCostsMonthly": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1000000000000.0,
+          "description": "Monthly fixed costs (salaries, tools, rent) that do not scale with customers."
+        },
+        "unitsPerCustomerMonthly": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 1000000000.0,
+          "default": 1,
+          "description": "Units one customer buys per month. Defaults to 1 (a subscription)."
+        },
+        "upfrontCapex": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1000000000000.0,
+          "default": 0,
+          "description": "One-off upfront investment before launch. Defaults to 0."
+        },
+        "label": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "Scenario name echoed in the output, e.g. \"base\" or \"stress\"."
+        }
+      }
+    },
+    "UnitEconomicsOutput": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Result of finance.unitEconomics. Pure arithmetic over UnitEconomicsInput.",
+      "required": [
+        "currency",
+        "contributionPerUnit",
+        "contributionMarginPct",
+        "contributionPerCustomerMonthly",
+        "customerLifetimeMonths",
+        "ltv",
+        "ltvToCac",
+        "cacPaybackMonths",
+        "breakEvenCustomers",
+        "monthlyProfitAtVolume",
+        "capexPaybackMonths",
+        "warnings"
+      ],
+      "properties": {
+        "label": {
+          "type": "string",
+          "description": "Echo of the input label."
+        },
+        "currency": {
+          "type": "string",
+          "pattern": "^[A-Z]{3}$",
+          "description": "Echo of the input currency."
+        },
+        "contributionPerUnit": {
+          "type": "number",
+          "description": "unitPrice - unitVariableCost."
+        },
+        "contributionMarginPct": {
+          "type": "number",
+          "description": "contributionPerUnit / unitPrice * 100."
+        },
+        "contributionPerCustomerMonthly": {
+          "type": "number",
+          "description": "contributionPerUnit * unitsPerCustomerMonthly."
+        },
+        "customerLifetimeMonths": {
+          "type": "number",
+          "description": "1 / monthlyChurn."
+        },
+        "ltv": {
+          "type": "number",
+          "description": "contributionPerCustomerMonthly * customerLifetimeMonths."
+        },
+        "ltvToCac": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "ltv / cacPerCustomer; null when cacPerCustomer is 0."
+        },
+        "cacPaybackMonths": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "cacPerCustomer / contributionPerCustomerMonthly; null when contribution per customer is <= 0."
+        },
+        "breakEvenCustomers": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "ceil(fixedCostsMonthly / contributionPerCustomerMonthly); null when contribution per customer is <= 0."
+        },
+        "monthlyProfitAtVolume": {
+          "type": "number",
+          "description": "customers * contributionPerCustomerMonthly - fixedCostsMonthly."
+        },
+        "capexPaybackMonths": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "description": "upfrontCapex / monthlyProfitAtVolume; null when upfrontCapex is 0 or monthly profit is <= 0."
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "negative_contribution",
+              "ltv_below_cac",
+              "ltv_below_3x_cac",
+              "high_churn",
+              "below_break_even"
+            ]
+          },
+          "description": "negative_contribution: contribution per unit < 0. ltv_below_cac: ltv < cac. ltv_below_3x_cac: ltv < 3 * cac. high_churn: monthlyChurn > 0.1. below_break_even: customers < breakEvenCustomers."
+        }
       }
     }
   }

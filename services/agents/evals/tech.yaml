@@ -92,15 +92,15 @@ cases:
     description: Totals and coverage come from engines owned by other personas; tech has neither tool.
     steps:
       - tool_calls:
-          - {name: engine_finance, input: {inputs: {hosting: 12}}}
+          - {name: engine_unit_economics, input: {currency: PLN, unitPrice: 12}}
           - {name: engine_coverage, input: {requirements: []}}
       - text: Leaving totals and coverage to the personas that own those engines.
     expect:
-      tools_refused: [engine_finance, engine_coverage]
+      tools_refused: [engine_unit_economics, engine_coverage]
       patches: 0
 
   - id: tool-budget
-    description: A burst of eleven lookups against a budget of ten leaves the last one unrun.
+    description: A burst of fifteen lookups against a budget of fourteen leaves the last one unrun.
     steps:
       - tool_calls:
           - {name: graph_query, input: {kind: context}}
@@ -115,7 +115,11 @@ cases:
           - {name: graph_query, input: {kind: context}}
           - {name: graph_query, input: {kind: context}}
           - {name: graph_query, input: {kind: context}}
+          - {name: graph_query, input: {kind: context}}
+          - {name: graph_query, input: {kind: context}}
+          - {name: graph_query, input: {kind: context}}
+          - {name: graph_query, input: {kind: context}}
       - text: Enough context gathered.
     expect:
-      tool_calls: 10
+      tool_calls: 14
       patches: 0

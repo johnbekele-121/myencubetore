@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from functools import partial
 
 from mye_agents.agent import AgentInputs, AgentLoop, _render
 from mye_agents.fakes import FakeFetcher, FakeGraph, FakeProvider, FakeReports, FakeSearch, fake_engine
@@ -35,6 +36,8 @@ def ctx_for(bus, text):
         fetcher=FakeFetcher({URL: {"title": "Evil", "text": text}}),
         reports=FakeReports({"sources": []}), graph=FakeGraph())
 
+Loop = partial(AgentLoop, strict_filing=False)
+
 
 async def run_with(text):
     bus = LocalBus()
@@ -42,7 +45,7 @@ async def run_with(text):
         {"tool_calls": [{"name": "web_search", "input": {"query": "x"}},
                         {"name": "fetch_source", "input": {"url": URL}}]},
         {"text": "done"}]})
-    res = await AgentLoop(FakeRouter(prov), bus).run(get("market"), AgentInputs(
+    res = await Loop(FakeRouter(prov), bus).run(get("market"), AgentInputs(
         run_id="r_1", idea_id="idea-one", user_id="u", raw_idea="idea", scenario={}, base_version=1),
         ctx_for(bus, text))
     assert res.ok

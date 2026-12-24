@@ -1,5 +1,5 @@
 import { createRequire } from "node:module";
-import type { Report, ReportPatch } from "@mye/contracts";
+import type { OverallOutput, Report, ReportPatch, UnitEconomicsInput, UnitEconomicsOutput } from "@mye/contracts";
 
 /** Error envelope from the engine, or `engine_crash` if the wasm module trapped. */
 export class EngineError extends Error {
@@ -12,10 +12,8 @@ export class EngineError extends Error {
   }
 }
 
-export interface OverallResult {
-  overall: number;
-  passesGate: boolean;
-}
+/** `score.overall` output plus `passesGate` (verdict is "go"), kept for existing callers. */
+export type OverallResult = OverallOutput & { passesGate: boolean };
 export interface ApplyPatchResult {
   report: Report;
   overallBefore: number;
@@ -59,13 +57,21 @@ export function call<T>(op: string, input: unknown): T {
   return env.output as T;
 }
 
-/** Weighted overall score of the report's dimensions, and whether it clears the gate. */
+/**
+ * Weighted overall over the assessed dimensions, the verdict ("incomplete" when too few were assessed),
+ * and how many dimensions were assessed. `passesGate` is true only for a "go" verdict.
+ */
 export function overall(report: Pick<Report, "dimensions" | "gate">): OverallResult {
-  const out = call<{ overall: number; verdict: string }>("score.overall", {
+  const out = call<OverallOutput>("score.overall", {
     dimensions: report.dimensions,
     ...(report.gate !== undefined ? { gate: report.gate } : {}),
   });
-  return { overall: out.overall, passesGate: out.verdict === "go" };
+  return { ...out, passesGate: out.verdict === "go" };
+}
+
+/** Venture unit economics for one scenario (LTV, CAC payback, break-even, warnings). */
+export function unitEconomics(input: UnitEconomicsInput): UnitEconomicsOutput {
+  return call<UnitEconomicsOutput>("finance.unitEconomics", input);
 }
 
 export function applyPatch(report: Report, patch: ReportPatch): ApplyPatchResult {

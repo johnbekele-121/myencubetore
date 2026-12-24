@@ -431,7 +431,8 @@ async def run_case(persona: Persona, case: Case) -> Outcome:
     prov = FakeProvider({persona.id: _script(case)})
     ctx, inputs = _context(persona, case, report, bus, None)
     try:
-        result = await AgentLoop(_build_router(lambda c: prov), bus).run(persona, inputs, ctx)
+        loop = AgentLoop(_build_router(lambda c: prov), bus, strict_filing=False)
+        result = await loop.run(persona, inputs, ctx)
     except Exception as e:  # runtime failure of the harness itself
         out.failures.append(f"runtime error: {type(e).__name__}: {redact(str(e))[:200]}")
         return out
@@ -458,7 +459,7 @@ async def run_case_live(persona: Persona, case: Case, router: Any, engine: Any) 
     bus = LocalBus()
     ctx, inputs = _context(persona, case, report, bus, engine)
     try:
-        result = await AgentLoop(router, bus, deadline_s=300.0).run(persona, inputs, ctx)
+        result = await AgentLoop(router, bus, deadline_s=300.0, strict_filing=False).run(persona, inputs, ctx)
     except Exception as e:
         out.errors.append(f"{type(e).__name__}: {redact(str(e))[:200]}")
         return out

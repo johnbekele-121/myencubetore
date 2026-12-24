@@ -103,7 +103,7 @@ async def test_connection_pinned_with_host_and_sni(tmp_path, monkeypatch):
     r = seen[0]
     assert r.url.host == "93.184.216.34" and r.url.path == "/p" and r.url.query == b"q=1"
     assert r.headers["host"] == "a.test" and r.extensions["sni_hostname"] == "a.test"
-    assert r.headers["user-agent"].startswith("myencubetore/")
+    assert r.headers["user-agent"].startswith("Mozilla/5.0 (compatible; myencubetore")
     assert page["url"] == "https://a.test/p?q=1#frag"
 
 
@@ -125,9 +125,9 @@ async def test_size_cap(tmp_path, monkeypatch):
 
 async def test_content_type_rejected(tmp_path, monkeypatch):
     dns(monkeypatch, {"a.test": ["93.184.216.34"]})
-    for ct in ("application/pdf", "image/png", ""):
+    for ct in ("application/zip", "image/png", ""):
         with pytest.raises(FetchError, match="unsupported content type"):
-            await make(tmp_path, ok(b"%PDF", ct)).fetch("https://a.test/")
+            await make(tmp_path, ok(b"PK\x03\x04", ct)).fetch("https://a.test/")
     with pytest.raises(FetchError, match="HTTP 404"):
         await make(tmp_path, lambda r: httpx.Response(404)).fetch("https://a.test/")
 
@@ -300,7 +300,7 @@ async def test_bom_sniffing_and_truncation_note(tmp_path, monkeypatch):
     p = await make(tmp_path, ok(b"plain words here", "")).fetch("https://a.test/3")
     assert p["text"] == "plain words here"
     with pytest.raises(FetchError, match="unsupported content type"):
-        await make(tmp_path, ok(b"%PDF-1.4\x00\x01\x02", "")).fetch("https://a.test/4")
+        await make(tmp_path, ok(b"PK\x03\x04\x00\x01", "")).fetch("https://a.test/4")
     big = "café ".encode() * 10
     p = await make(tmp_path, ok(big, "text/plain"), max_bytes=21).fetch("https://a.test/5")
     assert p["truncated"] == "true" and "�" not in p["text"]
@@ -328,7 +328,7 @@ async def test_cache_ttl_content_type_and_final_url(tmp_path, monkeypatch):
     await f.fetch("https://a.test/old")
     assert len(calls) > n
     # a cached entry whose stored content type is not allowed is not served
-    cache.put_page("https://a.test/bin", final_url="https://a.test/bin", content_type="application/pdf",
+    cache.put_page("https://a.test/bin", final_url="https://a.test/bin", content_type="application/zip",
                    title="", text="secret")
     n = len(calls)
     page = await f.fetch("https://a.test/bin")
@@ -349,3 +349,138 @@ async def test_html_is_truncated_before_the_parser_thread(tmp_path, monkeypatch)
     f = make(tmp_path, ok(body))
     res = await f.fetch("https://big.test/p")
     assert seen == [500_000] and "TAIL-MARK" not in res["text"]
+
+
+def make_pdf(pages: list[str], title: str = "") -> bytes:
+    """A tiny valid PDF with one Helvetica text line per page (generated, no fixture file)."""
+    n = len(pages)
+    kids = " ".join(f"{4 + 2 * i} 0 R" for i in range(n))
+    objs: dict[int, bytes] = {
+        1: b"<< /Type /Catalog /Pages 2 0 R >>",
+        2: f"<< /Type /Pages /Kids [{kids}] /Count {n} >>".encode(),
+        3: b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    }
+    for i, text in enumerate(pages):
+        stream = f"BT /F1 12 Tf 72 720 Td ({text}) Tj ET".encode()
+        objs[4 + 2 * i] = (f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents {5 + 2 * i} 0 R "
+                           "/Resources << /Font << /F1 3 0 R >> >> >>").encode()
+        objs[5 + 2 * i] = f"<< /Length {len(stream)} >>\nstream\n".encode() + stream + b"\nendstream"
+    info_no = 4 + 2 * n
+    if title:
+        objs[info_no] = f"<< /Title ({title}) >>".encode()
+    out = bytearray(b"%PDF-1.4\n")
+    offsets = []
+    for num, body in objs.items():
+        offsets.append(len(out))
+        out += f"{num} 0 obj\n".encode() + body + b"\nendobj\n"
+    xref = len(out)
+    out += f"xref\n0 {len(objs) + 1}\n0000000000 65535 f \n".encode()
+    for off in offsets:
+        out += f"{off:010d} 00000 n \n".encode()
+    info = f" /Info {info_no} 0 R" if title else ""
+    out += f"trailer\n<< /Size {len(objs) + 1} /Root 1 0 R{info} >>\nstartxref\n{xref}\n%%EOF\n".encode()
+    return bytes(out)
+
+
+async def test_pdf_text_is_extracted(tmp_path, monkeypatch):
+    dns(monkeypatch, {"a.test": ["93.184.216.34"]})
+    pdf = make_pdf(["Synthetic annual report page one", "Second page of the report"], title="Example Report")
+    page = await make(tmp_path, ok(pdf, "application/pdf")).fetch("https://a.test/report.pdf")
+    assert page["title"] == "Example Report"
+    assert "Synthetic annual report page one" in page["text"] and "Second page" in page["text"]
+    assert "truncated" not in page
+
+
+async def test_pdf_by_sniff_and_octet_stream_extension(tmp_path, monkeypatch):
+    dns(monkeypatch, {"a.test": ["93.184.216.34"]})
+    pdf = make_pdf(["Sniffed document text"])
+    assert "Sniffed" in (await make(tmp_path, ok(pdf, "")).fetch("https://a.test/x"))["text"]
+    p = await make(tmp_path, ok(pdf, "application/octet-stream")).fetch("https://a.test/files/doc.PDF")
+    assert "Sniffed" in p["text"]
+    with pytest.raises(FetchError, match="unsupported content type"):
+        await make(tmp_path, ok(pdf, "application/octet-stream")).fetch("https://a.test/files/blob")
+
+
+async def test_pdf_is_cached_and_text_capped(tmp_path, monkeypatch):
+    dns(monkeypatch, {"a.test": ["93.184.216.34"]})
+    calls = []
+
+    def h(req):
+        calls.append(req)
+        return httpx.Response(200, content=make_pdf(["word " * 100]),
+                              headers={"content-type": "application/pdf"})
+    f = make(tmp_path, h, max_text_chars=50)
+    p1 = await f.fetch("https://a.test/r.pdf")
+    assert len(p1["text"]) == 50 and p1["truncated"] == "true"
+    assert await f.fetch("https://a.test/r.pdf") == p1 and len(calls) == 1
+
+
+async def test_pdf_page_cap(tmp_path, monkeypatch):
+    from mye_agents.search import fetch as fetch_mod
+
+    dns(monkeypatch, {"a.test": ["93.184.216.34"]})
+    monkeypatch.setattr(fetch_mod, "_PDF_MAX_PAGES", 2)
+    monkeypatch.setattr(fetch_mod.extract_pdf, "__defaults__", (2,))
+    pdf = make_pdf(["page one text", "page two text", "page three text"])
+    page = await make(tmp_path, ok(pdf, "application/pdf")).fetch("https://a.test/r.pdf")
+    assert "page two" in page["text"] and "page three" not in page["text"] and page["truncated"] == "true"
+
+
+async def test_pdf_byte_cap_and_bad_pdfs(tmp_path, monkeypatch):
+    from mye_agents.search import fetch as fetch_mod
+
+    dns(monkeypatch, {"a.test": ["93.184.216.34"]})
+    monkeypatch.setattr(fetch_mod, "_PDF_MAX_BYTES", 300)
+    with pytest.raises(FetchError, match="PDF is larger"):
+        await make(tmp_path, ok(make_pdf(["x" * 400]), "application/pdf")).fetch("https://a.test/big.pdf")
+    monkeypatch.setattr(fetch_mod, "_PDF_MAX_BYTES", 8_000_000)
+    with pytest.raises(FetchError, match="PDF could not be read"):
+        await make(tmp_path, ok(b"%PDF-1.4 this is not a pdf", "application/pdf")).fetch("https://a.test/bad.pdf")
+    with pytest.raises(FetchError, match="no extractable text"):
+        await make(tmp_path, ok(make_pdf([""]), "application/pdf")).fetch("https://a.test/blank.pdf")
+
+
+async def test_pdf_still_goes_through_the_ssrf_guard(tmp_path, monkeypatch):
+    dns(monkeypatch, {"internal.test": ["10.0.0.5"]})
+    with pytest.raises(FetchError):
+        await make(tmp_path, ok(make_pdf(["secret"]), "application/pdf")).fetch("https://internal.test/a.pdf")
+
+
+async def test_request_headers_are_browser_like(tmp_path, monkeypatch):
+    dns(monkeypatch, {"a.test": ["93.184.216.34"]})
+    seen = []
+
+    def h(req):
+        seen.append(req)
+        return httpx.Response(200, content=b"hello", headers={"content-type": "text/plain"})
+    await make(tmp_path, h).fetch("https://a.test/")
+    hd = seen[0].headers
+    assert "text/html" in hd["accept"] and "application/pdf" in hd["accept"]
+    assert hd["accept-language"].startswith("en") and hd["accept-encoding"] == "identity"
+
+
+async def test_redirect_to_blocked_host_is_refused_but_public_redirect_followed(tmp_path, monkeypatch):
+    dns(monkeypatch, {"a.test": ["93.184.216.34"], "b.test": ["93.184.216.35"], "evil.test": ["127.0.0.1"]})
+
+    def h(req):
+        path = req.url.path
+        if path == "/to-b":
+            return httpx.Response(302, headers={"location": "https://b.test/ok"})
+        if path == "/to-evil":
+            return httpx.Response(302, headers={"location": "https://evil.test/x"})
+        return httpx.Response(200, content=b"landed", headers={"content-type": "text/plain"})
+    f = make(tmp_path, h)
+    assert (await f.fetch("https://a.test/to-b"))["finalUrl"] == "https://b.test/ok"
+    with pytest.raises(FetchError):
+        await f.fetch("https://a.test/to-evil")
+
+
+async def test_time_queued_behind_the_same_host_does_not_count_against_the_timeout(tmp_path, monkeypatch):
+    dns(monkeypatch, {"a.test": ["93.184.216.34"]})
+
+    async def h(req):
+        await asyncio.sleep(0.15)
+        return httpx.Response(200, content=b"text", headers={"content-type": "text/plain"})
+    f = make(tmp_path, h, timeout=0.4)
+    pages = await asyncio.gather(*(f.fetch(f"https://a.test/{i}") for i in range(4)))  # 0.6s in total
+    assert all(p["text"] == "text" for p in pages)

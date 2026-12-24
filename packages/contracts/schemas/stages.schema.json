@@ -25,7 +25,7 @@
           "required": ["passed", "reasons"],
           "properties": {
             "overall": { "type": "number" },
-            "threshold": { "type": "number" },
+            "threshold": { "type": "number" }, "verdict": { "$ref": "engine.schema.json#/$defs/Verdict" }, "assessed": { "type": "integer", "minimum": 0 }, "total": { "type": "integer", "minimum": 0 },
             "passed": { "type": "boolean" },
             "reasons": { "type": "array", "maxItems": 10, "items": { "type": "string", "maxLength": 300 } }
           }

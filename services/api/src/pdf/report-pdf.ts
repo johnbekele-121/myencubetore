@@ -22,6 +22,10 @@ export interface ReportPdfInput {
   /** From the score engine (never computed here). */
   overall: number;
   passesGate: boolean;
+  /** Engine verdict, with how many dimensions were assessed. Absent on legacy callers: rendered as before. */
+  verdict?: "go" | "conditional" | "no-go" | "incomplete";
+  assessed?: number;
+  total?: number;
   gate: number;
   questions?: readonly Question[];
 }
@@ -299,10 +303,13 @@ export async function buildReportPdf(input: ReportPdfInput): Promise<Uint8Array>
     [bold("Launch market", { color: C.muted, size: 9 })],
     [bold("Funding", { color: C.muted, size: 9 })],
   ];
-  const pass = input.passesGate;
+  const incomplete = input.verdict === "incomplete";
+  const pass = input.passesGate && !incomplete;
+  const basis = input.assessed !== undefined && input.total !== undefined ? `based on ${input.assessed} of ${input.total} dimensions` : undefined;
+  const accentBar = incomplete ? C.warn : pass ? C.good : C.crit;
   const values: Seg[][] = [
-    [chip(pass ? "Passes the gate" : "Below the gate", pass ? C.good : C.crit, pass ? C.goodBg : C.critBg, 10)],
-    [seg(`${input.overall.toFixed(1)} / 10`, "bold", 15, C.text), body(`  ·  gate ${input.gate.toFixed(1)}`)],
+    [incomplete ? chip("Incomplete", C.warn, C.warnBg, 10) : chip(pass ? "Passes the gate" : "Below the gate", pass ? C.good : C.crit, pass ? C.goodBg : C.critBg, 10)],
+    [seg(`${input.overall.toFixed(1)} / 10`, "bold", 15, C.text), body(basis ? `  ·  ${basis}` : `  ·  gate ${input.gate.toFixed(1)}`)],
     [
       chip(`${counts.cited} cited`, C.accent, C.accentSoft),
       body("  "),
@@ -321,7 +328,7 @@ export async function buildReportPdf(input: ReportPdfInput): Promise<Uint8Array>
   const boxTop = doc.cursorTop;
   const page = doc.currentPage();
   page.drawRectangle({ x: X, y: boxTop - boxH, width: W, height: boxH, color: rgb(...C.surface2), borderColor: rgb(...C.border), borderWidth: 0.75 });
-  page.drawRectangle({ x: X, y: boxTop - boxH, width: 3.5, height: boxH, color: rgb(...(pass ? C.good : C.crit)) });
+  page.drawRectangle({ x: X, y: boxTop - boxH, width: 3.5, height: boxH, color: rgb(...accentBar) });
   rows.forEach((label, i) => {
     const top = boxTop - pad - i * rowH;
     doc.drawAt(page, label, X + 16, top, 120);
@@ -372,10 +379,14 @@ export async function buildReportPdf(input: ReportPdfInput): Promise<Uint8Array>
     const mid = top - (rh - 8) / 2 + 0;
     doc.drawAt(pg, [seg(personaName(d.owner), "regular", 9.5, C.muted)], colOwner, top - 1, 100);
     const barY = mid - 4;
-    pg.drawRectangle({ x: colBar, y: barY, width: barW, height: 8, color: rgb(...C.border) });
-    pg.drawRectangle({ x: colBar, y: barY, width: Math.max(0, Math.min(barW, (d.score / 10) * barW)), height: 8, color: rgb(...C.accent) });
-    pg.drawRectangle({ x: colBar + gateX - 0.75, y: barY - 3, width: 1.5, height: 14, color: rgb(...C.text) });
-    doc.drawAt(pg, [seg(d.score.toFixed(1), "bold", 11, C.text)], colScore - 6, mid + 8, Infinity, "right");
+    if (d.assessed === false) {
+      doc.drawAt(pg, [muted("Not assessed", 10, "italic")], colBar, mid + 8, Infinity);
+    } else {
+      pg.drawRectangle({ x: colBar, y: barY, width: barW, height: 8, color: rgb(...C.border) });
+      pg.drawRectangle({ x: colBar, y: barY, width: Math.max(0, Math.min(barW, (d.score / 10) * barW)), height: 8, color: rgb(...C.accent) });
+      pg.drawRectangle({ x: colBar + gateX - 0.75, y: barY - 3, width: 1.5, height: 14, color: rgb(...C.text) });
+      doc.drawAt(pg, [seg(d.score.toFixed(1), "bold", 11, C.text)], colScore - 6, mid + 8, Infinity, "right");
+    }
     pg.drawLine({ start: { x: X, y: doc.cursorTop - rh }, end: { x: X + W, y: doc.cursorTop - rh }, thickness: 0.5, color: rgb(...C.border) });
     doc.y += rh;
   }
@@ -407,7 +418,7 @@ export async function buildReportPdf(input: ReportPdfInput): Promise<Uint8Array>
   dims.forEach((d, i) => {
     const all = byDim.get(d.key) ?? [];
     const list = shown(all);
-    sub(`${findingsNo}.${i + 1} ${d.label} · ${d.score.toFixed(1)}`, firstHeight(list));
+    sub(`${findingsNo}.${i + 1} ${d.label} · ${d.assessed === false ? "Not assessed" : d.score.toFixed(1)}`, firstHeight(list));
     if (!list.length) bullet([[muted("No findings recorded.", 10, "italic")]]);
     else findingList(list, all.length);
   });

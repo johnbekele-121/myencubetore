@@ -8,7 +8,8 @@ describe("WasmEngineClient (real @mye/engine)", () => {
   it("computes overall and the gate", async () => {
     const o = await engine.overall(report1);
     expect(o.overall).toBeGreaterThan(0);
-    expect(typeof o.passesGate).toBe("boolean");
+    expect(["go", "conditional", "no-go", "incomplete"]).toContain(o.verdict);
+    expect(o.total).toBe(report1.dimensions.length);
   });
   it("adjustScore changes the overall", async () => {
     const before = await engine.overall(report1);

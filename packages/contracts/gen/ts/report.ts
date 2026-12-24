@@ -79,6 +79,10 @@ export interface Dimension {
   score: number;
   manual?: boolean;
   owner: PersonaId;
+  /**
+   * True once a persona or the founder set a score for this dimension. New reports start every dimension at false. Absent on reports written before this field existed; treat absent as assessed.
+   */
+  assessed?: boolean;
 }
 /**
  * This interface was referenced by `Report`'s JSON-Schema

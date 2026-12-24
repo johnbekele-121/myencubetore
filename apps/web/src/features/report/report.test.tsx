@@ -87,11 +87,12 @@ describe("Report", () => {
     setup();
     await screen.findByText("Passes the gate");
     await user.click(document.querySelector('[data-anchor="tab:unit-economics"]') as HTMLElement);
-    expect(screen.getByText("Example finding that is an estimate.")).toBeInTheDocument();
+    // The selected tab lives in the URL, so the panel updates after the navigation settles.
+    expect(await screen.findByText("Example finding that is an estimate.")).toBeInTheDocument();
     expect(screen.queryByText("Example finding with a cited source.")).not.toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Unit economics" })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Show findings for Market size" }));
-    expect(screen.getByText("Example finding with a cited source.")).toBeInTheDocument();
+    expect(await screen.findByText("Example finding with a cited source.")).toBeInTheDocument();
     expect(document.querySelector('[data-anchor="tab:market-size"]')).toHaveAttribute("aria-selected", "true");
   });
 
@@ -308,6 +309,46 @@ describe("Report", () => {
       expect(alert).toHaveTextContent("Could not export the PDF: report not found");
       expect(clicked).toEqual([]);
       expect(screen.getByRole("button", { name: "Export PDF" })).toBeEnabled();
+    });
+  });
+
+  describe("assessed dimensions", () => {
+    const partial = () => {
+      const r = makeReport();
+      return makeReport({ dimensions: r.dimensions.map((d, i) => (i < 2 ? { ...d, assessed: false } : { ...d, assessed: true })) });
+    };
+
+    it("shows Not assessed without a score bar and a based-on caption", async () => {
+      previewOverall.mockResolvedValue({ overall: 6.3, passesGate: true, verdict: "go", assessed: 4, total: 6 });
+      const r = partial();
+      setup({ report: r });
+      await screen.findByText("Passes the gate");
+      const row = document.querySelector('[data-anchor="dim:market"]') as HTMLElement;
+      expect(row).toHaveTextContent("Not assessed");
+      expect(within(row).queryByRole("meter")).toBeNull();
+      expect(within(row).queryByLabelText(/score$/)).toBeNull();
+      const kpi = document.querySelector('[data-anchor="kpi:overall"]') as HTMLElement;
+      expect(kpi).toHaveTextContent("6.3 / 10");
+      expect(kpi).toHaveTextContent("Based on 4 of 6 dimensions");
+    });
+
+    it("labels the incomplete verdict, explains it and blocks approval", async () => {
+      previewOverall.mockResolvedValue({ overall: 6.3, passesGate: false, verdict: "incomplete", assessed: 2, total: 6 });
+      setup({ report: partial() });
+      const v = await screen.findByText("Incomplete");
+      expect(v.closest("[data-tone]")).toHaveAttribute("data-tone", "warn");
+      expect(screen.queryByText("Passes the gate")).toBeNull();
+      expect(screen.getByText("Too few dimensions were assessed for a verdict. Re-run due diligence.")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /Approve/ })).toBeDisabled();
+    });
+
+    it("leaves legacy reports unchanged", async () => {
+      setup();
+      await screen.findByText("Passes the gate");
+      expect(screen.queryByText("Not assessed")).toBeNull();
+      const kpi = document.querySelector('[data-anchor="kpi:overall"]') as HTMLElement;
+      expect(kpi).not.toHaveTextContent("/ 10");
+      expect(kpi).not.toHaveTextContent("Based on");
     });
   });
 });

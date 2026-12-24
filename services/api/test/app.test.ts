@@ -87,10 +87,24 @@ describe("api", () => {
     expect((await post("/reports/shiftplate/patches", patch([{ op: "setAssumption", assumptionId: "A4", status: "open", text: "no" }]))).status).toBe(400);
   });
 
-  it("blocks the prototype stage below the gate", async () => {
+  it("version 1 from the pipeline starts every dimension unassessed", async () => {
+    const latest = (await (await call("/reports/shiftplate/versions/latest")).json()) as { report: Report };
+    expect(latest.report.dimensions.length).toBeGreaterThan(0);
+    expect(latest.report.dimensions.every((d) => d.assessed === false)).toBe(true);
+  });
+
+  it("refuses the prototype stage while the report is incomplete, with the counts", async () => {
     const res = await post("/ideas/shiftplate/stage", { to: "prototype" });
     expect(res.status).toBe(409);
-    expect(((await res.json()) as { reason: string }).reason).toBe("below gate");
+    const b = (await res.json()) as { reason: string; error: string; verdict: string; assessed: number; total: number };
+    expect(b).toMatchObject({ reason: "incomplete", verdict: "incomplete", assessed: 0, total: 2 });
+    expect(b.error).toBe("Report incomplete: 0 of 2 dimensions assessed. Re-run due diligence.");
+  });
+
+  it("a persona score patch marks the dimension assessed", async () => {
+    await post("/reports/shiftplate/patches", patch([{ op: "adjustScore", dimension: "regulatory", delta: 0.5, evidence: "Supplier terms drafted" }]));
+    const latest = (await (await call("/reports/shiftplate/versions/latest")).json()) as { report: Report };
+    expect(latest.report.dimensions.map((d) => d.assessed)).toEqual([false, true]);
   });
 
   it("answers 501 until the evaluator is wired", async () => {

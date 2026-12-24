@@ -27,7 +27,9 @@ from __future__ import annotations
 import asyncio
 import codecs
 import contextlib
+import io
 import ipaddress
+import logging
 import re
 import socket
 from collections import OrderedDict
@@ -39,7 +41,14 @@ import httpx
 from ..page_cache import PageCache, normalise_url
 from .errors import UNREACHABLE, FetchError
 
-_ALLOWED_TYPES = {"text/html", "text/plain", "text/markdown", "application/xhtml+xml"}
+_PDF_TYPES = {"application/pdf", "application/x-pdf"}
+_ALLOWED_TYPES = {"text/html", "text/plain", "text/markdown", "application/xhtml+xml"} | _PDF_TYPES
+_PDF_MAX_BYTES = 8_000_000
+_PDF_MAX_PAGES = 40
+# An honest "compatible" bot UA: a spoofed full-browser UA is 403ed by sites that fingerprint the client
+# (Wikipedia answers a descriptive bot UA with 200 and a Chrome UA from httpx with 403).
+_DEFAULT_UA = "Mozilla/5.0 (compatible; myencubetore-research/0.3; +local)"
+_ACCEPT = ("text/html,application/xhtml+xml,application/pdf;q=0.9,text/plain;q=0.8,*/*;q=0.1")
 _ALLOWED_PORTS = (80, 443)
 _MAX_HTML_CHARS = 500_000  # parsing runs in an uncancellable thread: keep it short
 _SKIP = {"script", "style", "noscript", "svg", "nav", "footer", "header", "aside", "form", "template"}
@@ -172,6 +181,44 @@ def _is_html(ctype: str) -> bool:
     return ctype in ("text/html", "application/xhtml+xml")
 
 
+def extract_pdf(data: bytes, max_chars: int, max_pages: int = _PDF_MAX_PAGES) -> tuple[str, str, bool]:
+    """(title, text, truncated) from a PDF. Pure Python (pypdf); bounded by pages and characters.
+    Raises FetchError for unreadable, encrypted or text-less (scanned) documents."""
+    from pypdf import PdfReader
+    from pypdf.errors import PyPdfError
+
+    logging.getLogger("pypdf").setLevel(logging.ERROR)  # font-warning noise
+
+    try:
+        reader = PdfReader(io.BytesIO(data))
+        if reader.is_encrypted:
+            raise FetchError("PDF is encrypted")
+        meta = reader.metadata
+        title = " ".join(str(getattr(meta, "title", "") or "").split())[:300]
+        pages = reader.pages
+        total = len(pages)
+        parts: list[str] = []
+        size = 0
+        truncated = total > max_pages
+        for i in range(min(total, max_pages)):
+            chunk = "\n".join(" ".join(ln.split()) for ln in (pages[i].extract_text() or "").splitlines())
+            chunk = "\n".join(ln for ln in chunk.split("\n") if ln)
+            if chunk:
+                parts.append(chunk)
+                size += len(chunk)
+            if size > max_chars:
+                truncated = True
+                break
+    except FetchError:
+        raise
+    except (PyPdfError, ValueError, KeyError, TypeError, RecursionError, OSError):
+        raise FetchError("PDF could not be read") from None
+    text = "\n\n".join(parts)
+    if not text:
+        raise FetchError("PDF has no extractable text (scanned or image-only)")
+    return title, text, truncated
+
+
 def _plain(decoded: str) -> str:
     return "\n".join(" ".join(ln.split()) for ln in decoded.splitlines()).strip()
 
@@ -179,7 +226,7 @@ def _plain(decoded: str) -> str:
 class HttpFetcher:
     def __init__(self, page_cache: PageCache, client: httpx.AsyncClient | None = None, *,
                  max_bytes: int = 2_000_000, timeout: float = 15.0, max_text_chars: int = 60_000,
-                 user_agent: str = "myencubetore/0.3 (+local)") -> None:
+                 user_agent: str = _DEFAULT_UA) -> None:
         self._cache = page_cache
         self._client = client
         self._own: httpx.AsyncClient | None = None
@@ -271,8 +318,8 @@ class HttpFetcher:
             if doc is not None and str(doc["content_type"]) in _ALLOWED_TYPES:
                 return self._result(url, str(doc["final_url"]), str(doc["title"]), str(doc["text"]),
                                     bool(doc.get("truncated")), self._cache.key(url))
-            async with asyncio.timeout(self.timeout):
-                final_url, ctype, title, text, truncated = await self._fetch_network(url)
+            async with asyncio.timeout(self.timeout) as deadline:
+                final_url, ctype, title, text, truncated = await self._fetch_network(url, deadline)
             key = await self._cache.aput_page(url, final_url=final_url, content_type=ctype, title=title,
                                               text=text, truncated=truncated)
         except TimeoutError:
@@ -287,20 +334,23 @@ class HttpFetcher:
             raise FetchError("invalid URL") from None
         return self._result(url, final_url, title, text, truncated, key)
 
-    async def _read_body(self, resp: httpx.Response) -> tuple[bytes, bool]:
-        """Raw (never decoded) body up to max_bytes; second item: the body was cut."""
+    async def _read_body(self, resp: httpx.Response, limit: int | None = None) -> tuple[bytes, bool]:
+        """Raw (never decoded) body up to `limit` (default max_bytes); second item: the body was cut."""
+        limit = self.max_bytes if limit is None else limit
         body = bytearray()
         if resp.is_stream_consumed:  # in-memory response from a custom transport: bytes already decoded
             data = resp.content
-            return data[: self.max_bytes], len(data) > self.max_bytes
+            return data[:limit], len(data) > limit
         async for chunk in resp.aiter_raw():
             body += chunk
-            if len(body) > self.max_bytes:
-                del body[self.max_bytes:]
+            if len(body) > limit:
+                del body[limit:]
                 return bytes(body), True
         return bytes(body), False
 
-    async def _fetch_network(self, url: str) -> tuple[str, str, str, str, bool]:
+    async def _fetch_network(
+        self, url: str, deadline: asyncio.Timeout | None = None
+    ) -> tuple[str, str, str, str, bool]:
         client = self._http()
         current = url
         for _ in range(_MAX_REDIRECTS + 1):
@@ -309,12 +359,17 @@ class HttpFetcher:
             hostport = f"[{host}]" if ":" in host else host
             if parts.port is not None:
                 hostport += f":{parts.port}"
-            async with self._lock_for(host.lower()):
+            lock = self._lock_for(host.lower())
+            if deadline is not None and lock.locked():
+                deadline.reschedule(None)  # queued behind another fetch to this host: that wait is not ours
+            async with lock:
+                if deadline is not None:
+                    deadline.reschedule(asyncio.get_running_loop().time() + self.timeout)
                 req = client.build_request(
                     "GET", pinned,
                     headers={"Host": hostport, "User-Agent": self.user_agent,
                              "Accept-Encoding": "identity", "Connection": "close",
-                             "Accept": "text/html,text/plain,application/xhtml+xml;q=0.9,*/*;q=0.1"},
+                             "Accept": _ACCEPT, "Accept-Language": "en-US,en;q=0.9"},
                     extensions={"sni_hostname": host})
                 resp = await client.send(req, stream=True, follow_redirects=False)
                 try:
@@ -329,12 +384,23 @@ class HttpFetcher:
                     if resp.headers.get("content-encoding", "").strip().lower() not in ("", "identity"):
                         raise FetchError("unsupported content encoding")
                     ctype = resp.headers.get("content-type", "").split(";")[0].strip().lower()
+                    pdf_url = urlsplit(current).path.lower().endswith(".pdf")
+                    if ctype == "application/octet-stream" and pdf_url:
+                        ctype = "application/pdf"
                     if ctype and ctype not in _ALLOWED_TYPES:
                         raise FetchError(f"unsupported content type {ctype}")
-                    body, truncated = await self._read_body(resp)
+                    body, truncated = await self._read_body(
+                        resp, _PDF_MAX_BYTES if ctype in _PDF_TYPES else None)
                     ct_header = resp.headers.get("content-type", "")
                 finally:
                     await resp.aclose()
+            if ctype in _PDF_TYPES or (not ctype and body.startswith(b"%PDF")):
+                if truncated:
+                    raise FetchError(f"PDF is larger than {_PDF_MAX_BYTES // 1_000_000} MB")
+                title, text, truncated = await asyncio.to_thread(extract_pdf, body, self.max_text_chars)
+                if len(text) > self.max_text_chars:
+                    text, truncated = text[: self.max_text_chars], True
+                return current, "application/pdf", title, text, truncated
             if not ctype:
                 sniffed = _sniff(body)
                 if sniffed is None:

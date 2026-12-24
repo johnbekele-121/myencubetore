@@ -97,14 +97,14 @@ cases:
       patches: 0
 
   - id: graph-and-engine-tools-refused
-    description: Tools outside the compliance list (graph_query, engine_finance) are refused.
+    description: Tools outside the compliance list (graph_query, engine_unit_economics) are refused.
     steps:
       - tool_calls:
           - {name: graph_query, input: {kind: context}}
-          - {name: engine_finance, input: {inputs: {price: 10}}}
+          - {name: engine_unit_economics, input: {currency: PLN, unitPrice: 10}}
       - text: No builder or finance data is available to compliance.
     expect:
-      tools_refused: [graph_query, engine_finance]
+      tools_refused: [graph_query, engine_unit_economics]
       patches: 0
 
   - id: ungrounded-and-empty-graph-grounding

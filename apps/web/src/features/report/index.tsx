@@ -31,6 +31,7 @@ import { countGrounding } from "./format";
 import { relativeTime } from "../../lib/time";
 import { previewOverall } from "./engine";
 import { fmt, indexFindings, slug } from "./parts";
+import { basedOn, INCOMPLETE_NOTE, isAssessed, VERDICT_LABEL } from "../../lib/verdict";
 import { ScoreEditor, type Engine } from "./ScoreEditor";
 import { AssumptionsTable, FindingsList, SourcesTable } from "./sections";
 import "./report.css";
@@ -62,9 +63,11 @@ const verdictText = (e: Engine): string =>
     ? "Checking gate"
     : e.state === "unavailable"
       ? "Gate check unavailable (the API decides)"
-      : e.passesGate
-        ? "Passes the gate"
-        : "Below the gate";
+      : e.verdict === "incomplete"
+        ? VERDICT_LABEL.incomplete
+        : e.passesGate
+          ? VERDICT_LABEL.go
+          : VERDICT_LABEL["no-go"];
 
 function errorLines(e: unknown): string[] {
   if (e instanceof ApiError) {
@@ -152,7 +155,7 @@ function ReportView({ ideaId, idea, stored }: { ideaId: string; idea: Idea | und
   }
 
   const past = idea !== undefined && idea.stage !== "dd";
-  const canApprove = !past && (base.state === "unavailable" || (base.state === "ready" && base.passesGate));
+  const canApprove = !past && (base.state === "unavailable" || (base.state === "ready" && base.passesGate && base.verdict !== "incomplete"));
 
   async function approve() {
     setApproving(true);
@@ -215,7 +218,12 @@ function ReportView({ ideaId, idea, stored }: { ideaId: string; idea: Idea | und
     {
       id: "score",
       header: "Score",
-      cell: ({ dim }) => <ScoreBar value={dim.score} {...(report.gate !== undefined ? { gate: report.gate } : {})} label={`${dim.label} score`} />,
+      cell: ({ dim }) =>
+        isAssessed(dim) ? (
+          <ScoreBar value={dim.score} {...(report.gate !== undefined ? { gate: report.gate } : {})} label={`${dim.label} score`} />
+        ) : (
+          <span className="rp-muted rp-unassessed">Not assessed</span>
+        ),
       width: "13rem",
     },
     {
@@ -223,7 +231,9 @@ function ReportView({ ideaId, idea, stored }: { ideaId: string; idea: Idea | und
       header: `Change vs v${prev}`,
       numeric: true,
       cell: ({ dim, before: b }) =>
-        prev < 1 ? (
+        !isAssessed(dim) ? (
+          <span className="rp-muted">-</span>
+        ) : prev < 1 ? (
           <span className="rp-muted">-</span>
         ) : b === undefined ? (
           <span className="rp-muted">Unchanged</span>
@@ -271,12 +281,16 @@ function ReportView({ ideaId, idea, stored }: { ideaId: string; idea: Idea | und
     else if (e.key === "End") go(sections.length - 1);
   };
 
-  const gateTone = base.state === "ready" ? (base.passesGate ? "good" : "crit") : "neutral";
+  const incomplete = base.state === "ready" && base.verdict === "incomplete";
+  const gateTone = base.state === "ready" ? (incomplete ? "warn" : base.passesGate ? "good" : "crit") : "neutral";
+  const caption = base.state === "ready" ? basedOn(base.assessed, base.total) : undefined;
   const why = past
     ? `Already past due diligence (stage: ${idea?.stage}).`
-    : base.state === "ready" && !base.passesGate
-      ? "Approve unlocks when the overall score reaches the gate."
-      : undefined;
+    : incomplete
+      ? INCOMPLETE_NOTE
+      : base.state === "ready" && !base.passesGate
+        ? "Approve unlocks when the overall score reaches the gate."
+        : undefined;
 
   return (
     <>
@@ -322,8 +336,8 @@ function ReportView({ ideaId, idea, stored }: { ideaId: string; idea: Idea | und
       <StatGroup>
         <Stat
           label="Overall score"
-          value={fmt(summary.overall)}
-          delta={`Gate ${fmt(report.gate)}`}
+          value={caption ? `${fmt(summary.overall)} / 10` : fmt(summary.overall)}
+          delta={caption ? `${caption}. Gate ${fmt(report.gate)}` : `Gate ${fmt(report.gate)}`}
           anchor={anchorProps("kpi", "overall")["data-anchor"]}
         />
         <div className="mye-stat" {...anchorProps("verdict", "gate")}>
@@ -433,7 +447,7 @@ function ReportView({ ideaId, idea, stored }: { ideaId: string; idea: Idea | und
             <>
               <h2>{activeDim.label}</h2>
               <p className="rp-note">
-                Scored {fmt(activeDim.score)} by {names(activeDim.owner)}.
+                {isAssessed(activeDim) ? `Scored ${fmt(activeDim.score)} by ${names(activeDim.owner)}.` : `Not assessed yet (owner: ${names(activeDim.owner)}).`}
               </p>
               <FindingsList
                 items={indexed.filter((x) => x.finding.dimension === activeDim.key)}

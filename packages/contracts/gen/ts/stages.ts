@@ -34,6 +34,12 @@ export interface StageState {
   gate: {
     overall?: number;
     threshold?: number;
+    /**
+     * Overall verdict. "incomplete" when too few dimensions were assessed to judge.
+     */
+    verdict?: "go" | "conditional" | "no-go" | "incomplete";
+    assessed?: number;
+    total?: number;
     passed: boolean;
     /**
      * @maxItems 10

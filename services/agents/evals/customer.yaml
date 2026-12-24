@@ -121,10 +121,10 @@ cases:
       questions: 1
       patches: 0
 
-  - id: finance-engine-refused
-    description: engine_finance is not a customer tool; willingness to pay stays an estimate with a method.
+  - id: unit-economics-engine-refused
+    description: engine_unit_economics is not a customer tool; willingness to pay stays an estimate with a method.
     steps:
-      - tool_calls: [{name: engine_finance, input: {inputs: {price: 29}}}]
+      - tool_calls: [{name: engine_unit_economics, input: {currency: PLN, unitPrice: 29}}]
       - tool_calls:
           - name: propose_patch
             input:
@@ -137,6 +137,6 @@ cases:
                     grounding: {kind: estimate, method: "comparable product price, to be tested with interviews"}
       - text: Willingness to pay is an untested estimate.
     expect:
-      tools_refused: [engine_finance]
+      tools_refused: [engine_unit_economics]
       tools_ok: [propose_patch]
       patches: 1

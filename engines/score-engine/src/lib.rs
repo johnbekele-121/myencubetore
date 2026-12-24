@@ -20,18 +20,45 @@ pub enum Verdict {
     Go,
     Conditional,
     NoGo,
+    /// Too few dimensions were assessed to judge.
+    Incomplete,
 }
 
-/// Weighted mean of dimension scores. Empty or zero-weight input yields 0.
+/// Result of `score.overall`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OverallOutput {
+    pub overall: f64,
+    pub verdict: Verdict,
+    pub assessed: usize,
+    pub total: usize,
+}
+
+/// A dimension counts once a persona or the founder scored it; reports
+/// written before the flag existed (`None`) count as assessed.
+pub fn is_assessed(d: &Dimension) -> bool {
+    d.assessed.unwrap_or(true)
+}
+
+/// Weighted mean of assessed dimension scores. Nothing assessed or zero
+/// total weight yields 0.
 pub fn overall(dims: &[Dimension]) -> f64 {
-    let (num, den) = dims.iter().fold((0.0, 0.0), |(n, d), x| {
-        (n + x.score * x.weight, d + x.weight)
-    });
+    let (num, den) = dims
+        .iter()
+        .filter(|d| is_assessed(d))
+        .fold((0.0, 0.0), |(n, d), x| {
+            (n + x.score * x.weight, d + x.weight)
+        });
     if den > 0.0 {
         num / den
     } else {
         0.0
     }
+}
+
+/// Minimum assessed dimensions for a verdict: ceil(total * 3 / 4).
+pub fn min_assessed(total: usize) -> usize {
+    (total * 3).div_ceil(4)
 }
 
 /// Go at or above the gate, Conditional from 5.5, otherwise No-go.
@@ -42,6 +69,24 @@ pub fn verdict(overall: f64, gate: f64) -> Verdict {
         Verdict::Conditional
     } else {
         Verdict::NoGo
+    }
+}
+
+/// Overall, verdict and assessed counts in one pass.
+pub fn summarize(dims: &[Dimension], gate: f64) -> OverallOutput {
+    let total = dims.len();
+    let assessed = dims.iter().filter(|d| is_assessed(d)).count();
+    let o = overall(dims);
+    let v = if assessed < min_assessed(total) {
+        Verdict::Incomplete
+    } else {
+        verdict(o, gate)
+    };
+    OverallOutput {
+        overall: o,
+        verdict: v,
+        assessed,
+        total,
     }
 }
 
@@ -218,6 +263,7 @@ pub fn apply_patch(report: &Report, patch: &ReportPatch) -> Result<(Report, Diff
                 let d = dim_mut(&mut r, dimension)?;
                 d.score = *score;
                 d.manual = *manual;
+                d.assessed = Some(true);
             }
             Op::AdjustScore {
                 dimension,
@@ -232,6 +278,7 @@ pub fn apply_patch(report: &Report, patch: &ReportPatch) -> Result<(Report, Diff
                 }
                 let d = dim_mut(&mut r, dimension)?;
                 d.score = (d.score + delta).clamp(0.0, 10.0);
+                d.assessed = Some(true);
             }
             Op::SetScenario { scenario } => r.scenario = scenario.clone(),
             Op::AddSource { source } => {
@@ -244,17 +291,18 @@ pub fn apply_patch(report: &Report, patch: &ReportPatch) -> Result<(Report, Diff
     }
 
     for (a, b) in report.dimensions.iter().zip(&r.dimensions) {
-        if (a.score - b.score).abs() > f64::EPSILON {
+        if (a.score - b.score).abs() > f64::EPSILON || is_assessed(a) != is_assessed(b) {
             changed.insert(a.key.clone());
         }
     }
     r.version = report.version + 1;
-    let after = overall(&r.dimensions);
+    let after_sum = summarize(&r.dimensions, r.gate);
+    let after = after_sum.overall;
     let diff = Diff {
         changed_dims: changed.into_iter().collect(),
         overall_before: overall(&report.dimensions),
         overall_after: after,
-        verdict_after: verdict(after, r.gate),
+        verdict_after: after_sum.verdict,
         added_findings: added,
         removed_findings: removed,
     };
@@ -446,5 +494,138 @@ mod tests {
             assert!(r.dimensions.iter().all(|x| (0.0..=10.0).contains(&x.score)));
             assert!(d.overall_after >= lo - 1e-9 && d.overall_after <= hi + 1e-9);
         }
+    }
+
+    fn with_assessed(unassessed: &[&str]) -> Report {
+        let mut r = shiftplate();
+        for d in &mut r.dimensions {
+            d.assessed = Some(!unassessed.contains(&d.key.as_str()));
+        }
+        r
+    }
+
+    #[test]
+    fn legacy_report_without_flags_counts_everything() {
+        let r = shiftplate();
+        assert!(r.dimensions.iter().all(|d| d.assessed.is_none()));
+        let s = summarize(&r.dimensions, 6.5);
+        assert!((s.overall - 61.4 / 9.75).abs() < 1e-9);
+        assert_eq!((s.assessed, s.total), (9, 9));
+        assert_eq!(s.verdict, Verdict::Conditional);
+    }
+
+    #[test]
+    fn explicit_true_equals_absent() {
+        let all = with_assessed(&[]);
+        assert_eq!(overall(&all.dimensions), overall(&shiftplate().dimensions));
+    }
+
+    #[test]
+    fn seven_of_nine_gives_a_verdict_over_the_seven() {
+        let r = with_assessed(&["founder", "gtm"]);
+        let s = summarize(&r.dimensions, 6.5);
+        assert!((s.overall - 48.625 / 7.5).abs() < 1e-9);
+        assert_eq!((s.assessed, s.total), (7, 9));
+        assert_eq!(s.verdict, Verdict::Conditional);
+        assert_eq!(summarize(&r.dimensions, 6.4).verdict, Verdict::Go);
+        assert_eq!(summarize(&r.dimensions, 6.5).verdict, Verdict::Conditional);
+    }
+
+    #[test]
+    fn six_of_nine_is_incomplete_whatever_the_score() {
+        let r = with_assessed(&["founder", "gtm", "regulatory"]);
+        let s = summarize(&r.dimensions, 0.0);
+        assert_eq!((s.assessed, s.total), (6, 9));
+        assert_eq!(s.verdict, Verdict::Incomplete);
+        // (61.4 - 5.9 - 6.875 - 5.5) / (9.75 - 1 - 1.25 - 1)
+        assert!((s.overall - 43.125 / 6.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn none_assessed_is_zero_and_incomplete() {
+        let keys: Vec<String> = shiftplate()
+            .dimensions
+            .iter()
+            .map(|d| d.key.clone())
+            .collect();
+        let refs: Vec<&str> = keys.iter().map(String::as_str).collect();
+        let r = with_assessed(&refs);
+        let s = summarize(&r.dimensions, 6.5);
+        assert_eq!(s.overall, 0.0);
+        assert_eq!((s.assessed, s.total), (0, 9));
+        assert_eq!(s.verdict, Verdict::Incomplete);
+    }
+
+    #[test]
+    fn min_assessed_thresholds() {
+        assert_eq!(min_assessed(9), 7);
+        assert_eq!(min_assessed(8), 6);
+        assert_eq!(min_assessed(4), 3);
+        assert_eq!(min_assessed(1), 1);
+        assert_eq!(min_assessed(0), 0);
+    }
+
+    #[test]
+    fn empty_dimension_list_is_not_incomplete() {
+        let s = summarize(&[], 6.5);
+        assert_eq!((s.overall, s.assessed, s.total), (0.0, 0, 0));
+        assert_eq!(s.verdict, Verdict::NoGo);
+    }
+
+    #[test]
+    fn verdict_serializes_kebab_case() {
+        assert_eq!(
+            serde_json::to_value(Verdict::Incomplete).unwrap(),
+            json!("incomplete")
+        );
+        assert_eq!(serde_json::to_value(Verdict::NoGo).unwrap(), json!("no-go"));
+    }
+
+    #[test]
+    fn set_score_flips_assessed() {
+        let r = with_assessed(&["founder", "gtm", "regulatory"]);
+        assert_eq!(summarize(&r.dimensions, 6.5).verdict, Verdict::Incomplete);
+        let p = patch(json!([{"op":"setScore","dimension":"gtm","score":6.0,"manual":false}]));
+        let (r2, d) = apply_patch(&r, &p).unwrap();
+        let get = |k: &str| r2.dimensions.iter().find(|d| d.key == k).unwrap().assessed;
+        assert_eq!(get("gtm"), Some(true));
+        assert_eq!(get("founder"), Some(false));
+        assert_eq!(get("regulatory"), Some(false));
+        assert!(d.changed_dims.contains(&"gtm".to_string()));
+        // 7 of 9 now: (43.125 + 6 * 1.25) / 7.75 = 6.532
+        assert_eq!(d.verdict_after, Verdict::Go);
+    }
+
+    #[test]
+    fn adjust_score_flips_assessed_and_other_ops_do_not() {
+        let r = with_assessed(&["founder"]);
+        let p = patch(json!([
+            {"op":"setThesis","thesis":"A new thesis that is long enough."}
+        ]));
+        let (r1, _) = apply_patch(&r, &p).unwrap();
+        let f = |r: &Report| {
+            r.dimensions
+                .iter()
+                .find(|d| d.key == "founder")
+                .unwrap()
+                .assessed
+        };
+        assert_eq!(f(&r1), Some(false));
+        let mut p = patch(
+            json!([{"op":"adjustScore","dimension":"founder","delta":0.5,"evidence":"interview"}]),
+        );
+        p.base_version = r1.version;
+        let (r2, _) = apply_patch(&r1, &p).unwrap();
+        assert_eq!(f(&r2), Some(true));
+    }
+
+    #[test]
+    fn legacy_dimension_gets_flag_on_score_op() {
+        let r = shiftplate();
+        let p = patch(json!([{"op":"setScore","dimension":"gtm","score":6.0,"manual":true}]));
+        let (r2, _) = apply_patch(&r, &p).unwrap();
+        let g = |r: &Report, k: &str| r.dimensions.iter().find(|d| d.key == k).unwrap().assessed;
+        assert_eq!(g(&r2, "gtm"), Some(true));
+        assert_eq!(g(&r2, "market"), None);
     }
 }

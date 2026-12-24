@@ -125,6 +125,10 @@
         },
         "owner": {
           "$ref": "#/$defs/PersonaId"
+        },
+        "assessed": {
+          "type": "boolean",
+          "description": "True once a persona or the founder set a score for this dimension. New reports start every dimension at false. Absent on reports written before this field existed; treat absent as assessed."
         }
       }
     },
