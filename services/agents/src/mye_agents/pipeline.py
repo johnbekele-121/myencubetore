@@ -204,7 +204,14 @@ async def _run(a: argparse.Namespace) -> int:
     pipe = Pipeline(router=router, publisher=bus, sink=sink, tools=tools, max_concurrency=a.concurrency)
     req = RunRequest(run_id=run_id, idea_id=a.idea_id, user_id="local", raw_idea=a.idea,
                      scenario={"market": a.market, "funding": a.funding}, personas=a.personas)
-    result = await pipe.run(req)
+    try:
+        result = await pipe.run(req)
+    except RuntimeError as e:
+        if "engine_unavailable" not in str(e):
+            raise
+        _err("the score engine module (mye_engine) is not installed: build it with "
+             "`uv sync --all-packages` (needs the Rust toolchain), then run again")
+        return 2
 
     path = bundle.write() if bundle is not None else None
     landed = len(bundle.bundle()["patches"]) if bundle is not None and bundle.view is not None else proposed
