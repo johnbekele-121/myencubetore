@@ -26,6 +26,35 @@ export type FactNodeType =
  * via the `definition` "DocumentStatus".
  */
 export type DocumentStatus = "queued" | "processing" | "done" | "failed";
+/**
+ * Why the profile service is asking: facts contradict, repeat, are vague, have an uncertain type, or lack a detail.
+ *
+ * This interface was referenced by `ProfilePayloads`'s JSON-Schema
+ * via the `definition` "ProfileQuestionKind".
+ */
+export type ProfileQuestionKind = "conflict" | "duplicate" | "ambiguous" | "unclear-type" | "missing-detail";
+/**
+ * This interface was referenced by `ProfilePayloads`'s JSON-Schema
+ * via the `definition` "ProfileQuestionStatus".
+ */
+export type ProfileQuestionStatus = "open" | "resolved" | "dismissed";
+/**
+ * POST /v1/profile/questions/:id/answer body: one option value, free text, or both.
+ *
+ * This interface was referenced by `ProfilePayloads`'s JSON-Schema
+ * via the `definition` "ProfileQuestionAnswer".
+ */
+export type ProfileQuestionAnswer = ProfileQuestionAnswer1 & {
+  /**
+   * @minItems 1
+   * @maxItems 1
+   */
+  selected?: [string];
+  text?: string;
+};
+export type ProfileQuestionAnswer1 = {
+  [k: string]: unknown | undefined;
+};
 
 /**
  * Builder-profile payloads for /v1/profile/* (Python services/profile -> Node proxy -> web). Only the $defs are used. Graph responses are graph.schema.json BuilderGraph. No identity attributes exist in any shape here.
@@ -70,6 +99,12 @@ export interface Fact {
   source: string;
   level?: number;
   props?: FactProps;
+  /**
+   * Present and non-empty while an open ProfileQuestion involves this fact.
+   *
+   * @maxItems 20
+   */
+  openQuestionIds?: string[];
 }
 /**
  * Counts per sensitivity category. Dropped text is never returned.
@@ -119,6 +154,10 @@ export interface ProfileDocument {
    * Facts proposed when processing finished
    */
   facts: number;
+  /**
+   * Open questions raised by this document
+   */
+  questions?: number;
   invalid?: number;
   attempts: number;
   error?: {
@@ -155,6 +194,10 @@ export interface ProfileDocumentDetail {
    * Facts proposed when processing finished
    */
   facts: number;
+  /**
+   * Open questions raised by this document
+   */
+  questions?: number;
   invalid?: number;
   attempts: number;
   error?: {
@@ -266,6 +309,109 @@ export interface FactList {
         ImportLogEntry,
         ImportLogEntry
       ];
+}
+/**
+ * One choice. How it changes facts is stored inside the profile service and is not part of the payload.
+ *
+ * This interface was referenced by `ProfilePayloads`'s JSON-Schema
+ * via the `definition` "ProfileQuestionOption".
+ */
+export interface ProfileQuestionOption {
+  value: string;
+  label: string;
+  description?: string;
+}
+/**
+ * A clarification question about imported facts, answered by the builder. Owned by the profile service.
+ *
+ * This interface was referenced by `ProfilePayloads`'s JSON-Schema
+ * via the `definition` "ProfileQuestion".
+ */
+export interface ProfileQuestion {
+  id: string;
+  kind: ProfileQuestionKind;
+  text: string;
+  /**
+   * @minItems 1
+   * @maxItems 6
+   */
+  factIds:
+    | [string]
+    | [string, string]
+    | [string, string, string]
+    | [string, string, string, string]
+    | [string, string, string, string, string]
+    | [string, string, string, string, string, string];
+  /**
+   * @maxItems 5
+   */
+  options:
+    | []
+    | [ProfileQuestionOption]
+    | [ProfileQuestionOption, ProfileQuestionOption]
+    | [ProfileQuestionOption, ProfileQuestionOption, ProfileQuestionOption]
+    | [ProfileQuestionOption, ProfileQuestionOption, ProfileQuestionOption, ProfileQuestionOption]
+    | [
+        ProfileQuestionOption,
+        ProfileQuestionOption,
+        ProfileQuestionOption,
+        ProfileQuestionOption,
+        ProfileQuestionOption
+      ];
+  allowOther: boolean;
+  status: ProfileQuestionStatus;
+  /**
+   * ISO-8601 UTC timestamp
+   */
+  createdAt: string;
+  documentId?: string;
+  why?: string;
+  answer?: ProfileQuestionAnswer;
+  /**
+   * ISO-8601 UTC timestamp
+   */
+  answeredAt?: string;
+  /**
+   * Plain sentence saying what changed, e.g. which fact was kept.
+   */
+  outcome?: string;
+}
+/**
+ * GET /v1/profile/questions.
+ *
+ * This interface was referenced by `ProfilePayloads`'s JSON-Schema
+ * via the `definition` "ProfileQuestionList".
+ */
+export interface ProfileQuestionList {
+  /**
+   * @maxItems 200
+   */
+  questions: ProfileQuestion[];
+  /**
+   * Number of open questions
+   */
+  open: number;
+}
+/**
+ * Response of POST /v1/profile/questions/:id/answer and /dismiss.
+ *
+ * This interface was referenced by `ProfilePayloads`'s JSON-Schema
+ * via the `definition` "ProfileQuestionResult".
+ */
+export interface ProfileQuestionResult {
+  question: ProfileQuestion;
+  /**
+   * Facts changed or created by the answer, in their new state
+   *
+   * @maxItems 50
+   */
+  facts: Fact[];
+  /**
+   * Fact ids that no longer exist
+   *
+   * @maxItems 50
+   */
+  removed: string[];
 }
 /**
  * This interface was referenced by `ProfilePayloads`'s JSON-Schema

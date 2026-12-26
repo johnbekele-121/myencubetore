@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Hono } from "hono";
 import { createServer } from "../src/server.js";
 import { SqliteRepo } from "../src/repo-sqlite.js";
-import { profileProxy, PROFILE_TIMEOUT_MS } from "../src/profile-proxy.js";
+import { profileProxy, PROFILE_ANSWER_TIMEOUT_MS, PROFILE_TIMEOUT_MS } from "../src/profile-proxy.js";
 import { fakeEngine } from "./fixtures.js";
 
 const TOKEN = "fake-token-0000000000000000000000000000";
@@ -86,6 +86,9 @@ describe("profile proxy", () => {
     ["GET", "/v1/profile/graph", "/v1/profile/graph"],
     ["GET", "/v1/profile/coverage?ideaId=example&market=PL&funding=angel", "/v1/profile/coverage?ideaId=example&market=PL&funding=angel"],
     ["GET", "/v1/profile/agent-context?ideaId=example", "/v1/profile/agent-context?ideaId=example"],
+    ["GET", "/v1/profile/questions?status=open", "/v1/profile/questions?status=open"],
+    ["POST", "/v1/profile/questions/q_0a1b2c3d/answer", "/v1/profile/questions/q_0a1b2c3d/answer", JSON.stringify({ selected: ["o1"] })],
+    ["POST", "/v1/profile/questions/q_0a1b2c3d/dismiss", "/v1/profile/questions/q_0a1b2c3d/dismiss"],
   ];
   for (const [method, path, expected, body] of cases) {
     it(`${method} ${path} forwards method, path, body and bearer`, async () => {
@@ -246,6 +249,144 @@ describe("profile proxy", () => {
 
   it("default timeout is 15 s, import included", () => {
     expect(PROFILE_TIMEOUT_MS).toBe(15_000);
+  });
+
+  it("answer default timeout is 60 s, above the 45 s upstream model cap", () => {
+    expect(PROFILE_ANSWER_TIMEOUT_MS).toBe(60_000);
+  });
+
+  it("422 for a malformed question id on answer and dismiss, without forwarding", async () => {
+    const call = mk(await startPython());
+    for (const [method, path, body] of [
+      ["POST", "/v1/profile/questions/BAD/answer", JSON.stringify({ selected: ["o1"] })],
+      ["POST", "/v1/profile/questions/f_0a1b2c3d/answer", JSON.stringify({ selected: ["o1"] })],
+      ["POST", "/v1/profile/questions/q_xyz/answer", JSON.stringify({ selected: ["o1"] })],
+      ["POST", "/v1/profile/questions/q_0a1b/dismiss", undefined],
+      ["POST", "/v1/profile/questions/Q_0A1B2C3D/dismiss", undefined],
+    ] as const) {
+      const res = await call(path, { method, ...(body !== undefined ? { body } : {}) });
+      expect(res.status).toBe(422);
+      expect(await res.json()).toMatchObject({ error: { code: "invalid_request" } });
+    }
+    expect(seen).toHaveLength(0);
+  });
+
+  it("answer forwards a free-text body and passes the 200 result through", async () => {
+    const body = JSON.stringify({ text: "I led the team for two years" });
+    const result = { question: { id: "q_0a1b2c3d", status: "resolved" }, facts: [], removed: [] };
+    const f = upstream(200, result);
+    const call = mk("http://127.0.0.1:1", { fetch: f });
+    const res = await call("/v1/profile/questions/q_0a1b2c3d/answer", { method: "POST", body });
+    expect(res.status).toBe(200);
+    expect(res.headers.get("cache-control")).toBe("no-store");
+    expect(await res.json()).toEqual(result);
+    const [url, init] = f.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("http://127.0.0.1:1/v1/profile/questions/q_0a1b2c3d/answer");
+    expect(init.method).toBe("POST");
+    expect(init.body).toBe(body);
+  });
+
+  it("answer maps 409 and 422 to their status and code, never echoing upstream text", async () => {
+    const secret = "profile-text-that-must-not-leak";
+    for (const [status, code] of [
+      [409, "not_open"],
+      [422, "invalid_request"],
+    ] as const) {
+      const call = mk("http://127.0.0.1:1", { fetch: upstream(status, { error: { code, message: secret } }) });
+      const res = await call("/v1/profile/questions/q_0a1b2c3d/answer", { method: "POST", body: JSON.stringify({ selected: ["o1"] }) });
+      expect(res.status).toBe(status);
+      const text = await res.text();
+      expect(text).not.toContain(secret);
+      expect(JSON.parse(text)).toMatchObject({ error: { code } });
+    }
+  });
+
+  it("question error codes map to their status, code and fixed message, never echoing upstream text", async () => {
+    const secret = "profile-text-that-must-not-leak";
+    const answer = { method: "POST", body: JSON.stringify({ selected: ["o1"] }) };
+    for (const [path, init, status, code, msg] of [
+      ["/v1/profile/questions/q_0a1b2c3d/answer", answer, 409, "not_open", "already answered or skipped"],
+      ["/v1/profile/questions/q_0a1b2c3d/answer", answer, 422, "nothing_to_store", "never stored"],
+      ["/v1/profile/questions/q_0a1b2c3d/answer", answer, 502, "clarify_failed", "nothing was changed"],
+      ["/v1/profile/facts/f_0a1b2c3d/confirm", { method: "POST" }, 409, "question_open", "answer or skip the open question"],
+    ] as const) {
+      const call = mk("http://127.0.0.1:1", { fetch: upstream(status, { error: { code, message: secret } }) });
+      const res = await call(path, init);
+      expect(res.status).toBe(status);
+      const text = await res.text();
+      expect(text).not.toContain(secret);
+      const body = JSON.parse(text) as { error: { code: string; message: string } };
+      expect(body.error.code).toBe(code);
+      expect(body.error.message).toContain(msg);
+    }
+  });
+
+  it("dismiss passes 200 and 404 through with no body upstream", async () => {
+    const f = upstream(200, { question: { id: "q_0a1b2c3d", status: "dismissed" }, facts: [], removed: [] });
+    const ok = await mk("http://127.0.0.1:1", { fetch: f })("/v1/profile/questions/q_0a1b2c3d/dismiss", { method: "POST" });
+    expect(ok.status).toBe(200);
+    const [, init] = f.mock.calls[0] as unknown as [string, RequestInit];
+    expect(init.body).toBeUndefined();
+    const missing = await mk("http://127.0.0.1:1", { fetch: upstream(404, { error: { code: "not_found", message: "x" } }) })(
+      "/v1/profile/questions/q_0a1b2c3d/dismiss",
+      { method: "POST" },
+    );
+    expect(missing.status).toBe(404);
+    expect(await missing.json()).toMatchObject({ error: { code: "not_found" } });
+  });
+
+  it("413 for an oversized answer body, without forwarding", async () => {
+    const call = mk(await startPython());
+    const res = await call("/v1/profile/questions/q_0a1b2c3d/answer", { method: "POST", body: JSON.stringify({ text: "x".repeat(20 * 1024) }) });
+    expect(res.status).toBe(413);
+    expect(res.headers.get("cache-control")).toBe("no-store");
+    expect(seen).toHaveLength(0);
+  });
+
+  it("504 on timeout for the question routes", async () => {
+    delayMs = 300;
+    const url = await startPython();
+    const app = new Hono().route("/", profileProxy({ agentsUrl: url, internalToken: TOKEN, timeoutMs: 50, answerTimeoutMs: 50 }));
+    const list = await app.request("/v1/profile/questions");
+    expect(list.status).toBe(504);
+    expect(await list.json()).toMatchObject({ error: { code: "upstream_timeout" } });
+    const answer = await app.request("/v1/profile/questions/q_0a1b2c3d/answer", {
+      method: "POST",
+      body: JSON.stringify({ selected: ["o1"] }),
+      headers: { "content-type": "application/json" },
+    });
+    expect(answer.status).toBe(504);
+    const dismiss = await app.request("/v1/profile/questions/q_0a1b2c3d/dismiss", { method: "POST" });
+    expect(dismiss.status).toBe(504);
+  });
+
+  it("answers get the longer timeout; other question routes keep the short one", async () => {
+    delayMs = 150;
+    const url = await startPython();
+    const app = new Hono().route("/", profileProxy({ agentsUrl: url, internalToken: TOKEN, timeoutMs: 50, answerTimeoutMs: 1000 }));
+    const answer = await app.request("/v1/profile/questions/q_0a1b2c3d/answer", {
+      method: "POST",
+      body: JSON.stringify({ text: "I led the team for two years" }),
+      headers: { "content-type": "application/json" },
+    });
+    expect(answer.status).toBe(200);
+    expect(await answer.json()).toMatchObject({ marker: "from-python" });
+    const dismiss = await app.request("/v1/profile/questions/q_0a1b2c3d/dismiss", { method: "POST" });
+    expect(dismiss.status).toBe(504);
+    expect(await dismiss.json()).toMatchObject({ error: { code: "upstream_timeout" } });
+  });
+
+  it("a small answer timeout still gives 504 upstream_timeout for answers", async () => {
+    delayMs = 300;
+    const url = await startPython();
+    const app = new Hono().route("/", profileProxy({ agentsUrl: url, internalToken: TOKEN, timeoutMs: 50, answerTimeoutMs: 50 }));
+    const res = await app.request("/v1/profile/questions/q_0a1b2c3d/answer", {
+      method: "POST",
+      body: JSON.stringify({ selected: ["o1"] }),
+      headers: { "content-type": "application/json" },
+    });
+    expect(res.status).toBe(504);
+    expect(await res.json()).toMatchObject({ error: { code: "upstream_timeout" } });
   });
 
   it("sends no authorization header without an internal token", async () => {

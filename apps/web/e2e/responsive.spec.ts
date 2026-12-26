@@ -27,7 +27,7 @@ const ROUTES: Route[] = [
   { name: "report", path: idea("report") },
   { name: "versions", path: idea("versions") },
   { name: "qa", path: idea("qa") },
-  ...["facts", "import", "graph", "coverage", "context"].map((t) => ({ name: `profile-${t}`, path: () => "/profile", tab: `tab:profile-${t}` })),
+  ...["questions", "facts", "import", "graph", "coverage", "context"].map((t) => ({ name: `profile-${t}`, path: () => "/profile", tab: `tab:profile-${t}` })),
   { name: "settings", path: () => "/settings" },
   { name: "prototype", path: idea("prototype") },
   { name: "plan", path: idea("plan") },
@@ -83,6 +83,12 @@ async function seed(playwright: PlaywrightTestArgs["playwright"], baseURL: strin
   await ok(await api.post(`/v1/ideas/${pending.id}/intake`, { data: {} }), "intake start");
   ids.pending = pending.id;
   await ok(await api.post("/v1/profile/import", { data: { text: "I build backend software in Python. I know logistics and marketplace operations.", source: "paste" } }), "profile import");
+  // A conflict on one subject (the mock model turns each "<N> years of <X>" sentence into a fact) leaves one open profile question,
+  // so the questions tab, the gated Confirm and the import row's question link are all on screen.
+  await ok(await api.post("/v1/profile/import", { data: { text: "Five years of example bookkeeping. Three years of example bookkeeping.", source: "notes" } }), "profile import (conflict)");
+  await expect
+    .poll(async () => (await (await api.get("/v1/profile/questions?status=open")).json()).open, { timeout: 60_000, intervals: [500] })
+    .toBeGreaterThan(0);
   await api.dispose();
 }
 

@@ -1,8 +1,10 @@
+import { useEffect } from "react";
 import { useSearchParams } from "react-router-dom";
 import { PageHeader, Field, Select, Stat, StatGroup, Tabs, type TabItem } from "@mye/ui";
 import { anchorProps } from "../../anchors";
 import { api as defaultApi, type Api, type Idea, type ProfileCoverage, type ProfileFacts, type ProfileScenario } from "../../api/client";
 import { ideaTitle } from "../../lib/idea";
+import { useOpenQuestions } from "../../state/profileQuestions";
 import { useQuery } from "../../state/useQuery";
 import { useSetUrlParams, useUrlParam } from "../../state/useUrlState";
 import "./profile.css";
@@ -12,10 +14,11 @@ import { FactsTab } from "./FactsTab";
 import { GraphTab } from "./GraphTab";
 import { ImportTab } from "./ImportTab";
 import { KEYS } from "./common";
+import { QuestionsTab } from "./QuestionsTab";
 
 const MARKETS = ["PL", "US", "UK", "EU", "*"];
 const FUNDING = ["bootstrapped", "angel", "vc", "grant"];
-const TABS = ["facts", "import", "graph", "coverage", "context"];
+const TABS = ["facts", "questions", "import", "graph", "coverage", "context"];
 
 const ideaLabel = (i: Idea): string => ideaTitle(i, 60);
 
@@ -79,6 +82,13 @@ export function ProfileScreen({ api }: { api: Api }) {
   // header stats share their queries (and cache) with the tabs
   const facts = useQuery<ProfileFacts>(KEYS.facts, (signal) => api.profile.facts(undefined, { signal }));
   const coverage = useQuery<ProfileCoverage>(ideaId ? KEYS.coverage(ideaId, scenario.market, scenario.funding) : null, (signal) => api.profile.coverage(ideaId!, scenario, { signal }));
+  const openQs = useOpenQuestions(api);
+  const openQuestions = openQs.data?.open ?? 0;
+  // the count may be stale after an import finished elsewhere: read it again on arrival (joins a fetch already in flight)
+  const refetchOpen = openQs.refetch;
+  useEffect(() => {
+    refetchOpen();
+  }, [refetchOpen]);
   const all = facts.data?.facts;
   const confirmed = all ? all.filter((f) => f.status === "confirmed").length : undefined;
   const pending = all ? all.filter((f) => f.status === "pending").length : undefined;
@@ -94,7 +104,13 @@ export function ProfileScreen({ api }: { api: Api }) {
     />
   );
 
-  const items: TabItem[] = [
+  const questionsTab: TabItem = {
+    id: "questions",
+    label: openQuestions > 0 ? `Needs your input (${openQuestions})` : "Needs your input",
+    tabProps: anchorProps("tab", "profile-questions"),
+    content: <QuestionsTab api={api} />,
+  };
+  const rest: TabItem[] = [
     { id: "facts", label: "Facts", tabProps: anchorProps("tab", "profile-facts"), content: <FactsTab api={api} /> },
     { id: "import", label: "Import", tabProps: anchorProps("tab", "profile-import"), content: <ImportTab api={api} /> },
     { id: "graph", label: "Knowledge graph", tabProps: anchorProps("tab", "profile-graph"), content: <GraphTab api={api} /> },
@@ -121,6 +137,8 @@ export function ProfileScreen({ api }: { api: Api }) {
       ),
     },
   ];
+  // first in reading order while something waits for an answer, otherwise after the facts
+  const items: TabItem[] = openQuestions > 0 ? [questionsTab, ...rest] : [rest[0]!, questionsTab, ...rest.slice(1)];
   const tab = TABS.includes(rawTab) ? rawTab : "facts";
   return (
     <div className="profile">

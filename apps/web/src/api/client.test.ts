@@ -28,6 +28,27 @@ describe("api client", () => {
     expect(f.calls[1]?.body).toEqual({ raw: "Example idea: shared tool library" });
   });
 
+  it("calls the profile question routes", async () => {
+    const result = { question: {}, facts: [], removed: [] };
+    const f = mockFetch({
+      "GET /v1/profile/questions": { questions: [], open: 0 },
+      "POST /v1/profile/questions/q_0a1b2c3d/answer": result,
+      "POST /v1/profile/questions/q_0a1b2c3d/dismiss": result,
+    });
+    const api = createApi({ fetch: f });
+    await api.profile.questions.list();
+    await api.profile.questions.list("all");
+    await api.profile.questions.answer("q_0a1b2c3d", { selected: ["six"] });
+    await api.profile.questions.dismiss("q_0a1b2c3d");
+    expect(f.calls.map((c) => `${c.method} ${c.url}`)).toEqual([
+      "GET /v1/profile/questions",
+      "GET /v1/profile/questions?status=all",
+      "POST /v1/profile/questions/q_0a1b2c3d/answer",
+      "POST /v1/profile/questions/q_0a1b2c3d/dismiss",
+    ]);
+    expect(f.calls[2]?.body).toEqual({ selected: ["six"] });
+  });
+
   it("maps error bodies to ApiError", async () => {
     const f = mockFetch({
       "POST /v1/settings/providers": () => json({ error: "invalid", messages: ["/baseUrl must be https"] }, 422),

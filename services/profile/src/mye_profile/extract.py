@@ -29,6 +29,7 @@ Reply with exactly one JSON object and nothing else (no prose, no markdown fence
 Rules:
 - Extract only professional facts: skills, roles, domains, organizations, education, assets, goals, constraints, work preferences, weekly availability, money figures the builder states for the venture.
 - Money figures the builder states for the venture are nodeType Finance; working-style preferences are Preference; everything else is a professional fact. Never put amounts in other types.
+- Keep the builder's words. Do not add detail the text does not state (a skill, domain, duration, level or result): a vague claim such as "good with data" stays vague, and a later review will ask about it.
 - Skill level: 1 working, 2 strong, 3 production-proven. confidence reflects how clearly the text states the fact.
 - capabilities: tag a fact with 0-3 ids from the capability list below only when the fact is real evidence of that capability; never invent ids.
 - At most {MAX_FACTS} facts and {MAX_EDGES} edges. Edges connect refs from your own facts .
@@ -142,7 +143,7 @@ async def extract(router: Any, kept: list[str], source: str, *, user_id: str,
     system = system_prompt(known)
     for attempt in range(2):
         req = ChatRequest(system=system, messages=list(messages), max_tokens=MAX_OUTPUT_TOKENS,
-                          temperature=0.0, tags={"task": "profile.import"})
+                          tags={"task": "profile.import"})
         resp = await router.complete("fast", req, user_id=user_id, run_id="profile-import",
                                      agent_id="profile")
         last = resp.text
