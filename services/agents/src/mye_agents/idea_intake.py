@@ -150,7 +150,12 @@ def _answer_text(ex: IntakeExchange) -> str | None:
 
 def apply_answers(req: IntakeTurnRequest) -> tuple[dict[str, str], dict[str, str]]:
     """(brief, scenario) after applying every answered exchange in order; later answers win."""
-    brief: dict[str, str] = {k: v for k, v in req.brief.dump().items() if k in BRIEF_FIELDS}
+    # A field with an answered exchange is re-derived every turn (so an edited answer changes it): it is not
+    # seeded from the stored brief. Fields nobody answered (filled from the idea text) keep their value.
+    answered_now = {ex.question.field for ex in req.exchanges if ex.answer is not None}
+    brief: dict[str, str] = {
+        k: v for k, v in req.brief.dump().items() if k in BRIEF_FIELDS and k not in answered_now
+    }
     scenario: dict[str, str] = {}
     market = _valid_market(req.scenario.market)
     if market:
@@ -193,8 +198,10 @@ def _idea_words(req: IntakeTurnRequest) -> int:
 # step 3: the model call (prompt, strict parse)
 
 
-def _scrub(text: str) -> str:
-    return text.replace(OPEN, "").replace(CLOSE, "")
+def _escape_json(text: str) -> str:
+    """Make `<` and `>` impossible in the serialised JSON (valid JSON escapes), so founder text can never
+    contain or assemble either delimiter."""
+    return text.replace("<", "\\u003c").replace(">", "\\u003e")
 
 
 def _labels(ex: IntakeExchange) -> list[str]:
@@ -227,7 +234,7 @@ def build_payload(
 
 
 def _user_prompt(payload: dict[str, Any]) -> str:
-    return f"{OPEN}\n{_scrub(json.dumps(payload, ensure_ascii=False))}\n{CLOSE}"
+    return f"{OPEN}\n{_escape_json(json.dumps(payload, ensure_ascii=False))}\n{CLOSE}"
 
 
 def _parse_model_output(text: str) -> dict[str, Any]:
@@ -349,16 +356,18 @@ FAKE_FILLER = {
 def fake_model_output(payload: dict[str, Any]) -> dict[str, Any]:
     """Deterministic reply for a normal idea: ask problem, customer, payer, then stage, then wrap up."""
     brief = dict(payload["brief"])
-    for ex in payload["exchanges"]:
+    derived: dict[str, str] = {}
+    for ex in payload["exchanges"]:  # the later exchange wins
         field = ex["field"]
-        if field not in BRIEF_FIELDS or field in brief:
+        if field not in BRIEF_FIELDS or brief.get(field) == UNKNOWN:
             continue
         chosen = ex.get("selected") or []
         if chosen == [UNKNOWN_LABEL]:
             continue
         text = ", ".join(chosen) if chosen else ex.get("text", "")
         if text:
-            brief[field] = text[:TEXT_MAX]
+            derived[field] = text[:TEXT_MAX]
+    brief.update(derived)
     missing_required = [f for f in REQUIRED_BRIEF if f not in brief]
     wanted = [*missing_required, *(["stage"] if "stage" not in brief else [])]
     if payload.get("final") or not wanted:
