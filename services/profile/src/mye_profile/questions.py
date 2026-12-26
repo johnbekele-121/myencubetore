@@ -364,9 +364,17 @@ def years_of(text: str) -> tuple[int, str] | None:
     return (int(n) if n.isdigit() else _NUMBERS[n]), norm_key(m.group(2))
 
 
+_VAGUE = re.compile(r"\b(?:good (?:with|at)|some experience (?:with|in)|familiar with)\b", re.I)
+_LEVEL_OPTIONS = (
+    ("Used it in paid work for two years or more", 3),
+    ("Built a few projects with it", 2),
+    ("Courses or self-study only", 1),
+)
+
+
 def fake_review(payload: dict[str, Any]) -> dict[str, Any]:
     """Offline review (MYE_FAKE_LLM=1): one `conflict` per pair of facts that state a different number of years
-    for the same subject. tools/mock-llm.mjs produces the same reply for the same payload."""
+    for the same subject, then one `missing-detail` per new Skill that is vague ("good with X"). tools/mock-llm.mjs produces the same reply for the same payload."""
     facts = payload["facts"]
     asked = {pair_key(a, b) for a, b in payload.get("alreadyAsked", [])}
     out: list[dict[str, Any]] = []
@@ -403,6 +411,23 @@ def fake_review(payload: dict[str, Any]) -> dict[str, Any]:
             asked.add(pair_key(a["id"], b["id"]))
             if len(out) >= MAX_REVIEW_QUESTIONS:
                 return {"questions": out}
+    for f in facts:  # then vague skills (conflicts and duplicates come first when the cap is tight)
+        if len(out) >= MAX_REVIEW_QUESTIONS:
+            break
+        if f.get("new") and f["type"] == "Skill" and _VAGUE.search(f["text"]):
+            out.append(
+                {
+                    "kind": "missing-detail",
+                    "text": f'How strong is this skill: "{quote(f["text"], 60)}"?',
+                    "why": "The statement has no duration, level or result.",
+                    "factIds": [f["id"]],
+                    "allowOther": True,
+                    "options": [
+                        {"label": label, "action": {"type": "update", "factId": f["id"], "props": {"level": lvl}}}
+                        for label, lvl in _LEVEL_OPTIONS
+                    ],
+                }
+            )
     return {"questions": out}
 
 

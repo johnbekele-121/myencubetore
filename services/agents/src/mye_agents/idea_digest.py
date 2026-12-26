@@ -120,7 +120,6 @@ async def digest_idea(
         system=_SYSTEM,
         messages=[Message.user(_user_prompt(req.raw))],
         max_tokens=DIGEST_MAX_TOKENS,
-        temperature=0.2,
         tags={"persona": "idea-digest", "purpose": "idea-digest"},
     )
     run_id = "idea-digest"

@@ -68,7 +68,7 @@ Acceptance: engine golden tests for confidence, weights, dealbreakers and each v
 Owners: `contract-steward`, `python-agent-dev` (services/profile), `ts-service-dev` (proxy), `web-dev`. Can run alongside WP2.
 
 - **Contract** (`profile.schema.json`): `ProfileQuestion` (id, documentId, factIds, kind `conflict | ambiguous | duplicate | unclear-type | missing-detail`, text, 2–4 options each carrying a resolution, free text allowed, status `open | resolved | dismissed`).
-- **Profile service**: after extraction, a review pass over the new facts and the existing graph raises questions. Choice answers apply their resolution deterministically (keep, merge, retype, edit level, drop). Free-text answers are re-mapped by the model into fact edits, validated by the schema and the sensitivity filter. Facts under an open question are excluded from coverage and founder fit until resolved.
+- **Profile service**: after extraction, a review pass over the new facts and the existing graph raises questions. Choice answers apply their resolution deterministically (keep, merge, retype, edit level, drop). Free-text answers are re-mapped by the model into fact edits, validated by the schema and the sensitivity filter. A pending fact under an open question cannot be confirmed; confirmed facts keep counting until an answer changes them.
 - **Web**: "Needs your input" on the Profile screen with a count in the navigation, using the WP1 question card.
 
 Acceptance: a made-up import with two conflicting statements yields one question with choices; answering resolves it and updates the facts; no question or stored answer contains an identity attribute; reload-safe.

@@ -190,6 +190,8 @@ const ANSWER_OPEN = "<<<PROFILE_ANSWER", ANSWER_CLOSE = "PROFILE_ANSWER>>>";
 const NUMBER_WORDS = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve",
   "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen", "twenty"];
 const YEARS_RX = new RegExp(`\\b(\\d{1,2}|${NUMBER_WORDS.join("|")})\\s+years?\\s+of\\s+([^.;,\\n]+)`, "i");
+const VAGUE_RX = /\b(?:good (?:with|at)|some experience (?:with|in)|familiar with)\b/i;
+const LEVEL_OPTIONS = [["Used it in paid work for two years or more", 3], ["Built a few projects with it", 2], ["Courses or self-study only", 1]];
 const normKey = (t) => t.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 const quoteText = (t, n) => (t.length <= n ? t : `${t.slice(0, n - 1)}…`);
 const pairKey = (a, b) => [a, b].sort().join("|");
@@ -234,6 +236,19 @@ function profileReviewReply(body) {
       });
       asked.add(pairKey(a.id, b.id));
       if (questions.length >= 6) break;
+    }
+  }
+  for (const f of facts) {
+    if (questions.length >= 6) break;
+    if (f.new && f.type === "Skill" && VAGUE_RX.test(f.text)) {
+      questions.push({
+        kind: "missing-detail",
+        text: `How strong is this skill: "${quoteText(f.text, 60)}"?`,
+        why: "The statement has no duration, level or result.",
+        factIds: [f.id],
+        allowOther: true,
+        options: LEVEL_OPTIONS.map(([label, level]) => ({ label, action: { type: "update", factId: f.id, props: { level } } })),
+      });
     }
   }
   return { questions };

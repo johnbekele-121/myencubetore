@@ -601,7 +601,8 @@ def test_fake_review_digits_and_pairs():
 def test_mock_llm_matches_fake_mode(tmp_path):
     root = Path(__file__).resolve().parents[3]
     payload = {"facts": [{"id": "s_1", "type": "Skill", "text": SIX}, {"id": "s_2", "type": "Skill", "text": TWO, "new": True},
-                         {"id": "r_3", "type": "Role", "text": LED, "new": True}], "alreadyAsked": []}
+                         {"id": "r_3", "type": "Role", "text": LED, "new": True},
+                         {"id": "s_4", "type": "Skill", "text": "Good with data", "new": True}], "alreadyAsked": []}
     answer = {"question": {"kind": "conflict", "text": "q"}, "facts": [{"id": "s_1", "type": "Skill", "text": SIX}], "answer": "Four years."}
     script = tmp_path / "run.mjs"
     script.write_text("""
@@ -758,3 +759,37 @@ def test_retype_drops_relations_that_no_longer_fit_and_graph_still_builds(make):
     g = svc.store.graph()
     assert {(e["rel"], e["t"]) for e in g["edges"]} == {("KNOWS_DOMAIN", ids[1]), ("PREFERS", ids[2])}
     assert svc.coverage("_default")  # the engine accepts the rebuilt graph
+
+
+def test_fake_mode_vague_skill_raises_a_level_question(make, monkeypatch):
+    monkeypatch.setenv("MYE_FAKE_LLM", "1")
+    _svc, _r, client = make(extraction(fact("a", "Good with data"), fact("b", "Builds backend software in Python")))
+    run_import(client, TEXT)
+    qs = client.get("/v1/profile/questions").json()["questions"]
+    assert [x["kind"] for x in qs] == ["missing-detail"] and qs[0]["allowOther"] is True
+    assert [o["label"] for o in qs[0]["options"]] == [
+        "Used it in paid work for two years or more", "Built a few projects with it", "Courses or self-study only"]
+    assert qs[0]["options"][1]["description"] == "Changes the level to 2."
+    r = client.post(f"/v1/profile/questions/{qs[0]['id']}/answer", json={"selected": ["o2"]})
+    assert r.status_code == 200 and r.json()["facts"][0]["level"] == 2 and r.json()["facts"][0]["text"] == "Good with data"
+
+
+def test_no_call_sends_a_temperature(make):
+    """Users can map any model to any tier and some reject the parameter."""
+    class Router(FakeRouter):
+        async def complete(self, tier, req, *, user_id, run_id, agent_id=""):
+            if req.system.startswith(REVIEW_FIRST_LINE):
+                self.requests.append((tier, req))
+                from types import SimpleNamespace
+                return SimpleNamespace(text=json.dumps({"questions": []}), stop_reason="end_turn")
+            return await super().complete(tier, req, user_id=user_id, run_id=run_id, agent_id=agent_id)
+
+    svc, router, client = make(router=Router(extraction(fact("a", SIX), fact("b", LED, "Role"))))
+    run_import(client, TEXT)
+    _ids, _ = seed(svc.store, [(SIX, "Skill"), (TWO, "Skill")], lambda i: [draft(i, [("a", {"type": "none"}), ("b", {"type": "none"})], allow_other=True)])
+    qid = svc.store.questions()[0][0]["id"]
+    router.replies[:] = [json.dumps({"action": {"type": "none"}})]
+    assert client.post(f"/v1/profile/questions/{qid}/answer", json={"text": "Five years."}).status_code == 200
+    seen = [(r.system.splitlines()[0][:20], r.temperature) for _t, r in router.requests]
+    assert len(seen) == 3  # extraction, review, answer mapping
+    assert all(t is None for _n, t in seen), seen

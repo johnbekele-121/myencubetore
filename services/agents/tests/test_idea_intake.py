@@ -454,6 +454,13 @@ async def test_system_prompt_rules_and_delimited_injection():
     assert sent.system.splitlines()[0].startswith("You run the guided intake of a founder's startup idea")
 
 
+async def test_request_has_no_temperature():
+    # the user can map any model to any tier, and some reject the parameter
+    router, provider = router_for(text(ask_reply(questions=[q("problem")])))
+    await run_turn(request(), real_model_call(router, "u"))
+    assert provider.requests[0].temperature is None
+
+
 async def test_invalid_json_retries_once_with_the_error_then_502():
     router, provider = router_for(text("not json SECRETMODEL"), text(ask_reply(questions=[q("problem")])))
     out = await run_turn(request(), real_model_call(router, "u"))

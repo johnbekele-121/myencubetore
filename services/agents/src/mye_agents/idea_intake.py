@@ -292,7 +292,6 @@ def real_model_call(router: Any, user_id: str) -> ModelCall:
             system=_SYSTEM,
             messages=[Message.user(_user_prompt(payload))],
             max_tokens=INTAKE_MAX_TOKENS,
-            temperature=0.3,
             tags={"persona": "idea-intake", "purpose": "idea-intake"},
         )
         run_id = "idea-intake"
