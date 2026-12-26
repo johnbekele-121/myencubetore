@@ -706,7 +706,7 @@ def test_verdicts_confidence_and_ops_match_schema_enums():
     from mye_kit.contracts import ReasonCode
 
     assert list(get_args(ReasonCode)) == reason_enum
-=======
+
 # ---------- profile clarification questions ----------
 def _profile_errors(name: str, payload):
     return schemas.def_errors("profile", name, payload)
@@ -767,4 +767,3 @@ def test_profile_question_models_agree_with_schema():
     assert ProfileQuestionResult.model_validate(res.dump()) == res
     lst = ProfileQuestionList(questions=[mk("duplicate"), answered], open=1)
     assert _profile_errors("ProfileQuestionList", lst.dump()) == []
->>>>>>> origin/main
