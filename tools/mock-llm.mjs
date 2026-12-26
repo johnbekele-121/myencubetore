@@ -112,6 +112,14 @@ const EXTRACTION = {
   ],
   edges: [],
 };
+/** Default extraction. Notes with "<N> years of <X>" sentences yield one Skill fact per such sentence instead (a test can
+ * state the same subject twice with different N, or one sentence twice, to raise a conflict or a duplicate question). */
+function extractionReply(body) {
+  const user = (body.messages ?? []).filter((m) => m.role === "user").map((m) => textOf(m.content)).join("\n");
+  const sentences = user.split(/(?<=[.!?])\s+|\n+/).map((t) => t.trim()).filter((t) => YEARS_RX.test(t) && t.length <= 300 && !t.includes("<"));
+  if (sentences.length === 0) return EXTRACTION;
+  return { facts: sentences.slice(0, 8).map((text, i) => ({ ref: `f${i + 1}`, text: text.replace(/[.!?]+$/, ""), nodeType: "Skill", confidence: "high", level: 2 })), edges: [] };
+}
 const NAV = {
   message: "I will open Settings and test the mock provider connection.",
   steps: [
@@ -257,7 +265,7 @@ function decide(body) {
   if (INTAKE_FIRST_LINE.test(sys)) return { text: JSON.stringify(intakeReply(body)) };
   if (REVIEW_FIRST_LINE.test(sys)) return { text: JSON.stringify(profileReviewReply(body)) };
   if (ANSWER_FIRST_LINE.test(sys)) return { text: JSON.stringify(profileAnswerReply(body)) };
-  if (/^You turn a builder's notes into a small graph/.test(sys)) return { text: JSON.stringify(EXTRACTION) };
+  if (/^You turn a builder's notes into a small graph/.test(sys)) return { text: JSON.stringify(extractionReply(body)) };
   if (/^You route a founder's question/.test(sys)) return { text: "market, customer, tech" };
   if (/You are the navigator of the myencubetore web app/.test(sys)) return { text: JSON.stringify(NAV) };
   if (/^You are the assistant of myencubetore/.test(sys)) return { text: "Mock assistant reply: the report digest is available and I can answer from it." };
