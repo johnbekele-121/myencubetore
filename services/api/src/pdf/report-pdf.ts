@@ -288,8 +288,10 @@ export async function buildReportPdf(input: ReportPdfInput): Promise<Uint8Array>
   }
 
   /* ---------- 2 At a glance ---------- */
-  section("At a glance", 120);
   const rowH = 24;
+  const glanceRows = 7;
+  // the box cannot be split: the heading needs room for all of it
+  section("At a glance", glanceRows * rowH + 24 + 2);
   const rows: Seg[][] = [
     [bold("Verdict", { color: C.muted, size: 9 })],
     [bold("Overall score", { color: C.muted, size: 9 })],
@@ -340,23 +342,36 @@ export async function buildReportPdf(input: ReportPdfInput): Promise<Uint8Array>
   /** A tinted box with a title and bullet items (dealbreakers, evidence needed). */
   const infoBox = (titleText: string, items: Seg[][], fg: Rgb, bg: Rgb) => {
     const inner = W - 28;
-    const head = doc.wrap([seg(titleText, "bold", 10, fg)], inner);
     const wrapped = items.map((it) => doc.wrap(it, inner - bulletIndent));
-    const h = heightOf(head) + wrapped.reduce((n, l) => n + heightOf(l) + 3, 0) + 18;
+    const itemH = (i: number) => heightOf(wrapped[i]!) + 3;
+    let next = 0;
+    let first = true;
     doc.space(12);
-    doc.ensure(h);
-    const top = doc.cursorTop;
-    const pg = doc.currentPage();
-    pg.drawRectangle({ x: X, y: top - h, width: W, height: h, color: rgb(...bg), borderColor: rgb(...C.border), borderWidth: 0.75 });
-    pg.drawRectangle({ x: X, y: top - h, width: 3.5, height: h, color: rgb(...fg) });
-    let t = top - 9;
-    t -= doc.drawBlockAt(pg, [seg(titleText, "bold", 10, fg)], X + 16, t, inner);
-    t -= 3;
-    for (const it of items) {
-      doc.drawAt(pg, [seg("•", "bold", 10, fg)], X + 16, t, 20);
-      t -= doc.drawBlockAt(pg, it, X + 16 + bulletIndent, t, inner - bulletIndent) + 3;
+    while (next < items.length) {
+      const title = first ? titleText : `${titleText} (continued)`;
+      const headH = heightOf(doc.wrap([seg(title, "bold", 10, fg)], inner));
+      const chrome = headH + 18;
+      // the rows that fit under the title on this page (at least one: the box then continues on the next page)
+      let end = next + 1;
+      let h = chrome + itemH(next);
+      doc.ensure(h);
+      while (end < items.length && h + itemH(end) <= doc.remaining) h += itemH(end++);
+      const top = doc.cursorTop;
+      const pg = doc.currentPage();
+      pg.drawRectangle({ x: X, y: top - h, width: W, height: h, color: rgb(...bg), borderColor: rgb(...C.border), borderWidth: 0.75 });
+      pg.drawRectangle({ x: X, y: top - h, width: 3.5, height: h, color: rgb(...fg) });
+      let t = top - 9;
+      t -= doc.drawBlockAt(pg, [seg(title, "bold", 10, fg)], X + 16, t, inner);
+      t -= 3;
+      for (let i = next; i < end; i++) {
+        doc.drawAt(pg, [seg("•", "bold", 10, fg)], X + 16, t, 20);
+        t -= doc.drawBlockAt(pg, items[i]!, X + 16 + bulletIndent, t, inner - bulletIndent) + 3;
+      }
+      doc.y += h;
+      next = end;
+      first = false;
+      if (next < items.length) doc.newPage();
     }
-    doc.y += h;
   };
   if (v2 && a.dealbreakers.length) {
     infoBox("Dealbreakers", dealbreakerTexts(a, report).map((t) => [body(t)]), C.crit, C.critBg);
@@ -392,7 +407,8 @@ export async function buildReportPdf(input: ReportPdfInput): Promise<Uint8Array>
     return segs.flatMap((sg) => doc.wrap(sg, W - 12));
   });
   const rowHeights = baseHeights.map((h, i) => h + (detailLines[i]!.length ? heightOf(detailLines[i]!) + 4 : 0));
-  section("Scores", 18 + rowHeights.reduce((a, h) => a + h, 0) + 24);
+  // heading + table header + the first row; the table then flows over pages with its header repeated
+  section("Scores", 18 + (rowHeights[0] ?? 26) + 4);
   const barW = 150;
   const gateX = (gate / 10) * barW;
   const colLabel = X;
@@ -438,7 +454,7 @@ export async function buildReportPdf(input: ReportPdfInput): Promise<Uint8Array>
     if (detailLines[di]!.length) {
       let dt = doc.cursorTop - rh0 + 2;
       for (const line of detailLines[di]!) {
-        doc.drawAt(pg, line.items.map((it) => it.seg), X + 6, dt);
+        doc.drawAt(pg, line.items.map((it) => ({ ...it.seg, text: it.text })), X + 6, dt);
         dt -= line.height;
       }
     }
@@ -450,7 +466,6 @@ export async function buildReportPdf(input: ReportPdfInput): Promise<Uint8Array>
   doc.draw(doc.wrap([muted("The tick on each bar marks the gate.", 8.5)], W), X);
 
   /* ---------- 5 Findings ---------- */
-  const findingsNo = section("Findings by dimension", 90);
   const findingBlock = (f: Finding): Seg[][] => {
     const { lead, rest } = splitLead(flat(f.text));
     const main: Seg[] = lead ? [bold(lead), body(rest)] : [body(rest)];
@@ -470,6 +485,9 @@ export async function buildReportPdf(input: ReportPdfInput): Promise<Uint8Array>
     if (total > list.length) doc.draw(doc.wrap([muted(`…and ${total - list.length} more`, 9.5, "italic")], W), X);
   };
   const firstHeight = (list: Finding[]) => (list[0] ? heightOf(blockLines(findingBlock(list[0]))) : 20);
+  // heading + the first sub-heading + the first finding
+  const firstList = dims.length ? shown(byDim.get(dims[0]!.key)) : shown(other);
+  const findingsNo = section("Findings by dimension", 16 + 22 + 3 + firstHeight(firstList));
   dims.forEach((d, i) => {
     const all = byDim.get(d.key) ?? [];
     const list = shown(all);
@@ -484,8 +502,9 @@ export async function buildReportPdf(input: ReportPdfInput): Promise<Uint8Array>
   if (!report.findings.length && !dims.length) doc.draw(doc.wrap([muted("No findings recorded.", 10, "italic")], W), X);
 
   /* ---------- 6 Assumptions ---------- */
-  section("Assumptions", 40);
   const assumptions = report.assumptions.slice(0, MAX_LIST);
+  const firstAssumption = assumptions[0];
+  section("Assumptions", firstAssumption ? heightOf(blockLines([[bold(`${firstAssumption.id}  `), body(firstAssumption.text)], [body("x")]])) + 8 : 24);
   if (!assumptions.length) doc.draw(doc.wrap([muted("No assumptions recorded.", 10, "italic")], W), X);
   for (const a of assumptions) {
     const tested = a.testedBy?.length ? [muted(`   ·   Tested by ${a.testedBy.map(personaName).join(", ")}`, 8.5)] : [];
@@ -495,7 +514,7 @@ export async function buildReportPdf(input: ReportPdfInput): Promise<Uint8Array>
 
   /* ---------- 7 Questions and answers ---------- */
   if (allQuestions.length) {
-    section("Questions and answers", 60);
+    section("Questions and answers", 16 + 22 + 50 + (allQuestions[0]?.answer ? 40 : 0));
     const QSTATUS: Record<string, [string, Rgb, Rgb]> = {
       open: ["Open", C.warn, C.warnBg],
       accepted: ["Accepted", C.accent, C.accentSoft],
@@ -549,7 +568,7 @@ export async function buildReportPdf(input: ReportPdfInput): Promise<Uint8Array>
   }
 
   /* ---------- Sources ---------- */
-  section("Sources", 70);
+  section("Sources", 90);
   const listed = ordered.slice(0, MAX_SOURCES);
   if (!listed.length) doc.draw(doc.wrap([muted("No sources recorded.", 10, "italic")], W), X);
   let uncitedShown = false;
