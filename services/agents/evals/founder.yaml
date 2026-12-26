@@ -46,9 +46,9 @@ cases:
                 - op: setScore
                   dimension: founder
                   score: 6
-                  rationale: "Operations is covered and the one open capability, sales, can be filled by an advisor within months, matching the 5-6 band."
+                  rationale: "Operations is covered and the one open capability, sales, can be filled by an advisor within months, matching the Partial match band."
                   evidenceIds: [f-founder-ops-covered, f-founder-advisor-plan]
-                  wouldChange: A confirmed sales track record would move it into the 7-8 band; a second uncovered critical capability would lower it.
+                  wouldChange: A confirmed sales track record would move it into the Good match band; a second uncovered critical capability would lower it.
       - text: Operations is covered. Sales is unknown, so one question is queued and an advisor is planned.
     expect:
       tools_ok: [report_read, graph_query, engine_coverage, graph_query, ask_founder, propose_patch]

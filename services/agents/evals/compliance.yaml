@@ -46,7 +46,7 @@ cases:
                 - op: setScore
                   dimension: regulatory
                   score: 5
-                  rationale: "A named cleaning and inspection duty applies that a standard process can meet, and no licence is needed before the first sale, between the 5-6 and 7-8 bands."
+                  rationale: "A named cleaning and inspection duty applies that a standard process can meet, and no licence is needed before the first sale, between the Manageable and Light bands."
                   evidenceIds: [f-compliance-cleaning-duty]
                   wouldChange: A second cited provision requiring a licence would lower it; a confirmed exemption for small operators would raise it.
       - text: The operator carries the cleaning duty. Not legal advice; verify with counsel.

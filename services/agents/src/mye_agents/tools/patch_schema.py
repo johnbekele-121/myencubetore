@@ -63,8 +63,9 @@ def build_ops_item_schema() -> dict[str, Any]:
             finding["properties"].pop("founderInput", None)
             finding["properties"]["id"] = {
                 "type": "string",
-                "description": "f-<yourid>-<slug>; give one to every finding you cite as score evidence, "
-                               "otherwise assigned for you"}
+                "description": "starts with your finding prefix (see your instructions), then a "
+                               "slug; give one to every finding you cite as score evidence, otherwise "
+                               "assigned for you"}
             finding["properties"]["persona"] = {"type": "string", "description": "optional; set for you"}
         variant["properties"]["op"] = {"const": name}
     return {"oneOf": ops}
@@ -80,5 +81,6 @@ EXAMPLE_HINT = (
 )
 SCORE_HINT = (
     "Score ops need an integer score, a rationale of at least 20 characters naming rubric criteria, and "
-    "evidenceIds of your own findings on that dimension; give those findings explicit ids f-<yourid>-<slug>"
+    "evidenceIds of your own findings on that dimension; give those findings explicit ids that start "
+    "with your finding prefix"
 )

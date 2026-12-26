@@ -43,7 +43,7 @@ cases:
                 - op: setScore
                   dimension: competition
                   score: 4
-                  rationale: "A direct player already sells the same offer to the same buyer and existing caterers could copy it, matching the 3-4 band."
+                  rationale: "A direct player already sells the same offer to the same buyer and existing caterers could copy it, matching the Crowded band."
                   evidenceIds: [f-intel-boxcycle, f-intel-caterers]
                   wouldChange: A named segment the incumbents ignore would move it into the open-wedge band.
       - text: A direct competitor exists in the launch market. The defensible wedge is local washing capacity.

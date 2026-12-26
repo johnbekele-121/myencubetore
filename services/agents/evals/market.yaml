@@ -43,7 +43,7 @@ cases:
                 - op: setScore
                   dimension: market
                   score: 5
-                  rationale: "Reachable buyers number in the low thousands and can be counted from a public registry, matching the 5-6 band."
+                  rationale: "Reachable buyers number in the low thousands and can be counted from a public registry, matching the Solid local band."
                   evidenceIds: [f-market-office-count, f-market-serviceable]
                   wouldChange: A dataset showing tens of thousands of reachable buyers would move it up; a registry count under a thousand would move it down.
       - text: The launch city has about 4,200 small offices and a plausible serviceable tenth. Demand evidence is still indirect.
@@ -192,7 +192,7 @@ cases:
                 - op: setScore
                   dimension: market
                   score: 5
-                  rationale: "Reachable buyers number in the low thousands and can be counted from a public registry, matching the 5-6 band."
+                  rationale: "Reachable buyers number in the low thousands and can be counted from a public registry, matching the Solid local band."
                   evidenceIds: [f-market-office-count]
                   wouldChange: A dataset showing tens of thousands of reachable buyers would move it up.
       - tool_calls:
@@ -248,7 +248,7 @@ cases:
                 - op: setScore
                   dimension: market
                   score: 5
-                  rationale: "Reachable buyers number in the low thousands and one paid alternative is on sale, matching the 5-6 band."
+                  rationale: "Reachable buyers number in the low thousands and one paid alternative is on sale, matching the Solid local band."
                   evidenceIds: [f-market-office-count]
                   wouldChange: A cited registry count and a public dataset of paid alternatives would raise confidence; tens of thousands of buyers would raise the score.
       - text: Scored against the band criteria; the missing evidence is named in wouldChange.

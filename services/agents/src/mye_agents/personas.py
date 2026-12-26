@@ -58,6 +58,12 @@ def rubric_section(owns: list[str], source: str) -> str:
     return "## Scoring rubric\n\n" + "\n\n".join(parts)
 
 
+def finding_id_section(pid: str) -> str:
+    """The literal finding-id prefix of this persona, so it is never read as a free label."""
+    return (f"## Finding ids\n\nYour finding ids start with `f-{pid}-`, for example `f-{pid}-key-point`; "
+            f"every finding gets its own slug after it. Use no other prefix.")
+
+
 @cache
 def load_all() -> dict[str, Persona]:
     root = personas_dir()
@@ -71,7 +77,8 @@ def load_all() -> dict[str, Persona]:
             raise PersonaError(f"{path.name}: id {meta['id']!r} must match filename")
         spec = PersonaSpec.model_validate(meta)
         section = rubric_section(list(spec.owns), path.name)
-        out[meta["id"]] = Persona(spec, "\n\n".join(x for x in (body, section, shared) if x))
+        parts = (body, finding_id_section(meta["id"]), section, shared)
+        out[meta["id"]] = Persona(spec, "\n\n".join(x for x in parts if x))
     missing = set(PERSONA_IDS) - set(out)
     if missing:
         raise PersonaError(f"missing persona specs: {sorted(missing)}")

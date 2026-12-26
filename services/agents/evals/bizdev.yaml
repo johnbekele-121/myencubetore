@@ -57,7 +57,7 @@ cases:
                 - op: setScore
                   dimension: gtm
                   score: 7
-                  rationale: A named buyer role can sign a pilot without a tender and one channel is reachable, matching the 7-8 band.
+                  rationale: A named buyer role can sign a pilot without a tender and one channel is reachable, matching the Clear route band.
                   evidenceIds: [f-bizdev-direct-award]
                   wouldChange: Two signed pilots would support a higher band; a buyer who needs a tender would lower it.
       - text: The first pilot can be signed by an office manager without a tender. The sales gap becomes an advisor action.

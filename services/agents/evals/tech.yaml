@@ -51,7 +51,7 @@ cases:
                 - op: setScore
                   dimension: feasibility
                   score: 8
-                  rationale: "Every component is off the shelf with known failure modes and a first version fits in about six months, matching the 7-8 band."
+                  rationale: "Every component is off the shelf with known failure modes and a first version fits in about six months, matching the Straightforward band."
                   evidenceIds: [f-tech-known-stack, f-tech-hosting-plan]
                   wouldChange: A hard operational dependency on a third party would lower it; a working prototype in three months would raise it.
       - text: The MVP is a small web app. The hardest part is operational, the pickup and wash routine, not software.
