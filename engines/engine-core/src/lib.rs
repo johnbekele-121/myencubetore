@@ -5,7 +5,7 @@
 //! `engine-lambda` (services call it) and `engine-wasm` (the browser).
 
 use contracts_types::{
-    BuilderGraph, Dimension, EngineCall, EngineOp, Report, ReportPatch, Scenario,
+    AssessInput, BuilderGraph, Dimension, EngineCall, EngineOp, Report, ReportPatch, Scenario,
 };
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
@@ -72,11 +72,15 @@ pub fn dispatch(call: EngineCall) -> Result<Value, EngineError> {
             let i: OverallIn = parse(call.input)?;
             Ok(to(&score_engine::summarize(&i.dimensions, i.gate)))
         }
+        EngineOp::ScoreAssess => {
+            let i: AssessInput = parse(call.input)?;
+            Ok(to(&score_engine::assess(&i.report)))
+        }
         EngineOp::ScoreApplyPatch => {
             let i: PatchIn = parse(call.input)?;
-            let (report, diff) = score_engine::apply_patch(&i.report, &i.patch)
+            let (report, diff, assessment) = score_engine::apply_patch_full(&i.report, &i.patch)
                 .map_err(|e| EngineError::new(e.code(), &e))?;
-            Ok(json!({"report": report, "diff": diff}))
+            Ok(json!({"report": report, "diff": diff, "assessment": assessment}))
         }
         EngineOp::GraphCoverage | EngineOp::GraphFounderFit => {
             let i: GraphIn = parse(call.input)?;
@@ -260,5 +264,92 @@ mod tests {
         assert_eq!(r["error"]["code"], "bad_input");
         let r = dispatch_value(json!({"op":"finance.unitEconomics","input":{"currency":"USD"}}));
         assert_eq!(r["error"]["code"], "bad_input");
+    }
+
+    fn assess_report() -> Value {
+        // Golden case C of ADR-0002: well-evidenced weak idea, bootstrapped lens.
+        let scores = [8.0, 9.0, 3.0, 8.0, 8.0, 9.0, 8.0, 9.0, 8.0];
+        let keys = [
+            "market",
+            "problem",
+            "customer",
+            "competition",
+            "regulatory",
+            "feasibility",
+            "gtm",
+            "economics",
+            "founder",
+        ];
+        let dims: Vec<Value> = keys
+            .iter()
+            .zip(scores)
+            .map(|(k, s)| json!({"key":k,"label":k,"weight":1.0,"score":s,"owner":"cfo"}))
+            .collect();
+        let findings: Vec<Value> = keys
+            .iter()
+            .flat_map(|k| {
+                (1..=3).map(move |n| {
+                    json!({"id":format!("f-{k}-{n}"),"persona":"intel","text":"t","dimension":k,
+                           "grounding":{"kind":"cited","sourceIds":[n]}})
+                })
+            })
+            .collect();
+        let sources: Vec<Value> = (1..=3)
+            .map(
+                |n| json!({"id":n,"title":"s","publisher":"p","kind":"docs","url":"https://x.dev"}),
+            )
+            .collect();
+        json!({"ideaId":"golden","version":1,"scoringModel":2,
+            "scenario":{"market":"US","funding":"bootstrapped"},"thesis":"A thesis that is long.",
+            "dimensions":dims,"findings":findings,"assumptions":[],"sources":sources,
+            "createdAt":"2026-12-26T00:00:00Z"})
+    }
+
+    #[test]
+    fn score_assess_op_returns_the_assessment() {
+        let r = dispatch_value(json!({"op":"score.assess","input":{"report":assess_report()}}));
+        assert_eq!(r["ok"], true, "{r}");
+        let o = &r["output"];
+        assert_eq!(o["model"], 2);
+        assert_eq!(o["verdict"], "no-go");
+        assert_eq!(o["confidence"], "high");
+        assert_eq!(o["lens"], "bootstrapped");
+        assert!((o["overall"].as_f64().unwrap_or(0.0) - 137.0 / 18.0).abs() < 1e-9);
+        assert_eq!(o["dealbreakers"][0]["dimension"], "customer");
+        assert_eq!(o["dimensions"].as_array().map(Vec::len), Some(9));
+        // Unknown input fields and a missing report are bad input.
+        let bad =
+            dispatch_value(json!({"op":"score.assess","input":{"report":assess_report(),"x":1}}));
+        assert_eq!(bad["error"]["code"], "bad_input");
+        let bad = dispatch_value(json!({"op":"score.assess","input":{}}));
+        assert_eq!(bad["error"]["code"], "bad_input");
+    }
+
+    #[test]
+    fn apply_patch_returns_report_diff_and_assessment() {
+        let patch = json!({"ideaId":"golden","baseVersion":1,
+            "author":{"kind":"persona","id":"cfo"},"reason":"t","ops":[
+            {"op":"setScore","dimension":"customer","score":7,
+             "rationale":"Meets the band criteria on pull.","evidenceIds":["f-customer-1"]}]});
+        let r = dispatch_value(
+            json!({"op":"score.applyPatch","input":{"report":assess_report(),"patch":patch}}),
+        );
+        assert_eq!(r["ok"], true, "{r}");
+        let o = &r["output"];
+        assert_eq!(o["report"]["version"], 2);
+        assert_eq!(
+            o["report"]["dimensions"][2]["rationale"],
+            "Meets the band criteria on pull."
+        );
+        assert_eq!(o["diff"]["verdictBefore"], "no-go");
+        assert_eq!(o["diff"]["verdictAfter"], "go");
+        assert_eq!(o["diff"]["confidenceBefore"], "high");
+        assert_eq!(o["assessment"]["verdict"], "go");
+        let bad = json!({"ideaId":"golden","baseVersion":1,"author":{"kind":"persona","id":"cfo"},
+            "reason":"t","ops":[{"op":"setScore","dimension":"customer","score":7}]});
+        let r = dispatch_value(
+            json!({"op":"score.applyPatch","input":{"report":assess_report(),"patch":bad}}),
+        );
+        assert_eq!(r["error"]["code"], "invalid");
     }
 }
