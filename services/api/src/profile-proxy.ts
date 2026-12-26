@@ -9,6 +9,7 @@ export const PROFILE_TIMEOUT_MS = 15_000;
 export const PROFILE_UPSTREAM_MAX_BYTES = 2 * 1024 * 1024;
 const FACT_ID = /^[a-z0-9_]{2,48}$/;
 const DOCUMENT_ID = /^d_[a-f0-9]{8,32}$/;
+const QUESTION_ID = /^q_[a-f0-9]{8,32}$/;
 const CODE = /^[a-z_]{2,32}$/;
 const MAX_QUERY = 512;
 
@@ -24,6 +25,7 @@ const MESSAGES: Record<string, string> = {
   no_provider: "no model provider is available",
   budget: "daily token budget reached",
   merge_refused: "these facts cannot be merged with that text",
+  question_closed: "this question was already answered or dismissed",
   not_found: "not found",
   unknown_idea: "unknown idea",
   engine_unavailable: "the engine is unavailable",
@@ -120,6 +122,10 @@ export function profileProxy(deps: ProfileProxyDeps) {
     const id = c.req.param("id") ?? "";
     return DOCUMENT_ID.test(id) ? id : fail(422, "invalid_request");
   };
+  const questionId = (c: Context): string | Response => {
+    const id = c.req.param("id") ?? "";
+    return QUESTION_ID.test(id) ? id : fail(422, "invalid_request");
+  };
   const bodyText = async (c: Context): Promise<string> => c.req.text();
 
   app.post("/v1/profile/import", importLimit, async (c) => forward("POST", "/v1/profile/import", "", await bodyText(c), timeout));
@@ -145,6 +151,15 @@ export function profileProxy(deps: ProfileProxyDeps) {
   app.delete("/v1/profile/documents/:id", (c) => {
     const id = documentId(c);
     return typeof id === "string" ? forward("DELETE", `/v1/profile/documents/${id}`, "", undefined, timeout) : id;
+  });
+  app.get("/v1/profile/questions", (c) => forward("GET", "/v1/profile/questions", query(c), undefined, timeout));
+  app.post("/v1/profile/questions/:id/answer", smallLimit, async (c) => {
+    const id = questionId(c);
+    return typeof id === "string" ? forward("POST", `/v1/profile/questions/${id}/answer`, "", await bodyText(c), timeout) : id;
+  });
+  app.post("/v1/profile/questions/:id/dismiss", (c) => {
+    const id = questionId(c);
+    return typeof id === "string" ? forward("POST", `/v1/profile/questions/${id}/dismiss`, "", undefined, timeout) : id;
   });
   app.get("/v1/profile/graph", () => forward("GET", "/v1/profile/graph", "", undefined, timeout));
   app.get("/v1/profile/coverage", (c) => forward("GET", "/v1/profile/coverage", query(c), undefined, timeout));
