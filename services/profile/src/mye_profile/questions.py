@@ -467,7 +467,7 @@ def outcome_sentence(action: dict[str, Any], texts: dict[str, str], removed: int
         return f'Merged {_n(len(action["ids"]))} into "{quote(action["text"])}".'
     if t == "retype":
         what = f'"{quote(texts[action["factId"]])}"' if action["factId"] in texts else "1 fact"
-        return f"Changed {what} to type {action['nodeType']}."
+        return f"Changed the kind of {what} to {action['nodeType']}."
     if t == "update":
         if action["factId"] not in texts:
             return "Updated 1 fact."
@@ -496,16 +496,17 @@ def describe(action: dict[str, Any], qids: list[str], texts: dict[str, str]) -> 
             return f"Merges {_n(len(action['ids']))} into one."
         return f'Merges {_n(len(action["ids"]))} into: "{quote(action["text"], 60)}".'
     if t == "retype":
-        return f"Changes the type to {action['nodeType']}."
+        return f"Changes the kind of fact to {action['nodeType']}."
     if t == "update":
         if action["factId"] not in texts:
             return "Changes the details of 1 fact."
         if action.get("text"):
             return f'Changes the text to: "{quote(action["text"], 60)}".'
         p = action.get("props") or {}
-        bits = ([f"the level to {p['level']:g}"] if "level" in p else []) + (
-            [f"the blocking flag to {'yes' if p['blocking'] else 'no'}"] if "blocking" in p else [])
-        return "Changes " + " and ".join(bits) + "."
+        bits = ([f"Sets the skill level to {p['level']:g} out of 3."] if "level" in p else []) + (
+            ["Marks this as a blocking constraint." if p["blocking"] else "Marks this as not blocking."]
+            if "blocking" in p else [])
+        return " ".join(bits)
     return "Leaves the facts as they are."
 
 

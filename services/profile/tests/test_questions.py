@@ -260,7 +260,7 @@ def test_action_retype_and_update(st):
     ids, qid = three(st, lambda i: {"type": "none"})
     confirm_raw(st, ids[2])
     _, out = st.apply_answer(qid, {"selected": ["o1"]}, {"type": "retype", "factId": ids[2], "nodeType": "Goal"})
-    assert out["facts"][0]["nodeType"] == "Goal" and out["question"]["outcome"] == f'Changed "{LED}" to type Goal.'
+    assert out["facts"][0]["nodeType"] == "Goal" and out["question"]["outcome"] == f'Changed the kind of "{LED}" to Goal.'
     assert {n["id"]: n["type"] for n in st.graph()["nodes"]}[ids[2]] == "Goal"
     ids, qid = three(st, lambda i: {"type": "none"})
     _, out = st.apply_answer(qid, {"selected": ["o1"]}, {"type": "update", "factId": ids[0], "text": "Four years of Python",
@@ -679,7 +679,7 @@ def test_sentences_never_quote_private_text():
     assert Q.outcome_sentence({"type": "keep", "keep": ["p_1"]}, texts, 1) == "Kept 1 fact and removed 1 fact."
     assert Q.outcome_sentence({"type": "keep", "keep": ["a_1"]}, texts, 1) == 'Kept "Public fact" and removed 1 fact.'
     assert Q.outcome_sentence({"type": "merge", "ids": ["p_1", "p_2"], "text": "secret"}, texts, 1) == "Merged 2 facts into 1 fact."
-    assert Q.outcome_sentence({"type": "retype", "factId": "p_1", "nodeType": "Goal"}, texts, 0) == "Changed 1 fact to type Goal."
+    assert Q.outcome_sentence({"type": "retype", "factId": "p_1", "nodeType": "Goal"}, texts, 0) == "Changed the kind of 1 fact to Goal."
     assert Q.outcome_sentence({"type": "update", "factId": "p_1", "text": "secret"}, texts, 0) == "Updated 1 fact."
     assert "secret" not in Q.describe({"type": "drop", "ids": ["p_1"]}, ["p_1", "a_1"], texts)
     assert Q.describe({"type": "keep", "keep": ["p_1"]}, ["p_1", "a_1"], texts) == "Keeps 1 fact and removes 1 fact."
@@ -693,9 +693,11 @@ def test_descriptions_come_from_actions():
     assert Q.describe({"type": "keep", "keep": ["a_1"]}, ids, t) == 'Keeps "Alpha" and removes 1 fact.'
     assert Q.describe({"type": "drop", "ids": ["a_2"]}, ids, t) == f'Removes 1 fact: "{"B" * 59}…".'
     assert Q.describe({"type": "merge", "ids": ids, "nodeType": "Skill", "text": "Both"}, ids, t) == 'Merges 2 facts into: "Both".'
-    assert Q.describe({"type": "retype", "factId": "a_1", "nodeType": "Goal"}, ids, t) == "Changes the type to Goal."
+    assert Q.describe({"type": "retype", "factId": "a_1", "nodeType": "Goal"}, ids, t) == "Changes the kind of fact to Goal."
     assert Q.describe({"type": "update", "factId": "a_1", "text": "New"}, ids, t) == 'Changes the text to: "New".'
-    assert Q.describe({"type": "update", "factId": "a_1", "props": {"level": 2}}, ids, t) == "Changes the level to 2."
+    assert Q.describe({"type": "update", "factId": "a_1", "props": {"level": 2}}, ids, t) == "Sets the skill level to 2 out of 3."
+    assert Q.describe({"type": "update", "factId": "a_1", "props": {"blocking": True}}, ids, t) == "Marks this as a blocking constraint."
+    assert Q.describe({"type": "update", "factId": "a_1", "props": {"blocking": False}}, ids, t) == "Marks this as not blocking."
     longest = Q.describe({"type": "merge", "ids": ids, "nodeType": "Skill", "text": "x" * 300}, ids, t)
     assert len(longest) <= 240
 
@@ -769,7 +771,7 @@ def test_fake_mode_vague_skill_raises_a_level_question(make, monkeypatch):
     assert [x["kind"] for x in qs] == ["missing-detail"] and qs[0]["allowOther"] is True
     assert [o["label"] for o in qs[0]["options"]] == [
         "Used it in paid work for two years or more", "Built a few projects with it", "Courses or self-study only"]
-    assert qs[0]["options"][1]["description"] == "Changes the level to 2."
+    assert qs[0]["options"][1]["description"] == "Sets the skill level to 2 out of 3."
     r = client.post(f"/v1/profile/questions/{qs[0]['id']}/answer", json={"selected": ["o2"]})
     assert r.status_code == 200 and r.json()["facts"][0]["level"] == 2 and r.json()["facts"][0]["text"] == "Good with data"
 
