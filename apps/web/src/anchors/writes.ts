@@ -5,7 +5,7 @@ import { parseAnchor, type AnchorArea, type UiAction } from "@mye/contracts";
 type Kind = UiAction["kind"];
 
 /** Areas whose elements only show or reveal things (click / focus / navigate). */
-const VIEW_AREAS: ReadonlySet<AnchorArea> = new Set<AnchorArea>(["stage", "tab", "persona", "dim", "kpi", "finding", "flag", "source", "assumption", "graph-node", "coverage", "qa", "qa-input", "verdict", "alt", "feat", "intake"]);
+const VIEW_AREAS: ReadonlySet<AnchorArea> = new Set<AnchorArea>(["stage", "tab", "persona", "dim", "kpi", "finding", "flag", "source", "assumption", "graph-node", "coverage", "qa", "qa-input", "verdict", "alt", "feat", "intake", "profile"]);
 
 /** Buttons that only open, close or preview. */
 const READ_ONLY_BTN = [/^new-idea$/, /^show-change$/, /^edit-score-[A-Za-z0-9_.-]+$/, /^merge-facts$/, /^edit-(prototype|plan)$/, /^open-chat$/, /^close-chat$/, /^export-pdf$/, /^edit-idea$/, /^cancel-edit-idea$/, /^show-original$/, /^intake-cancel$/];
@@ -57,6 +57,8 @@ const BTN_LABELS: Record<string, string> = {
   "intake-restart": "Clear the brief and start the questions over",
   "rerun-copy": "Create a copy of the idea for a new run",
   "save-idea": "Save the idea title and summary",
+  "answer-question": "Save the answer to a profile question (may use a model to apply typed text)",
+  "dismiss-question": "Skip a profile question",
   "tidy-idea": "Regenerate the idea title and summary (model call)",
 };
 

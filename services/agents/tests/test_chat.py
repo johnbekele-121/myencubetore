@@ -400,6 +400,15 @@ def test_plan_actions_caps_the_number_of_steps():
         ("btn:export-zip", True, True),
         ("btn:export-markdown", True, True),
         ("panel:x", False, True),
+        ("profile:q_0a1b2c3d:o1", True, False),
+        ("profile:q_0a1b2c3d:other", True, False),
+        ("profile:q_0a1b2c3d", False, False),
+        ("profile:x:o1", False, False),
+        ("profile:q_0a1b2c3d:o1:z", False, True),
+        ("btn:answer-question:q_0a1b2c3d", True, True),
+        ("btn:dismiss-question:q_0a1b2c3d", True, True),
+        ("btn:answer-question:x", False, True),
+        ("tab:profile-questions", True, False),
     ],
 )
 def test_anchor_registry_and_write_classification(anchor, known, writes):
@@ -408,13 +417,14 @@ def test_anchor_registry_and_write_classification(anchor, known, writes):
 
 
 @pytest.mark.parametrize("kind", ["type", "select"])
-@pytest.mark.parametrize("anchor", ["qa-input:q1", "stage:report", "btn:new-idea", "tab:settings"])
+@pytest.mark.parametrize("anchor", ["qa-input:q1", "stage:report", "btn:new-idea", "tab:settings",
+                                    "profile:q_0a1b2c3d:other", "profile:q_0a1b2c3d:o1"])
 def test_type_and_select_always_write(anchor, kind):
     assert anchor_writes(anchor, kind) is True
 
 
 @pytest.mark.parametrize("anchor", ["", "nonsense", "panel:x", "btn:", "btn:new-idea:extra", "stage:a:b:c",
-                                    "profile:x", "qa-submit:q1", "scn:market:PL"])
+                                    "qa-submit:q1", "scn:market:PL"])
 def test_unknown_invalid_and_non_view_anchors_write(anchor):
     assert anchor_writes(anchor, "click") is True
 

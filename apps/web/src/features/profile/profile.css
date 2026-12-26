@@ -8,7 +8,7 @@
 .profile .row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); min-width: 0; }
 .profile .row.between { justify-content: space-between; }
 .profile ul.plain { margin: 0; padding: 0; list-style: none; display: grid; gap: var(--space-2); }
-.profile .pf-text { overflow-wrap: anywhere; min-width: 12rem; display: grid; gap: 2px; }
+.profile .pf-text { overflow-wrap: anywhere; min-width: 9rem; display: grid; gap: 2px; }
 .profile .pf-filters { display: grid; grid-template-columns: minmax(0, 2fr) repeat(2, minmax(0, 1fr)); gap: var(--space-2); align-items: end; }
 .profile .pf-picker { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: var(--space-2); }
 .profile .pf-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
@@ -42,3 +42,22 @@
 .profile .pf-link { all: unset; cursor: pointer; color: var(--accent); border-radius: var(--radius-sm); }
 .profile .pf-link:hover { text-decoration: underline; }
 .profile .pf-link:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.profile .pq-list { gap: var(--space-3); }
+.profile .pq-card { display: grid; gap: var(--space-2); min-width: 0; scroll-margin-top: var(--space-4); }
+.profile .pq-card[data-highlight="true"] .mye-qc { border-color: var(--accent); }
+.profile .pq-facts { gap: var(--space-1); }
+.profile .pq-fact { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: var(--space-1) var(--space-3); padding: var(--space-2) var(--space-3); background: var(--surface-2); border-radius: var(--radius); min-width: 0; }
+.profile .pq-fact-meta { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.profile .pq-fact .pf-text { min-width: 0; flex: 1 1 14rem; }
+.profile .pq-outcome { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); padding: var(--space-3) var(--space-4); border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-2); min-width: 0; scroll-margin-top: var(--space-4); }
+.profile .pq-outcome p { overflow-wrap: anywhere; min-width: 0; flex: 1 1 14rem; }
+.profile .pq-history summary { cursor: pointer; min-height: 24px; padding: var(--space-1) 0; font-weight: var(--weight-medium); }
+.profile .pq-history summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--radius-sm); }
+.profile .pq-history ul { margin-top: var(--space-2); }
+.profile .pq-past { display: grid; gap: 2px; overflow-wrap: anywhere; }
+.profile .pf-qlink { color: var(--accent); display: inline-flex; align-items: center; min-height: 24px; border-radius: var(--radius-sm); }
+.profile .pf-qlink:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.profile .pf-why { display: block; color: var(--text-muted); font-size: var(--text-xs); }
+.profile .pf-cell { display: grid; gap: 2px; justify-items: start; min-width: 0; overflow-wrap: anywhere; }
+.profile .pf-row-actions { align-items: flex-start; }
+.profile .pf-cell .pf-why { max-width: 12rem; }

@@ -131,6 +131,14 @@ const EXTRACTION = {
   ],
   edges: [],
 };
+/** Default extraction. Notes with "<N> years of <X>" sentences yield one Skill fact per such sentence instead (a test can
+ * state the same subject twice with different N, or one sentence twice, to raise a conflict or a duplicate question). */
+function extractionReply(body) {
+  const user = (body.messages ?? []).filter((m) => m.role === "user").map((m) => textOf(m.content)).join("\n");
+  const sentences = user.split(/(?<=[.!?])\s+|\n+/).map((t) => t.trim()).filter((t) => YEARS_RX.test(t) && t.length <= 300 && !t.includes("<"));
+  if (sentences.length === 0) return EXTRACTION;
+  return { facts: sentences.slice(0, 8).map((text, i) => ({ ref: `f${i + 1}`, text: text.replace(/[.!?]+$/, ""), nodeType: "Skill", confidence: "high", level: 2 })), edges: [] };
+}
 const NAV = {
   message: "I will open Settings and test the mock provider connection.",
   steps: [
@@ -190,6 +198,86 @@ function intakeReply(body) {
   return { status: "ask", brief, scenario: {}, questions };
 }
 
+// Profile clarification (services/profile/src/mye_profile/review.py and questions.py: keep both in step). Keyed on the
+// first line of each system prompt. Same result as the service's fake mode (MYE_FAKE_LLM=1) for the same input:
+// review = one `conflict` per pair of facts that state a different number of years for the same subject
+// ("<N> years of <X>", N a number or an English number word); answer mapping = update of the first fact.
+const REVIEW_FIRST_LINE = /^You review a builder's professional profile facts for problems/;
+const ANSWER_FIRST_LINE = /^You turn a builder's free-text answer into one correction of their profile facts/;
+const REVIEW_OPEN = "<<<PROFILE_REVIEW", REVIEW_CLOSE = "PROFILE_REVIEW>>>";
+const ANSWER_OPEN = "<<<PROFILE_ANSWER", ANSWER_CLOSE = "PROFILE_ANSWER>>>";
+const NUMBER_WORDS = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve",
+  "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen", "twenty"];
+const YEARS_RX = new RegExp(`\\b(\\d{1,2}|${NUMBER_WORDS.join("|")})\\s+years?\\s+of\\s+([^.;,\\n]+)`, "i");
+const VAGUE_RX = /\b(?:good (?:with|at)|some experience (?:with|in)|familiar with)\b/i;
+const LEVEL_OPTIONS = [["Used it in paid work for two years or more", 3], ["Built a few projects with it", 2], ["Courses or self-study only", 1]];
+const normKey = (t) => t.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+const quoteText = (t, n) => (t.length <= n ? t : `${t.slice(0, n - 1)}…`);
+const pairKey = (a, b) => [a, b].sort().join("|");
+
+function yearsOf(text) {
+  const m = YEARS_RX.exec(text);
+  if (!m) return null;
+  const n = m[1].toLowerCase();
+  return [/^\d+$/.test(n) ? Number(n) : NUMBER_WORDS.indexOf(n), normKey(m[2])];
+}
+
+function payloadBetween(body, open, close) {
+  const user = (body.messages ?? []).filter((m) => m.role === "user").map((m) => textOf(m.content)).join("\n");
+  const a = user.indexOf(open);
+  const b = user.indexOf(close, a + 1);
+  try { return JSON.parse(user.slice(a + open.length, b)); } catch { return {}; }
+}
+
+function profileReviewReply(body) {
+  const p = payloadBetween(body, REVIEW_OPEN, REVIEW_CLOSE);
+  const facts = p.facts ?? [];
+  const asked = new Set((p.alreadyAsked ?? []).map(([x, y]) => pairKey(x, y)));
+  const questions = [];
+  for (let j = 0; j < facts.length && questions.length < 6; j++) {
+    const b = facts[j];
+    const yb = b.new ? yearsOf(b.text) : null;
+    if (!yb) continue;
+    for (const a of facts.slice(0, j)) {
+      const ya = yearsOf(a.text);
+      if (!ya || ya[1] !== yb[1] || ya[0] === yb[0] || asked.has(pairKey(a.id, b.id))) continue;
+      questions.push({
+        kind: "conflict",
+        text: "These two facts give a different number of years for the same subject. Which one is right?",
+        why: "The durations do not match.",
+        factIds: [a.id, b.id],
+        allowOther: true,
+        options: [
+          { label: `Keep the first: "${quoteText(a.text, 60)}"`, action: { type: "keep", keep: [a.id] } },
+          { label: `Keep the second: "${quoteText(b.text, 60)}"`, action: { type: "keep", keep: [b.id] } },
+          { label: "Keep both", action: { type: "none" } },
+        ],
+      });
+      asked.add(pairKey(a.id, b.id));
+      if (questions.length >= 6) break;
+    }
+  }
+  for (const f of facts) {
+    if (questions.length >= 6) break;
+    if (f.new && f.type === "Skill" && VAGUE_RX.test(f.text)) {
+      questions.push({
+        kind: "missing-detail",
+        text: `How strong is this skill: "${quoteText(f.text, 60)}"?`,
+        why: "The statement has no duration, level or result.",
+        factIds: [f.id],
+        allowOther: true,
+        options: LEVEL_OPTIONS.map(([label, level]) => ({ label, action: { type: "update", factId: f.id, props: { level } } })),
+      });
+    }
+  }
+  return { questions };
+}
+
+function profileAnswerReply(body) {
+  const p = payloadBetween(body, ANSWER_OPEN, ANSWER_CLOSE);
+  return { action: { type: "update", factId: (p.facts ?? [])[0]?.id ?? "x", text: String(p.answer ?? "").slice(0, 300) } };
+}
+
 const textOf = (c) => (typeof c === "string" ? c : Array.isArray(c) ? c.map((p) => p?.text ?? "").join("") : "");
 const systemOf = (body) => (body.messages ?? []).filter((m) => m.role === "system").map((m) => textOf(m.content)).join("\n");
 
@@ -217,7 +305,9 @@ function decide(body) {
   if (tools.includes("submit_prototype")) return { call: { name: "submit_prototype", args: PROTOTYPE } };
   if (tools.includes("submit_plan")) return { call: { name: "submit_plan", args: PLAN } };
   if (INTAKE_FIRST_LINE.test(sys)) return { text: JSON.stringify(intakeReply(body)) };
-  if (/^You turn a builder's notes into a small graph/.test(sys)) return { text: JSON.stringify(EXTRACTION) };
+  if (REVIEW_FIRST_LINE.test(sys)) return { text: JSON.stringify(profileReviewReply(body)) };
+  if (ANSWER_FIRST_LINE.test(sys)) return { text: JSON.stringify(profileAnswerReply(body)) };
+  if (/^You turn a builder's notes into a small graph/.test(sys)) return { text: JSON.stringify(extractionReply(body)) };
   if (/^You route a founder's question/.test(sys)) return { text: "market, customer, tech" };
   if (/You are the navigator of the myencubetore web app/.test(sys)) return { text: JSON.stringify(NAV) };
   if (/^You are the assistant of myencubetore/.test(sys)) return { text: "Mock assistant reply: the report digest is available and I can answer from it." };

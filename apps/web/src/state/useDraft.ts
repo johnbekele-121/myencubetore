@@ -22,6 +22,21 @@ export function writeDraft(key: string, value: string): void {
   }
 }
 
+/** Remove stored drafts under `prefix` whose remaining key part `keep` rejects. */
+export function pruneDrafts(prefix: string, keep: (rest: string) => boolean): void {
+  try {
+    const full = PREFIX + prefix;
+    const drop: string[] = [];
+    for (let i = 0; i < sessionStorage.length; i++) {
+      const k = sessionStorage.key(i);
+      if (k?.startsWith(full) && !keep(k.slice(full.length))) drop.push(k);
+    }
+    for (const k of drop) sessionStorage.removeItem(k);
+  } catch {
+    // storage unavailable
+  }
+}
+
 export const clearDraft = (key: string): void => writeDraft(key, "");
 
 /**

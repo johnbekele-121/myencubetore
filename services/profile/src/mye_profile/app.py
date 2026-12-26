@@ -6,6 +6,7 @@ import logging
 import re
 from typing import Any
 
+from mye_kit.contracts import ProfileQuestionAnswer
 from pydantic import ValidationError
 from starlette.applications import Starlette
 from starlette.requests import Request
@@ -13,11 +14,20 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route
 
 from .models import MAX_IMPORT_CHARS, ImportRequest, MergeRequest
-from .service import EngineMissing, MergeRefused, ProfileService, TooManyDocuments, TooManyPending
+from .service import (
+    EngineMissing,
+    MergeRefused,
+    ProfileService,
+    QuestionProblem,
+    TooManyDocuments,
+    TooManyPending,
+)
+from .store import QuestionOpen
 
 log = logging.getLogger(__name__)
 MAX_BODY = MAX_IMPORT_CHARS * 4 + 4096  # JSON escaping headroom
 _DOC_ID = re.compile(r"d_[a-f0-9]{8,32}")
+_Q_ID = re.compile(r"q_[a-f0-9]{8,32}")
 _MARKETS = {"PL", "US", "UK", "EU", "*"}
 _FUNDING = {"bootstrapped", "angel", "vc", "grant"}
 
@@ -107,7 +117,11 @@ def create_profile_app(service: ProfileService | None = None) -> Starlette:
         return JSONResponse({"facts": svc.store.facts(status), "imports": svc.store.import_log(10)})
 
     async def confirm(request: Request) -> JSONResponse:
-        f = svc.store.confirm(request.path_params["fact_id"])
+        try:
+            f = svc.store.confirm(request.path_params["fact_id"])
+        except QuestionOpen as e:
+            return _err(409, "question_open", "answer or dismiss the open question about this fact first",
+                        questionIds=e.ids)
         return JSONResponse(f) if f else _err(404, "not_found", "no such fact")
 
     async def remove(request: Request) -> JSONResponse:
@@ -125,6 +139,41 @@ def create_profile_app(service: ProfileService | None = None) -> Starlette:
         except MergeRefused as e:
             return _err(422, "merge_refused", str(e))
         return JSONResponse(f) if f else _err(404, "not_found", "unknown or duplicate fact ids")
+
+    async def list_questions(request: Request) -> JSONResponse:
+        status = request.query_params.get("status", "open")
+        if status not in ("open", "all"):
+            return _err(422, "invalid_request", "status must be open or all")
+        questions, open_n = svc.store.questions(status)
+        return _json({"questions": questions, "open": open_n})
+
+    def _q_id(request: Request) -> str | None:
+        qid = request.path_params["question_id"]
+        return qid if _Q_ID.fullmatch(qid) else None
+
+    async def answer_question(request: Request) -> JSONResponse:
+        qid = _q_id(request)
+        if qid is None:
+            return _err(404, "not_found", "no such question")
+        raw = await _body(request)
+        try:
+            body = ProfileQuestionAnswer.model_validate_json(raw or b"")
+        except ValidationError:  # field names only: never echo the answer
+            return _err(422, "invalid_request", "send one selected option value or text")
+        try:
+            result = await svc.answer_question(qid, body.selected[0] if body.selected else None, body.text)
+        except QuestionProblem as e:
+            return _err(e.status, e.code, e.message)
+        return _json(result)
+
+    async def dismiss_question(request: Request) -> JSONResponse:
+        qid = _q_id(request)
+        if qid is None:
+            return _err(404, "not_found", "no such question")
+        try:
+            return _json(await svc.dismiss_question(qid))
+        except QuestionProblem as e:
+            return _err(e.status, e.code, e.message)
 
     async def graph(request: Request) -> JSONResponse:
         return JSONResponse(svc.store.graph())
@@ -166,6 +215,9 @@ def create_profile_app(service: ProfileService | None = None) -> Starlette:
         Route("/v1/profile/facts/merge", merge, methods=["POST"]),
         Route("/v1/profile/facts/{fact_id}/confirm", confirm, methods=["POST"]),
         Route("/v1/profile/facts/{fact_id}", remove, methods=["DELETE"]),
+        Route("/v1/profile/questions", list_questions, methods=["GET"]),
+        Route("/v1/profile/questions/{question_id}/answer", answer_question, methods=["POST"]),
+        Route("/v1/profile/questions/{question_id}/dismiss", dismiss_question, methods=["POST"]),
         Route("/v1/profile/graph", graph, methods=["GET"]),
         Route("/v1/profile/coverage", coverage, methods=["GET"]),
         Route("/v1/profile/agent-context", agent_context, methods=["GET"]),

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { Button, ConfirmDialog, EmptyState, ErrorState, Skeleton, StatusDot, Table, useToast, type TableColumn } from "@mye/ui";
+import { Link, useSearchParams } from "react-router-dom";
+import { Banner, Button, ConfirmDialog, EmptyState, ErrorState, Skeleton, StatusDot, Table, useToast, type TableColumn } from "@mye/ui";
 import { anchorProps } from "../../anchors";
 import type { Api, ProfileDocument, ProfileDocumentList, ProfileDocumentStatus } from "../../api/client";
 import { dropQuery, invalidate, invalidatePrefix, useQuery } from "../../state/useQuery";
@@ -34,6 +35,15 @@ export function DocumentsSection({ api }: { api: Api }) {
   const [openId, setOpenId] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<ProfileDocument | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [params] = useSearchParams();
+  const questionsHref = (() => {
+    const next = new URLSearchParams(params);
+    next.set("tab", "questions");
+    next.delete("question");
+    return `?${next.toString()}`;
+  })();
+  // set when an import finishes and raised questions; cleared by the builder
+  const [raised, setRaised] = useState(0);
   const docs = q.data?.documents ?? [];
   const active = docs.some(isActive);
 
@@ -55,17 +65,25 @@ export function DocumentsSection({ api }: { api: Api }) {
     const list = q.data.documents;
     const prev = seen.current;
     let finished = false;
+    let newQuestions = 0;
     if (prev) {
       for (const d of list) {
         const before = prev.get(d.id);
-        if (d.status === "done" && before !== "done") finished = true;
+        if (d.status === "done" && before !== "done") {
+          finished = true;
+          newQuestions += d.questions ?? 0;
+        }
       }
       if (hadActive.current && !list.some(isActive)) finished = true;
     }
     // prune ids that are gone
     seen.current = new Map(list.map((d) => [d.id, d.status]));
     hadActive.current = list.some(isActive);
-    if (finished) invalidate(KEYS.facts);
+    if (finished) {
+      invalidate(KEYS.facts);
+      invalidatePrefix("profile:questions");
+    }
+    if (newQuestions > 0) setRaised((n) => n + newQuestions);
   }, [q.data]);
 
   async function act(doc: ProfileDocument, fn: () => Promise<unknown>, done: string, removes = false) {
@@ -103,6 +121,11 @@ export function DocumentsSection({ api }: { api: Api }) {
             {d.kept} {d.kept === 1 ? "sentence" : "sentences"} kept. {droppedSummary(d.dropped)}
             {d.status === "done" ? ` ${d.facts} ${d.facts === 1 ? "fact" : "facts"} proposed.` : ""}
           </span>
+          {(d.questions ?? 0) > 0 ? (
+            <Link className="pf-qlink" to={questionsHref}>
+              {d.questions} {d.questions === 1 ? "question" : "questions"}
+            </Link>
+          ) : null}
           {d.status === "failed" ? <span className="pf-err" role="alert">{d.error?.message ?? "Processing failed."}</span> : null}
         </span>
       ),
@@ -136,6 +159,14 @@ export function DocumentsSection({ api }: { api: Api }) {
       <h3>Documents</h3>
       <p className="pf-muted">Imported text is saved first and processed in the background. Only the kept sentences are stored.</p>
       {problem ? <ProblemView error={problem} /> : null}
+      {raised > 0 ? (
+        <Banner tone="info" action={<Button size="sm" variant="ghost" onClick={() => setRaised(0)}>Dismiss</Button>}>
+          The import finished with {raised} {raised === 1 ? "question" : "questions"} for you.{" "}
+          <Link className="pf-qlink" to={questionsHref}>
+            Go to Needs your input
+          </Link>
+        </Banner>
+      ) : null}
       {q.loading ? (
         <Skeleton lines={3} />
       ) : !q.data ? (

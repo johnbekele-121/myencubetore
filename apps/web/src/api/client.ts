@@ -38,6 +38,10 @@ import type {
   ProfileDocumentDetail,
   ProfileDocumentList,
   ProfileDocumentStatus,
+  ProfileQuestion,
+  ProfileQuestionAnswer,
+  ProfileQuestionList,
+  ProfileQuestionResult,
   Tier,
   Limits,
   PersonaId,
@@ -133,9 +137,10 @@ export interface SettingsView {
 
 /* ---------- builder profile (shapes from packages/contracts profile.schema.json) ---------- */
 
-export type { ProfileFact, ProfileImportAccepted, ProfileDocument, ProfileDocumentDetail, ProfileDocumentList, ProfileDocumentStatus, ProfileImportLog, ProfileFacts, DroppedCounts, CoverageAgentContext, ProfileCoverage, ProfileAgentContext };
+export type { ProfileFact, ProfileImportAccepted, ProfileDocument, ProfileDocumentDetail, ProfileDocumentList, ProfileDocumentStatus, ProfileQuestion, ProfileQuestionAnswer, ProfileQuestionList, ProfileQuestionResult, ProfileImportLog, ProfileFacts, DroppedCounts, CoverageAgentContext, ProfileCoverage, ProfileAgentContext };
 export type ProfileTier = Tier;
 export type FactStatus = ProfileFact["status"];
+export type ProfileQuestionStatusFilter = "open" | "all";
 export type GraphNode = ContractGraphNode;
 export type GraphEdge = ContractGraphEdge;
 export type ProfileGraph = BuilderGraph;
@@ -336,6 +341,13 @@ export function createApi(opts: ApiOptions = {}) {
       confirm: (id: string) => request<ProfileFact>("POST", `/v1/profile/facts/${e(id)}/confirm`, { body: {} }),
       remove: (id: string) => request<{ ok: boolean }>("DELETE", `/v1/profile/facts/${e(id)}`),
       merge: (ids: string[], text: string) => request<ProfileFact>("POST", "/v1/profile/facts/merge", { body: { ids, text } }),
+      questions: {
+        /** `open` (default on the server) or `all` (up to 50 newest, open first). */
+        list: (status?: ProfileQuestionStatusFilter, o: Sig = {}) => request<ProfileQuestionList>("GET", "/v1/profile/questions", { ...o, query: { status } }),
+        /** 409 `not_open`, 422 `nothing_to_store`, 502 `clarify_failed`. Never log the body: it may hold typed text. */
+        answer: (id: string, body: ProfileQuestionAnswer) => request<ProfileQuestionResult>("POST", `/v1/profile/questions/${e(id)}/answer`, { body }),
+        dismiss: (id: string) => request<ProfileQuestionResult>("POST", `/v1/profile/questions/${e(id)}/dismiss`, { body: {} }),
+      },
       graph: (o: Sig = {}) => request<ProfileGraph>("GET", "/v1/profile/graph", o),
       coverage: (ideaId: string, sc: ProfileScenario, o: Sig = {}) => request<ProfileCoverage>("GET", "/v1/profile/coverage", { ...o, query: { ideaId, ...sc } }),
       agentContext: (ideaId: string | undefined, sc: ProfileScenario, o: Sig = {}) => request<ProfileAgentContext>("GET", "/v1/profile/agent-context", { ...o, query: { ideaId, ...sc } }),

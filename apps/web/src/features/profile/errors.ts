@@ -12,7 +12,9 @@ export function errorCode(e: unknown): string | undefined {
   if (!(e instanceof ApiError)) return undefined;
   const err = (e.body as { error?: unknown } | undefined)?.error;
   const code = typeof err === "object" && err !== null ? (err as { code?: unknown }).code : undefined;
-  return typeof code === "string" ? code : undefined;
+  if (typeof code === "string") return code;
+  // tolerate a bare code body: `{ error: "not_open" }`
+  return typeof err === "string" && /^[a-z][a-z_]*$/.test(err) ? err : undefined;
 }
 
 /** Fixed, user-facing texts. Server messages are not shown, so nothing submitted can come back. */
@@ -23,6 +25,7 @@ export function profileProblem(e: unknown): ProfileProblem {
     case 0:
       return { title: "Could not reach the server", detail: "Check that the app is running and try again." };
     case 409:
+      if (code === "question_open") return { title: "A question about this fact is still open", detail: "Answer or skip it in Needs your input, then confirm the fact." };
       if (code === "too_many_documents") return { title: "Too many imported documents", detail: "Wait for the queue to finish or delete old documents first." };
       return code === "too_many_pending"
         ? { title: "Too many facts waiting for review", detail: "Confirm or remove pending facts, then import again." }

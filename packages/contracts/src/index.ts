@@ -116,6 +116,13 @@ export type {
   CoverageResult as ProfileCoverage,
   AgentContext as ProfileAgentContext,
   Error as ProfileError,
+  ProfileQuestionKind,
+  ProfileQuestionStatus,
+  ProfileQuestionOption,
+  ProfileQuestionAnswer,
+  ProfileQuestion,
+  ProfileQuestionList,
+  ProfileQuestionResult,
 } from "../gen/ts/profile.js";
 
 export * from "./anchors.js";

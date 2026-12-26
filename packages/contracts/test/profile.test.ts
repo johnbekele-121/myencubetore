@@ -31,6 +31,14 @@ const doc = {
 };
 const importLog = { source: "paste", at: "2026-12-22T10:00:00+00:00", chars: 100, kept: 3, dropped: { health: 1 }, facts: 2 };
 
+const mkQ = (kind: string, extra: object = {}) => ({
+  id: "q_0a1b2c3d", kind, text: "Which of these describes your backend experience?", factIds: ["python_prod", "backend_six"],
+  options: [{ value: "keep_first", label: "Six years of backend engineering in Python", description: "Keep this one" }, { value: "keep_both", label: "Keep both" }],
+  allowOther: true, status: "open", createdAt: "2026-12-22T10:00:00+00:00", documentId: "d_0a1b2c3d", why: "Two facts overlap", ...extra,
+});
+const factQ = { ...fact, openQuestionIds: ["q_0a1b2c3d"] };
+const resolvedQ = mkQ("conflict", { status: "resolved", answer: { selected: ["keep_first"] }, answeredAt: "2026-12-22T10:05:00+00:00", outcome: "Kept the Python backend fact and removed the duplicate." });
+
 const valid: Record<string, unknown> = {
   Fact: fact,
   ImportRequest: { text: "I build services", source: "paste" },
@@ -42,6 +50,13 @@ const valid: Record<string, unknown> = {
   FactList: { facts: [fact], imports: [importLog] },
   MergeRequest: { ids: ["a1", "b2"], text: "Merged" },
   OkResponse: { ok: true },
+  ProfileQuestionKind: "unclear-type",
+  ProfileQuestionStatus: "dismissed",
+  ProfileQuestionOption: { value: "keep_first", label: "Keep the first", description: "Keeps the earlier fact" },
+  ProfileQuestionAnswer: { selected: ["keep_first"], text: "The first is current" },
+  ProfileQuestion: mkQ("conflict"),
+  ProfileQuestionList: { questions: [mkQ("duplicate"), resolvedQ], open: 1 },
+  ProfileQuestionResult: { question: resolvedQ, facts: [fact, factQ], removed: ["backend_six"] },
   CoverageResult: { rows: [{ capability: "sales", need: 2, have: 0, status: "gap", via: [], plan: "partner" }], founderFit: 6.5, agentContext: ctx },
   AgentContext: { graphVersion: 2, nodes: [node], edges: [{ s: "a1", rel: "HAS_SKILL", t: "b2" }], financeDerived: {}, coverage: ctx },
   ProfileGraph: { userId: "u", version: 1, nodes: [node], edges: [] },
@@ -59,6 +74,13 @@ const invalid: Record<string, unknown> = {
   FactList: { facts: [], imports: [{ ...importLog, extra: 1 }] },
   MergeRequest: { ids: ["only_one"], text: "Merged" },
   OkResponse: { ok: false },
+  ProfileQuestionKind: "other",
+  ProfileQuestionStatus: "pending",
+  ProfileQuestionOption: { value: "-bad", label: "x" },
+  ProfileQuestionAnswer: {},
+  ProfileQuestion: mkQ("conflict", { factIds: ["f1", "f2", "f3", "f4", "f5", "f6", "f7"].map((f) => `${f}_x`) }),
+  ProfileQuestionList: { questions: [] },
+  ProfileQuestionResult: { question: resolvedQ, facts: [] },
   CoverageResult: { rows: [{ capability: "sales", need: 2, have: 0, status: "missing", via: [] }], founderFit: 6.5, agentContext: ctx },
   AgentContext: { graphVersion: 2, nodes: [], edges: [] },
   ProfileGraph: { userId: "u", version: 0, nodes: [], edges: [] },
@@ -75,6 +97,34 @@ describe("profile schema", () => {
       expect(check(def, invalid[def])).toBe(false);
     });
   }
+  it("accepts a question of each kind", () => {
+    for (const k of ["conflict", "duplicate", "ambiguous", "unclear-type", "missing-detail"]) {
+      expect(check("ProfileQuestion", mkQ(k)), k + JSON.stringify(ajv.errors)).toBe(true);
+    }
+    expect(check("ProfileQuestion", mkQ("missing-detail", { options: [], documentId: undefined, why: undefined }))).toBe(true);
+  });
+  it("answers need selected or text, and exactly one selected value", () => {
+    expect(check("ProfileQuestionAnswer", { text: "Both are right" })).toBe(true);
+    expect(check("ProfileQuestionAnswer", {})).toBe(false);
+    expect(check("ProfileQuestionAnswer", { selected: ["a", "b"] })).toBe(false);
+  });
+  it("limits a question to 6 fact ids and 5 options", () => {
+    const six = ["aa", "bb", "cc", "dd", "ee", "ff"];
+    expect(check("ProfileQuestion", mkQ("conflict", { factIds: six }))).toBe(true);
+    expect(check("ProfileQuestion", mkQ("conflict", { factIds: [...six, "gg"] }))).toBe(false);
+    expect(check("ProfileQuestion", mkQ("conflict", { factIds: ["aa", "aa"] }))).toBe(false);
+    const opts = ["a", "b", "c", "d", "e", "f"].map((v) => ({ value: v, label: v }));
+    expect(check("ProfileQuestion", mkQ("conflict", { options: opts }))).toBe(false);
+  });
+  it("Fact round-trips with and without openQuestionIds", () => {
+    expect(check("Fact", fact)).toBe(true);
+    expect(check("Fact", factQ)).toBe(true);
+    expect(check("Fact", { ...fact, openQuestionIds: ["q_0a1b2c3d", "q_0a1b2c3d"] })).toBe(false);
+  });
+  it("document counters accept questions", () => {
+    expect(check("ProfileDocument", { ...doc, questions: 2 })).toBe(true);
+    expect(check("ProfileDocument", { ...doc, questions: -1 })).toBe(false);
+  });
   it("rejects identity attribute properties", () => {
     expect(check("Fact", { ...fact, nationality: "x" })).toBe(false);
     expect(check("ImportRequest", { text: "x", age: 3 })).toBe(false);

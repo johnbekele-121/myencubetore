@@ -1,17 +1,33 @@
 import { useEffect, useMemo, useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
 import { Button, ConfirmDialog, EmptyState, ErrorState, Field, Input, Select, Skeleton, StatusDot, Table, Textarea, useToast, type TableColumn } from "@mye/ui";
 import { anchorProps } from "../../anchors";
-import type { Api, ProfileFact, ProfileFacts } from "../../api/client";
+import { ApiError, type Api, type ProfileFact, type ProfileFacts } from "../../api/client";
 import { invalidatePrefix, useQuery } from "../../state/useQuery";
 import { KEYS, PAGE_SIZE, Pager, ProblemView, seg, TierBadge } from "./common";
-import { profileProblem } from "./errors";
+import { errorCode, profileProblem } from "./errors";
 
 const MAX_MERGE_CHARS = 300;
 
 type StatusFilter = "all" | "pending" | "confirmed";
 
+const hasOpenQuestion = (f: ProfileFact): boolean => (f.openQuestionIds?.length ?? 0) > 0;
+
 export function FactsTab({ api }: { api: Api }) {
   const toast = useToast();
+  const [params] = useSearchParams();
+  /** Link to the questions tab, scrolled to one question; keeps the other params (idea, market, funding). */
+  const questionHref = (qid: string | undefined) => {
+    const next = new URLSearchParams(params);
+    next.set("tab", "questions");
+    if (qid) next.set("question", qid);
+    return `?${next.toString()}`;
+  };
+  const questionLink = (f: ProfileFact) => (
+    <Link className="pf-qlink" to={questionHref(f.openQuestionIds?.[0])} aria-label={`Question open: ${f.text}`}>
+      Question open
+    </Link>
+  );
   const facts = useQuery<ProfileFacts>(KEYS.facts, (signal) => api.profile.facts(undefined, { signal }));
   const all = useMemo(() => facts.data?.facts ?? [], [facts.data]);
 
@@ -25,6 +41,8 @@ export function FactsTab({ api }: { api: Api }) {
   const [busy, setBusy] = useState(false);
   const [removing, setRemoving] = useState<string[] | null>(null);
   const [problem, setProblem] = useState<unknown>(null);
+  // facts that answered 409 question_open: the link to their question comes from openQuestionIds after the refresh
+  const [blocked, setBlocked] = useState<string[]>([]);
 
   const types = useMemo(() => [...new Set(all.map((f) => f.nodeType))].sort(), [all]);
   const filtered = useMemo(() => {
@@ -47,14 +65,49 @@ export function FactsTab({ api }: { api: Api }) {
 
   const counts = { pending: all.filter((f) => f.status === "pending").length, confirmed: all.filter((f) => f.status === "confirmed").length };
   const chosen = all.filter((f) => selected.has(f.id) && f.status === "pending");
+  // a fact under an open question cannot be confirmed: bulk confirm leaves it out and says so
+  const confirmable = chosen.filter((f) => !hasOpenQuestion(f));
+  const leftOut = chosen.length - confirmable.length;
   const resetPage = () => setPage(1);
 
   async function run(ids: string[], fn: (id: string) => Promise<unknown>, done: string) {
     setBusy(true);
     setProblem(null);
+    setBlocked([]);
     try {
       for (const id of ids) await fn(id);
       toast.push({ message: done, tone: "good" });
+    } catch (e) {
+      setProblem(e);
+      if (errorCode(e) === "question_open") setBlocked(ids);
+    } finally {
+      setBusy(false);
+      setSelected(new Set());
+      invalidatePrefix("profile:");
+    }
+  }
+
+  async function confirmMany(list: ProfileFact[]) {
+    setBusy(true);
+    setProblem(null);
+    let skipped = 0;
+    let confirmed = 0;
+    try {
+      for (const f of list) {
+        try {
+          await api.profile.confirm(f.id);
+          confirmed++;
+        } catch (e) {
+          // the question opened since the list was read: leave this one out and go on
+          if (errorCode(e) === "question_open") {
+            skipped++;
+            setBlocked((b) => [...b, f.id]);
+          }
+          else throw e;
+        }
+      }
+      if (confirmed > 0) toast.push({ message: confirmed === 1 ? "Fact confirmed" : `${confirmed} facts confirmed`, tone: "good" });
+      if (skipped > 0) setProblem(new ApiError(409, "question_open"));
     } catch (e) {
       setProblem(e);
     } finally {
@@ -105,19 +158,36 @@ export function FactsTab({ api }: { api: Api }) {
     { id: "type", header: "Type", cell: (f) => f.nodeType },
     { id: "tier", header: "Tier", cell: (f) => <TierBadge tier={f.tier} /> },
     { id: "conf", header: "Confidence", cell: (f) => f.confidence },
-    { id: "source", header: "Source", cell: (f) => f.source },
-    { id: "status", header: "Status", cell: (f) => <StatusDot tone={f.status === "confirmed" ? "good" : "warn"}>{f.status === "confirmed" ? "Confirmed" : "Pending"}</StatusDot> },
+    { id: "source", header: "Source", cell: (f) => <span className="pf-cell">{f.source}</span> },
+    {
+      id: "status",
+      header: "Status",
+      cell: (f) => (
+        <span className="pf-cell">
+          <StatusDot tone={f.status === "confirmed" ? "good" : "warn"}>{f.status === "confirmed" ? "Confirmed" : "Pending"}</StatusDot>
+          {hasOpenQuestion(f) && f.status !== "pending" ? questionLink(f) : null}
+        </span>
+      ),
+    },
     {
       id: "actions",
       header: "Actions",
       cell: (f) => {
         const id = seg(f.id);
         return (
-          <span className="pf-actions">
+          <span className="pf-actions pf-row-actions">
             {f.status === "pending" ? (
-              <Button size="sm" variant="primary" disabled={busy} aria-label={`Confirm: ${f.text}`} onClick={() => void run([f.id], (x) => api.profile.confirm(x), "Fact confirmed")} {...anchorProps("btn", "confirm-fact", id)}>
-                Confirm
-              </Button>
+              <span className="pf-cell">
+                <Button size="sm" variant="primary" disabled={busy || hasOpenQuestion(f)} aria-label={`Confirm: ${f.text}`} {...(hasOpenQuestion(f) ? { "aria-describedby": `pf-why-${id}` } : {})} onClick={() => void run([f.id], (x) => api.profile.confirm(x), "Fact confirmed")} {...anchorProps("btn", "confirm-fact", id)}>
+                  Confirm
+                </Button>
+                {hasOpenQuestion(f) ? (
+                  <span className="pf-why" id={`pf-why-${id}`}>
+                    Answer the open question first.
+                  </span>
+                ) : null}
+                {hasOpenQuestion(f) ? questionLink(f) : null}
+              </span>
             ) : null}
             <Button size="sm" variant="ghost" disabled={busy} aria-label={`Remove: ${f.text}`} onClick={() => setRemoving([f.id])} {...anchorProps("btn", "remove-fact", id)}>
               Remove
@@ -155,9 +225,17 @@ export function FactsTab({ api }: { api: Api }) {
         </Field>
       </div>
       <div className="pf-actions" role="group" aria-label="Actions for selected facts">
-        <Button size="sm" variant="primary" disabled={chosen.length === 0 || busy} onClick={() => void run(chosen.map((f) => f.id), (x) => api.profile.confirm(x), `${chosen.length} facts confirmed`)}>
-          Confirm selected ({chosen.length})
+        <Button size="sm" variant="primary" disabled={confirmable.length === 0 || busy} onClick={() => void confirmMany(confirmable)}>
+          Confirm selected ({confirmable.length})
         </Button>
+        {leftOut > 0 ? (
+          <span className="pf-muted" role="status">
+            {leftOut} left out: {leftOut === 1 ? "it has" : "they have"} an open question.{" "}
+            <Link className="pf-qlink" to={questionHref(undefined)}>
+              Needs your input
+            </Link>
+          </span>
+        ) : null}
         <Button size="sm" disabled={chosen.length < 2 || merging} onClick={() => setMergeText(chosen[0]?.text ?? "")} {...anchorProps("btn", "merge-facts")}>
           Merge selected ({chosen.length})
         </Button>
@@ -181,6 +259,11 @@ export function FactsTab({ api }: { api: Api }) {
         </div>
       ) : null}
       {problem ? <ProblemView error={problem} /> : null}
+      {problem && errorCode(problem) === "question_open" ? (
+        <Link className="pf-qlink" to={questionHref(blocked.map((id) => all.find((f) => f.id === id)?.openQuestionIds?.[0]).find((q) => q !== undefined))}>
+          Go to the question
+        </Link>
+      ) : null}
       {all.length === 0 ? (
         <EmptyState title="No facts yet" description="Import text in the Import tab. Extracted facts appear here for you to confirm, merge or remove." />
       ) : (
@@ -190,6 +273,7 @@ export function FactsTab({ api }: { api: Api }) {
             rows={visible}
             rowKey={(f) => f.id}
             label="Facts"
+            stack
             selection={{
               selected,
               onChange: (keys) => setSelected(new Set(keys)),

@@ -16,7 +16,7 @@ export const ANCHOR_REGISTRY: Partial<Record<AnchorArea, AnchorEntry[]>> = {
     { owner: "shell", shape: "tab:<id>", note: "top-bar tabs: settings, profile" },
     { owner: "report", shape: "tab:<id>", note: "report tabs: summary, market-size, ..., sources, qa" },
     { owner: "chat", shape: "tab:chat-mode-<mode>", note: "chat mode selector: chat, agent, multi, nav (the grammar has no chat area)" },
-    { owner: "profile", shape: "tab:profile-facts | tab:profile-import | tab:profile-graph | tab:profile-coverage | tab:profile-context", note: "profile screen tabs" },
+    { owner: "profile", shape: "tab:profile-facts | tab:profile-import | tab:profile-graph | tab:profile-coverage | tab:profile-context | tab:profile-questions", note: "profile screen tabs" },
   ],
   btn: [
     { owner: "chat", shape: "btn:open-chat | btn:close-chat", note: "toggle the chat panel (open-chat lives in the top bar). Other chat controls (input, send, cancel, allow, skip, stop) carry anchors but the executor refuses them; see anchors/writes.ts" },
@@ -39,6 +39,7 @@ export const ANCHOR_REGISTRY: Partial<Record<AnchorArea, AnchorEntry[]>> = {
     { owner: "profile", shape: "btn:import-profile | btn:merge-facts | btn:merge-submit", note: "import pasted text; open and submit the merge box" },
     { owner: "profile", shape: "btn:confirm-fact:<id> | btn:remove-fact:<id>", note: "fact ids are <prefix>_<hex>; other characters map to -" },
     { owner: "profile", shape: "btn:retry-document:<id> | btn:delete-document:<id> | btn:show-document:<id>", note: "imported document rows; ids are d_<hex>. show-document only reveals the kept text (read-only); retry and delete are writes" },
+    { owner: "profile", shape: "btn:answer-question:<qid> | btn:dismiss-question:<qid>", note: "Needs your input card: save the chosen or typed answer; skip the question. Both are writes (qid is q_<hex>)" },
     { owner: "stages", shape: "btn:generate-prototype | btn:edit-prototype | btn:save-prototype", note: "prototype screen: generate or regenerate (model call), edit mode, save (PUT)" },
     { owner: "stages", shape: "btn:generate-plan | btn:edit-plan | btn:save-plan", note: "build plan screen: generate or regenerate (model call), edit mode, save (PUT)" },
     { owner: "stages", shape: "btn:move-stage", note: "move to the next stage (all three stage screens)" },
@@ -54,6 +55,10 @@ export const ANCHOR_REGISTRY: Partial<Record<AnchorArea, AnchorEntry[]>> = {
     { owner: "intake", shape: "intake:<questionId>:country", note: "full country select of a country question (select by ISO code)" },
   ],
   scn: [{ owner: "intake", shape: "scn:market:country | scn:funding:<f>", note: "brief summary card: market country select (select by ISO code) and funding chips (bootstrapped, angel, vc, grant); both save through PATCH /v1/ideas/:id" }],
+  profile: [
+    { owner: "profile", shape: "profile:<qid>:<optionValue>", note: "choice of an open profile question (select only, view-only)" },
+    { owner: "profile", shape: "profile:<qid>:other", note: "free-text answer of an open profile question (type, a write)" },
+  ],
   "graph-node": [{ owner: "profile", shape: "graph-node:<id>", note: "knowledge graph node (focusable)" }],
   coverage: [{ owner: "profile", shape: "coverage:<capability> | coverage:founder-fit", note: "coverage plan row and founder fit" }],
   persona: [{ owner: "desk", shape: "persona:<id>", note: "agent desk card" }],
