@@ -37,6 +37,8 @@ export interface QuestionCardProps {
   onEdit?: () => void;
   /** Label of the free-text field. Default "Other" ("Your answer" for kind `text`). */
   otherLabel?: string;
+  /** Show the free-text field above the options (the options then read as the alternative to typing). Default below. */
+  otherFirst?: boolean;
   /** Text length cap of the free-text field. Default 1000. */
   maxLength?: number;
   /** Extra attributes per option input, e.g. `data-anchor`. */
@@ -72,6 +74,7 @@ export function QuestionCard({
   onEdit,
   otherLabel,
   maxLength = 1000,
+  otherFirst = false,
   optionProps,
   otherProps,
   editProps,
@@ -106,6 +109,14 @@ export function QuestionCard({
     );
   }
 
+  const otherNode = showOther ? (
+      <div className="mye-qc-other">
+        <Field label={otherLabel ?? (kind === "text" ? "Your answer" : "Other")}>
+          <Input value={text} maxLength={maxLength} disabled={disabled} autoComplete="off" onChange={(e) => typed(e.target.value)} {...otherProps} />
+        </Field>
+      </div>
+  ) : null;
+
   const toggle = (value: string) => {
     if (multi) onChange({ selected: selected.includes(value) ? selected.filter((v) => v !== value) : [...selected, value], text });
     else onChange({ selected: [value], text: "" });
@@ -122,6 +133,7 @@ export function QuestionCard({
           {why}
         </p>
       ) : null}
+      {otherFirst ? otherNode : null}
       {options.length ? (
         <div className="mye-qc-options" role={multi ? "group" : "radiogroup"} aria-labelledby={qid}>
           {options.map((o) => {
@@ -155,13 +167,7 @@ export function QuestionCard({
         </div>
       ) : null}
       {extra ? <div className="mye-qc-extra">{extra}</div> : null}
-      {showOther ? (
-        <div className="mye-qc-other">
-          <Field label={otherLabel ?? (kind === "text" ? "Your answer" : "Other")}>
-            <Input value={text} maxLength={maxLength} disabled={disabled} autoComplete="off" onChange={(e) => typed(e.target.value)} {...otherProps} />
-          </Field>
-        </div>
-      ) : null}
+      {showOther && !otherFirst ? otherNode : null}
     </section>
   );
 }

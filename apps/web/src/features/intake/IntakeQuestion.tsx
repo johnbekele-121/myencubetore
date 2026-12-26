@@ -20,6 +20,8 @@ export interface IntakeQuestionProps {
 export function IntakeQuestion({ question: q, draft, onChange, disabled, answered, onEdit, ref }: IntakeQuestionProps) {
   const country = q.kind === "country";
   const kind = q.kind === "multi" ? "multi" : q.kind === "text" ? "text" : "single";
+  // An optional free-text question: the only choice is "I don't know yet". Typing comes first, the choice is the alternative.
+  const typedFirst = !country && q.allowOther && q.options.length > 0 && q.options.every((o) => o.value === "unknown");
   const extra = country ? (
     <Field label={q.options.length ? "Another country" : "Country"}>
       <Select value={draft.selected[0] ?? ""} disabled={disabled} onChange={(e) => e.target.value && onChange({ selected: [e.target.value], text: "" })} {...anchorProps("intake", q.id, "country")}>
@@ -40,6 +42,7 @@ export function IntakeQuestion({ question: q, draft, onChange, disabled, answere
       kind={kind}
       options={q.options}
       allowOther={q.allowOther && !country}
+      {...(typedFirst ? { otherFirst: true, otherLabel: "Your answer" } : {})}
       selected={draft.selected}
       text={draft.text}
       onChange={onChange}

@@ -126,6 +126,35 @@ describe("QuestionCard text", () => {
   });
 });
 
+describe("QuestionCard otherFirst", () => {
+  const only = [{ value: "unknown", label: "I don't know yet" }];
+
+  it("puts the free-text field before the options, typing clears the choice and choosing clears the text", async () => {
+    const user = userEvent.setup();
+    render(<Harness options={only} allowOther otherFirst otherLabel="Your answer" />);
+    const input = screen.getByLabelText("Your answer");
+    const radio = screen.getByRole("radio", { name: "I don't know yet" });
+    expect(input.compareDocumentPosition(radio) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    await user.click(radio);
+    expect(radio).toBeChecked();
+    await user.type(input, "Pilot");
+    expect(radio).not.toBeChecked();
+    await user.click(radio);
+    expect(input).toHaveValue("");
+  });
+
+  it("keyboard: Tab reaches the field first, then the choice, Space selects it", async () => {
+    const user = userEvent.setup();
+    render(<Harness options={only} allowOther otherFirst />);
+    await user.tab();
+    expect(screen.getByRole("textbox")).toHaveFocus();
+    await user.tab();
+    expect(screen.getByRole("radio")).toHaveFocus();
+    await user.keyboard(" ");
+    expect(screen.getByRole("radio")).toBeChecked();
+  });
+});
+
 describe("QuestionCard answered", () => {
   it("collapses to the question, the chosen labels and Edit", async () => {
     const user = userEvent.setup();
