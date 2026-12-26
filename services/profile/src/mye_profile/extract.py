@@ -142,7 +142,7 @@ async def extract(router: Any, kept: list[str], source: str, *, user_id: str,
     system = system_prompt(known)
     for attempt in range(2):
         req = ChatRequest(system=system, messages=list(messages), max_tokens=MAX_OUTPUT_TOKENS,
-                          temperature=0.0, tags={"task": "profile.import"})
+                          tags={"task": "profile.import"})
         resp = await router.complete("fast", req, user_id=user_id, run_id="profile-import",
                                      agent_id="profile")
         last = resp.text

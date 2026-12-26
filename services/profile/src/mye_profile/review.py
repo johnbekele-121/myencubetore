@@ -103,8 +103,9 @@ def model_fact(f: dict[str, Any], new: bool | None = None) -> dict[str, Any]:
 def _call_args(system: str, user: str, task: str) -> Any:
     from mye_agents.llm.types import ChatRequest, Message
 
+    # no temperature: current models (claude-sonnet-5-5) reject it, and a rejected review is silently skipped
     return ChatRequest(
-        system=system, messages=[Message.user(user)], max_tokens=3000, temperature=0.0, tags={"task": task}
+        system=system, messages=[Message.user(user)], max_tokens=3000, tags={"task": task}
     )
 
 
