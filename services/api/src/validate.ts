@@ -1,10 +1,10 @@
 import { Ajv2020, type ValidateFunction } from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";
-import { schemas, type AnswerRequest, type IdeaDigest, type IdeaUpdate, type EvaluateAnswerResponse, type Report, type ReportPatch } from "@mye/contracts";
+import { schemas, type AnswerRequest, type IdeaCreate, type IdeaDigest, type IdeaUpdate, type IntakeAnswerRequest, type IntakeTurnResponse, type RunCreateRequest, type EvaluateAnswerResponse, type Report, type ReportPatch } from "@mye/contracts";
 
 /** Edge validators for api request bodies, compiled once at first use from the contract schemas. */
 const BASE = "https://myencubetore.dev/schemas";
-let compiled: { patch: ValidateFunction; report: ValidateFunction; answer: ValidateFunction; evaluation: ValidateFunction; digest: ValidateFunction; ideaUpdate: ValidateFunction } | undefined;
+let compiled: { patch: ValidateFunction; report: ValidateFunction; answer: ValidateFunction; evaluation: ValidateFunction; digest: ValidateFunction; ideaUpdate: ValidateFunction; ideaCreate: ValidateFunction; intakeAnswer: ValidateFunction; intakeTurn: ValidateFunction; runCreate: ValidateFunction } | undefined;
 
 function get() {
   if (compiled) return compiled;
@@ -23,6 +23,10 @@ function get() {
     evaluation: need(`${BASE}/qa.schema.json#/$defs/EvaluateAnswerResponse`),
     digest: need(`${BASE}/ideas.schema.json#/$defs/IdeaDigest`),
     ideaUpdate: need(`${BASE}/ideas.schema.json#/$defs/IdeaUpdate`),
+    ideaCreate: need(`${BASE}/ideas.schema.json#/$defs/IdeaCreate`),
+    intakeAnswer: need(`${BASE}/ideas.schema.json#/$defs/IntakeAnswerRequest`),
+    intakeTurn: need(`${BASE}/ideas.schema.json#/$defs/IntakeTurnResponse`),
+    runCreate: need(`${BASE}/runs.schema.json#/$defs/RunCreateRequest`),
   };
   return compiled;
 }
@@ -43,3 +47,7 @@ export const checkAnswerRequest = (x: unknown): Checked<AnswerRequest> => run(ge
 export const checkEvaluation = (x: unknown): Checked<EvaluateAnswerResponse> => run(get().evaluation, x);
 export const checkIdeaDigest = (x: unknown): Checked<IdeaDigest> => run(get().digest, x);
 export const checkIdeaUpdate = (x: unknown): Checked<IdeaUpdate> => run(get().ideaUpdate, x);
+export const checkIdeaCreate = (x: unknown): Checked<IdeaCreate> => run(get().ideaCreate, x);
+export const checkIntakeAnswerRequest = (x: unknown): Checked<IntakeAnswerRequest> => run(get().intakeAnswer, x);
+export const checkIntakeTurnResponse = (x: unknown): Checked<IntakeTurnResponse> => run(get().intakeTurn, x);
+export const checkRunCreate = (x: unknown): Checked<RunCreateRequest> => run(get().runCreate, x);

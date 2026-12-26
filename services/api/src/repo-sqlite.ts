@@ -1,10 +1,10 @@
 import Database from "better-sqlite3";
 import { gunzipSync, gzipSync } from "node:zlib";
-import type { Report } from "@mye/contracts";
+import type { IdeaBrief, PartialScenario, Report } from "@mye/contracts";
 import { migrate } from "./db/migrations.js";
 import { SqliteQaRepo } from "./qa-repo.js";
-import { ConflictError, type Repo } from "./repo.js";
-import type { Idea, Stage, StoredVersion, VersionSummary } from "./types.js";
+import { ConflictError, type IdeaFields, type Repo } from "./repo.js";
+import type { Idea, IntakeRecord, IntakeSnapshot, Stage, StoredVersion, VersionSummary } from "./types.js";
 
 export interface RunRecord {
   id: string;
@@ -24,12 +24,17 @@ export interface StoredEvent {
   [k: string]: unknown;
 }
 
-interface IdeaRow { user_id: string; id: string; raw: string; stage: Stage; current_version: number; created_at: string; title?: string | null; summary?: string | null }
+interface IdeaRow { user_id: string; id: string; raw: string; stage: Stage; current_version: number; created_at: string; title?: string | null; summary?: string | null;
+  intake_status?: string | null; brief_json?: string | null; scenario_json?: string | null; intake_json?: string | null }
 
 const toIdea = (r: IdeaRow): Idea => ({ id: r.id, userId: r.user_id, raw: r.raw, stage: r.stage, currentVersion: r.current_version, createdAt: r.created_at,
   ...(r.title ? { title: r.title } : {}),
   ...(r.summary ? { summary: r.summary } : {}),
+  ...(r.intake_status ? { intakeStatus: r.intake_status as NonNullable<Idea["intakeStatus"]> } : {}),
+  ...(r.brief_json ? { brief: JSON.parse(r.brief_json) as IdeaBrief } : {}),
+  ...(r.scenario_json ? { scenario: JSON.parse(r.scenario_json) as PartialScenario } : {}),
 });
+const json = (v: unknown): string | null => (v === undefined || v === null ? null : JSON.stringify(v));
 
 export class SqliteRepo implements Repo {
   readonly db: Database.Database;
@@ -62,10 +67,13 @@ export class SqliteRepo implements Repo {
     return s;
   }
 
-  async createIdea(idea: Idea) {
+  async createIdea(idea: Idea, intake?: IntakeRecord) {
     try {
-      this.q("INSERT INTO ideas (user_id, id, raw, stage, current_version, created_at, title, summary) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run(
+      this.q(
+        "INSERT INTO ideas (user_id, id, raw, stage, current_version, created_at, title, summary, intake_status, brief_json, scenario_json, intake_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      ).run(
         idea.userId, idea.id, idea.raw, idea.stage, idea.currentVersion, idea.createdAt, idea.title ?? null, idea.summary ?? null,
+        idea.intakeStatus ?? null, json(idea.brief), json(idea.scenario), json(intake),
       );
     } catch (e) {
       if (isConstraint(e)) throw new ConflictError(`idea ${idea.id} already exists`);
@@ -73,9 +81,31 @@ export class SqliteRepo implements Repo {
     }
   }
 
-  async updateIdea(userId: string, ideaId: string, fields: { title?: string; summary?: string }) {
-    this.q("UPDATE ideas SET title = COALESCE(?, title), summary = COALESCE(?, summary) WHERE user_id = ? AND id = ?").run(fields.title ?? null, fields.summary ?? null, userId, ideaId);
+  async updateIdea(userId: string, ideaId: string, fields: IdeaFields) {
+    const tx = this.db.transaction(() => {
+      this.q("UPDATE ideas SET title = COALESCE(?, title), summary = COALESCE(?, summary) WHERE user_id = ? AND id = ?").run(fields.title ?? null, fields.summary ?? null, userId, ideaId);
+      if (fields.scenario !== undefined) {
+        const r = this.q("SELECT scenario_json FROM ideas WHERE user_id = ? AND id = ?").get(userId, ideaId) as { scenario_json: string | null } | undefined;
+        if (r) {
+          const merged = { ...(r.scenario_json ? (JSON.parse(r.scenario_json) as PartialScenario) : {}), ...fields.scenario };
+          this.q("UPDATE ideas SET scenario_json = ? WHERE user_id = ? AND id = ?").run(JSON.stringify(merged), userId, ideaId);
+        }
+      }
+    });
+    tx();
     return this.getIdea(userId, ideaId);
+  }
+
+  async getIntake(userId: string, ideaId: string) {
+    const r = this.q("SELECT intake_json FROM ideas WHERE user_id = ? AND id = ?").get(userId, ideaId) as { intake_json: string | null } | undefined;
+    return r?.intake_json ? (JSON.parse(r.intake_json) as IntakeRecord) : null;
+  }
+
+  async saveIntake(userId: string, ideaId: string, s: IntakeSnapshot) {
+    const r = this.q("UPDATE ideas SET intake_status = ?, brief_json = ?, scenario_json = ?, intake_json = ? WHERE user_id = ? AND id = ?").run(
+      s.status, json(s.brief), json(s.scenario), json(s.record), userId, ideaId,
+    );
+    return r.changes > 0;
   }
 
   async getIdea(userId: string, ideaId: string) {
