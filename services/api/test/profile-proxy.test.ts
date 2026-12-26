@@ -285,7 +285,7 @@ describe("profile proxy", () => {
   it("answer maps 409 and 422 to their status and code, never echoing upstream text", async () => {
     const secret = "profile-text-that-must-not-leak";
     for (const [status, code] of [
-      [409, "question_closed"],
+      [409, "not_open"],
       [422, "invalid_request"],
     ] as const) {
       const call = mk("http://127.0.0.1:1", { fetch: upstream(status, { error: { code, message: secret } }) });
@@ -294,6 +294,26 @@ describe("profile proxy", () => {
       const text = await res.text();
       expect(text).not.toContain(secret);
       expect(JSON.parse(text)).toMatchObject({ error: { code } });
+    }
+  });
+
+  it("question error codes map to their status, code and fixed message, never echoing upstream text", async () => {
+    const secret = "profile-text-that-must-not-leak";
+    const answer = { method: "POST", body: JSON.stringify({ selected: ["o1"] }) };
+    for (const [path, init, status, code, msg] of [
+      ["/v1/profile/questions/q_0a1b2c3d/answer", answer, 409, "not_open", "already answered or skipped"],
+      ["/v1/profile/questions/q_0a1b2c3d/answer", answer, 422, "nothing_to_store", "never stored"],
+      ["/v1/profile/questions/q_0a1b2c3d/answer", answer, 502, "clarify_failed", "nothing was changed"],
+      ["/v1/profile/facts/f_0a1b2c3d/confirm", { method: "POST" }, 409, "question_open", "answer or skip the open question"],
+    ] as const) {
+      const call = mk("http://127.0.0.1:1", { fetch: upstream(status, { error: { code, message: secret } }) });
+      const res = await call(path, init);
+      expect(res.status).toBe(status);
+      const text = await res.text();
+      expect(text).not.toContain(secret);
+      const body = JSON.parse(text) as { error: { code: string; message: string } };
+      expect(body.error.code).toBe(code);
+      expect(body.error.message).toContain(msg);
     }
   });
 
