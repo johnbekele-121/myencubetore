@@ -252,12 +252,12 @@ describe("dimension table", () => {
       return r;
     });
     expect(within(row).queryByText(/What would change this/)).toBeNull();
-    const btn = within(row).getByRole("button", { name: "Show full rationale for Market size" });
+    const btn = within(row).getByRole("button", { name: "Show more rationale for Market size" });
     expect(btn).toHaveAttribute("aria-expanded", "false");
     await user.click(btn);
-    expect(within(row).getByRole("button", { name: "Hide full rationale for Market size" })).toHaveAttribute("aria-expanded", "true");
+    expect(within(row).getByRole("button", { name: "Show less rationale for Market size" })).toHaveAttribute("aria-expanded", "true");
     expect(within(row).getByText(/What would change this/).parentElement).toHaveTextContent("Example change: a ban on bikes in bus lanes.");
-    await user.click(within(row).getByRole("button", { name: "Hide full rationale for Market size" }));
+    await user.click(within(row).getByRole("button", { name: "Show less rationale for Market size" }));
     expect(within(row).queryByText(/What would change this/)).toBeNull();
   });
 

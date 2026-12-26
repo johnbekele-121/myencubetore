@@ -36,7 +36,7 @@ function RationaleCell({ dim, label }: { dim: Dimension; label: string }) {
           {dim.wouldChange}
         </p>
       ) : null}
-      <button type="button" className="rp-link" aria-expanded={open} aria-label={`${open ? "Hide" : "Show"} full rationale for ${label}`} onClick={() => setOpen(!open)}>
+      <button type="button" className="rp-link" aria-expanded={open} aria-label={`${open ? "Show less" : "Show more"} rationale for ${label}`} onClick={() => setOpen(!open)}>
         {open ? "Show less" : "Show more"}
       </button>
     </div>
