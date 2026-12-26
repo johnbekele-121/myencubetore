@@ -5,6 +5,7 @@ import { Shell } from "./Shell";
 
 // One default export per feature; screen workers edit only their own features/<x>/**.
 const Workspace = lazy(() => import("../features/workspace"));
+const Brief = lazy(() => import("../features/intake"));
 const Desk = lazy(() => import("../features/desk"));
 const Report = lazy(() => import("../features/report"));
 const Versions = lazy(() => import("../features/versions"));
@@ -21,7 +22,7 @@ const Loading = () => (
   </div>
 );
 
-/** Routes: / · /ideas/:ideaId/{desk,report,versions,qa,prototype,plan,launch} · /profile · /settings */
+/** Routes: / · /ideas/:ideaId/{brief,desk,report,versions,qa,prototype,plan,launch} · /profile · /settings */
 export function AppRoutes() {
   return (
     <Suspense fallback={<Loading />}>
@@ -30,6 +31,7 @@ export function AppRoutes() {
           <Route index element={<Workspace />} />
           <Route path="ideas/:ideaId">
             <Route index element={<Navigate to="desk" replace />} />
+            <Route path="brief" element={<Brief />} />
             <Route path="desk" element={<Desk />} />
             <Route path="report" element={<Report />} />
             <Route path="versions" element={<Versions />} />

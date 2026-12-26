@@ -108,6 +108,11 @@ export const MIGRATIONS: readonly string[] = [
   // 6: idea digest, a clean title and one-sentence summary (nullable; old ideas have none)
   `ALTER TABLE ideas ADD COLUMN title TEXT;
    ALTER TABLE ideas ADD COLUMN summary TEXT;`,
+  // 7: guided intake: status, brief, scenario and the transcript ({exchanges, note?, dirty?}) of an idea (all nullable; old ideas have none)
+  `ALTER TABLE ideas ADD COLUMN intake_status TEXT;
+   ALTER TABLE ideas ADD COLUMN brief_json TEXT;
+   ALTER TABLE ideas ADD COLUMN scenario_json TEXT;
+   ALTER TABLE ideas ADD COLUMN intake_json TEXT;`,
 ];
 
 export function migrate(db: Database.Database, migrations: readonly string[] = MIGRATIONS): void {

@@ -2,7 +2,7 @@
 // Must stay identical to the `anchor.pattern` in schemas/ui-action.schema.json (tested).
 export const ANCHOR_AREAS = [
   "stage", "tab", "persona", "dim", "kpi", "finding", "flag", "assumption", "qa", "qa-input", "qa-submit",
-  "source", "alt", "scn", "feat", "profile", "graph-node", "coverage", "btn", "verdict",
+  "source", "alt", "scn", "feat", "profile", "graph-node", "coverage", "btn", "verdict", "intake",
 ] as const;
 export type AnchorArea = (typeof ANCHOR_AREAS)[number];
 export type Anchor = `${AnchorArea}:${string}`;

@@ -8,11 +8,6 @@
 .ws-table tbody tr:hover { background: var(--hover); }
 .ws-dim { color: var(--text-muted); }
 .ws-form { display: grid; gap: var(--space-4); }
-.ws-group { border: 0; margin: 0; padding: 0; display: grid; gap: var(--space-2); min-width: 0; }
-.ws-group legend { padding: 0; margin-bottom: var(--space-1); font: var(--weight-medium) var(--text-sm)/var(--leading-sm) var(--font-sans); color: var(--text); }
-.ws-seg { display: flex; flex-wrap: wrap; gap: var(--space-1); }
-.ws-seg .mye-chip { min-height: var(--control-h); }
-.ws-hint { color: var(--text-muted); font-size: var(--text-xs); margin: 0; }
 /* Secondary line (version, updated) replaces those two columns below 1024px; the stacked card under 640px shows them as labelled rows instead. */
 .ws-meta { display: none; color: var(--text-muted); font-size: var(--text-xs); line-height: var(--leading-xs); }
 @media (max-width: 1023px) and (min-width: 640px) {
@@ -29,3 +24,8 @@
 .ws-original-text { margin: var(--space-2) 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--text-sm); line-height: var(--leading-sm); color: var(--text); }
 .ws-edit-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .ws-details { min-height: 24px; flex: none; }
+.ws-brief { display: grid; gap: var(--space-2); margin: 0 0 var(--space-3); }
+.ws-brief-row { display: grid; gap: 2px; min-width: 0; }
+.ws-brief-row dt { font: var(--weight-medium) var(--text-xs)/var(--leading-xs) var(--font-sans); color: var(--text-muted); }
+.ws-brief-row dd { margin: 0; font-size: var(--text-sm); line-height: var(--leading-sm); overflow-wrap: anywhere; }
+@media (min-width: 640px) { .ws-brief { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2) var(--space-4); } }

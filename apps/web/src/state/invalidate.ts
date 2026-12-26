@@ -28,6 +28,12 @@ export function onStageChanged(ideaId: string): void {
   invalidate(keys.ideas);
 }
 
+/** The idea's brief, scenario or intake status changed (an intake answer, a scenario edit, a copy). */
+export function onIntakeChanged(ideaId: string): void {
+  invalidate(keys.idea(ideaId));
+  invalidate(keys.ideas);
+}
+
 /** A run was started for the idea. */
 export function onRunStarted(ideaId: string): void {
   invalidate(keys.ideas);

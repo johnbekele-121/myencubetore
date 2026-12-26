@@ -44,15 +44,18 @@ _MAX_SUMMARY = 200
 _MAX_ERROR = 300
 _MAX_CALLS_PER_TURN = 8
 _MAX_TRUNCATION_RECOVERIES = 2
-_TRUNCATED_MSG = ("output was truncated at the token limit; send a smaller call "
-                  "(e.g. fewer ops per propose_patch)")
+_TRUNCATED_MSG = (
+    "output was truncated at the token limit; send a smaller call (e.g. fewer ops per propose_patch)"
+)
 _BUDGET_MSG = "tool call budget exceeded for this turn"
 FILING_RESERVE = 3  # tool calls kept back so a researcher can always file its findings
 FILING_TOOLS = ("propose_patch", "cite", "ask_founder")
 FREE_FAILURES = 4  # failed fetch_source / web_search calls per persona that do not use budget
 _FREE_FAIL_TOOLS = frozenset({"fetch_source", "web_search"})
-_FILING_NOTE = ("You have {n} tool calls left. Stop researching and file your findings now with "
-                "propose_patch (scores for your dimensions included).")
+_FILING_NOTE = (
+    "You have {n} tool calls left. Stop researching and file your findings now with "
+    "propose_patch (scores for your dimensions included)."
+)
 NO_FINDINGS = "no findings filed"
 _log = logging.getLogger(__name__)
 _FINAL_PROMPT = (
@@ -70,6 +73,7 @@ class AgentInputs:
     scenario: dict[str, Any]  # {"market": "PL", "funding": "bootstrapped"}
     base_version: int
     dossiers: dict[str, str] = field(default_factory=dict)  # persona id -> final summary, for `reads:`
+    brief: dict[str, Any] | None = None  # founder's idea brief (camelCase keys); None = none given
 
 
 @dataclass
@@ -138,9 +142,41 @@ def _add(a: Usage, b: Usage) -> Usage:
     )
 
 
+BRIEF_FIELDS = (
+    "problem",
+    "customer",
+    "payer",
+    "solution",
+    "revenueModel",
+    "stage",
+    "traction",
+    "differentiation",
+    "whyNow",
+)
+_BRIEF_UNKNOWN = "unknown (the founder does not know yet: do not guess)"
+
+
+def _brief_section(brief: dict[str, Any]) -> str:
+    """The founder's idea brief as untrusted data: one `field: value` line per field in schema order."""
+    lines = []
+    for name in BRIEF_FIELDS:
+        value = brief.get(name)
+        if not isinstance(value, str) or not value.strip() or value.strip() == "unknown":
+            lines.append(f"{name}: {_BRIEF_UNKNOWN}")
+        else:
+            flat = " ".join(value.split())
+            safe = re.sub(r"</?brief", lambda m: m.group(0).replace("<", "&lt;"), flat, flags=re.I)
+            lines.append(f"{name}: {safe}")
+    return '## Brief\n<brief untrusted="true">\n' + "\n".join(lines) + "\n</brief>"
+
+
 def _first_message(persona: Persona, inputs: AgentInputs) -> str:
     parts = [
-        f"## Idea\n{inputs.raw_idea}",
+        '## Idea\n<idea untrusted="true">\n' + inputs.raw_idea.replace("<", "&lt;") + "\n</idea>",
+    ]
+    if inputs.brief is not None:
+        parts.append(_brief_section(inputs.brief))
+    parts += [
         "## Scenario\n" + json.dumps(inputs.scenario, ensure_ascii=False, sort_keys=True),
         f"## Report version\n{inputs.base_version}",
     ]
@@ -154,8 +190,14 @@ def _first_message(persona: Persona, inputs: AgentInputs) -> str:
 
 class AgentLoop:
     def __init__(
-        self, router: Any, publisher: Any, *, text_flush_ms: int = 50, text_flush_chars: int = 400,
-        deadline_s: float = 600.0, tool_descriptions: dict[str, str] | None = None,
+        self,
+        router: Any,
+        publisher: Any,
+        *,
+        text_flush_ms: int = 50,
+        text_flush_chars: int = 400,
+        deadline_s: float = 600.0,
+        tool_descriptions: dict[str, str] | None = None,
         strict_filing: bool = True,
     ) -> None:
         """router: mye_agents.router.Router; publisher: mye_kit.events.EventPublisher."""
@@ -232,8 +274,10 @@ class AgentLoop:
         """Returns an error string for a persona-level failure, else None."""
         spec = persona.spec
         agent_id = persona.id
-        tools = [dataclasses.replace(t, description=self.tool_descriptions.get(t.name, t.description))
-                 for t in tool_specs(spec)]
+        tools = [
+            dataclasses.replace(t, description=self.tool_descriptions.get(t.name, t.description))
+            for t in tool_specs(spec)
+        ]
         tags = {"persona": persona.id, "run": inputs.run_id}
         messages: list[Message] = [Message.user(_first_message(persona, inputs))]
         calls_made = 0
@@ -245,8 +289,13 @@ class AgentLoop:
         filing_set = [t for t in FILING_TOOLS if t in spec.tools]
         for _turn in range(spec.max_tool_calls + 3 + _MAX_TRUNCATION_RECOVERIES + FREE_FAILURES):
             remaining = spec.max_tool_calls - calls_made
-            filing = (self.strict_filing and bool(filing_set) and not final
-                      and remaining <= FILING_RESERVE and not ctx.patches)
+            filing = (
+                self.strict_filing
+                and bool(filing_set)
+                and not final
+                and remaining <= FILING_RESERVE
+                and not ctx.patches
+            )
             offered = [t for t in tools if t.name in filing_set] if filing else tools
             if filing and not noted:
                 noted = True
@@ -255,8 +304,13 @@ class AgentLoop:
                     messages[-1].content.append(note)
                 else:  # pragma: no cover  (the loop always ends a round with a user message)
                     messages.append(Message("user", [note]))
-            req = ChatRequest(system=persona.prompt, messages=list(messages), tools=offered,
-                              tool_choice="none" if final else "auto", tags=tags)
+            req = ChatRequest(
+                system=persona.prompt,
+                messages=list(messages),
+                tools=offered,
+                tool_choice="none" if final else "auto",
+                tags=tags,
+            )
             response = await self._turn(spec.tier, req, inputs, agent_id)
             result.usage = _add(result.usage, response.usage)
             result.dossier = response.text
@@ -269,14 +323,16 @@ class AgentLoop:
                 if recoveries > _MAX_TRUNCATION_RECOVERIES:
                     error = "truncated at token limit"
                     break
-                messages.append(Message("user", [ToolResult(c.id, _TRUNCATED_MSG, is_error=True)
-                                                 for c in calls]))
+                messages.append(
+                    Message("user", [ToolResult(c.id, _TRUNCATED_MSG, is_error=True) for c in calls])
+                )
                 continue
             allowed = max(0, min(spec.max_tool_calls - calls_made, _MAX_CALLS_PER_TURN))
             run_now, surplus = calls[:allowed], calls[allowed:]
             allowed_tools = filing_set if filing else persona.spec.tools
             executed = await asyncio.gather(
-                *(self._call(c, persona, inputs, ctx, allowed_tools) for c in run_now))
+                *(self._call(c, persona, inputs, ctx, allowed_tools) for c in run_now)
+            )
             by_id = {r.call_id: r for r in executed}
             by_id.update({c.id: ToolResult(c.id, _BUDGET_MSG, is_error=True) for c in surplus})
             content: list[Any] = [by_id[c.id] for c in calls]
@@ -300,8 +356,9 @@ class AgentLoop:
         response: ChatResponse | None = None
         ready: list[ToolCall] = []
         try:
-            async for ev in self.router.stream(tier, req, user_id=inputs.user_id, run_id=inputs.run_id,
-                                               agent_id=agent_id):
+            async for ev in self.router.stream(
+                tier, req, user_id=inputs.user_id, run_id=inputs.run_id, agent_id=agent_id
+            ):
                 if isinstance(ev, TextDelta):
                     buf.append(ev.text)
                     size += len(ev.text)
@@ -322,22 +379,39 @@ class AgentLoop:
         return response
 
     async def _call(
-        self, call: ToolCall, persona: Persona, inputs: AgentInputs, ctx: ToolContext,
+        self,
+        call: ToolCall,
+        persona: Persona,
+        inputs: AgentInputs,
+        ctx: ToolContext,
         allowed: list[str] | None = None,
     ) -> ToolResult:
         agent_id = persona.id
-        self._pub(inputs.run_id, "tool.call", agentId=agent_id, callId=call.id, tool=call.name,
-                               summary=_summary(call.name, call.input))
+        self._pub(
+            inputs.run_id,
+            "tool.call",
+            agentId=agent_id,
+            callId=call.id,
+            tool=call.name,
+            summary=_summary(call.name, call.input),
+        )
         t0 = time.monotonic()
         try:
-            out = await run_tool(call.name, ctx, call.input,
-                                 allowed=persona.spec.tools if allowed is None else allowed)
+            out = await run_tool(
+                call.name, ctx, call.input, allowed=persona.spec.tools if allowed is None else allowed
+            )
             content = _render(out)
             res = ToolResult(call.id, content)
         except ToolError as e:
             res = ToolResult(call.id, str(e), is_error=True)
         except Exception as e:
             res = ToolResult(call.id, f"internal tool error: {type(e).__name__}", is_error=True)
-        self._pub(inputs.run_id, "tool.result", agentId=agent_id, callId=call.id,
-                               ok=not res.is_error, ms=int((time.monotonic() - t0) * 1000))
+        self._pub(
+            inputs.run_id,
+            "tool.result",
+            agentId=agent_id,
+            callId=call.id,
+            ok=not res.is_error,
+            ms=int((time.monotonic() - t0) * 1000),
+        )
         return res

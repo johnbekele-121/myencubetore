@@ -4,7 +4,7 @@ import { anchor, ANCHOR_AREAS, type Anchor, type AnchorArea } from "@mye/contrac
 
 export interface AnchorEntry {
   /** Where it appears (feature or "shell"). */
-  owner: "shell" | "chat" | "workspace" | "desk" | "report" | "versions" | "qa" | "stages" | "settings" | "profile";
+  owner: "shell" | "chat" | "workspace" | "intake" | "desk" | "report" | "versions" | "qa" | "stages" | "settings" | "profile";
   /** id (and sub) grammar for humans. */
   shape: string;
   note: string;
@@ -21,7 +21,13 @@ export const ANCHOR_REGISTRY: Partial<Record<AnchorArea, AnchorEntry[]>> = {
   btn: [
     { owner: "chat", shape: "btn:open-chat | btn:close-chat", note: "toggle the chat panel (open-chat lives in the top bar). Other chat controls (input, send, cancel, allow, skip, stop) carry anchors but the executor refuses them; see anchors/writes.ts" },
     { owner: "workspace", shape: "btn:new-idea", note: "open the new-idea form" },
-    { owner: "workspace", shape: "btn:start-run", note: "create the idea and start a run" },
+    { owner: "workspace", shape: "btn:create-idea", note: "new-idea dialog Continue: create the idea (POST) and open its brief" },
+    { owner: "workspace", shape: "btn:open-brief:<ideaId>", note: "open the idea's brief page: Continue brief on a draft row, Edit brief / Complete the brief in the details panel (navigation only)" },
+    { owner: "intake", shape: "btn:start-run", note: "brief page, ready state: start due diligence for the idea (POST /v1/runs)" },
+    { owner: "intake", shape: "btn:intake-next", note: "brief page: send the open answers and get the next questions (Save answer while editing)" },
+    { owner: "intake", shape: "btn:intake-finish | btn:intake-restart", note: "brief page: skip the remaining optional items; start over (opens a confirm dialog, clears the brief)" },
+    { owner: "intake", shape: "btn:intake-edit:<questionId> | btn:intake-cancel", note: "brief page: reopen an answered question; cancel the edit (view only)" },
+    { owner: "intake", shape: "btn:rerun-copy", note: "brief page, ready state of an idea that has a report: create a copy and open its brief (POST)" },
     { owner: "workspace", shape: "btn:show-idea:<id> | btn:edit-idea | btn:cancel-edit-idea | btn:show-original", note: "open an idea's details panel (id is the idea id); edit form open and close; reveal the original text (all read-only)" },
     { owner: "workspace", shape: "btn:save-idea | btn:tidy-idea", note: "save the edited title and summary (PATCH); regenerate them with the model (digest call)" },
     { owner: "desk", shape: "btn:cancel-run", note: "cancel the running run" },
@@ -41,7 +47,12 @@ export const ANCHOR_REGISTRY: Partial<Record<AnchorArea, AnchorEntry[]>> = {
   qa: [{ owner: "qa", shape: "qa:<questionId>", note: "question card (':' in ids becomes '_')" }],
   "qa-input": [{ owner: "qa", shape: "qa-input:<questionId>", note: "answer textarea" }],
   "qa-submit": [{ owner: "qa", shape: "qa-submit:<questionId>", note: "submit the answer" }],
-  scn: [{ owner: "workspace", shape: "scn:market:<CC> | scn:market:other | scn:market:country | scn:funding:<f>", note: "scenario chips; scn:market:country is the full country select shown after Other (select by ISO code)" }],
+  intake: [
+    { owner: "intake", shape: "intake:<questionId>:<optionValue>", note: "choice chip of an open question (radio or checkbox); questionId is q1..q99, optionValue is the option's value (a country code for a country quick pick)" },
+    { owner: "intake", shape: "intake:<questionId>:other", note: "free-text input of an open question (type)" },
+    { owner: "intake", shape: "intake:<questionId>:country", note: "full country select of a country question (select by ISO code)" },
+  ],
+  scn: [{ owner: "intake", shape: "scn:market:country | scn:funding:<f>", note: "brief summary card: market country select (select by ISO code) and funding chips (bootstrapped, angel, vc, grant); both save through PATCH /v1/ideas/:id" }],
   "graph-node": [{ owner: "profile", shape: "graph-node:<id>", note: "knowledge graph node (focusable)" }],
   coverage: [{ owner: "profile", shape: "coverage:<capability> | coverage:founder-fit", note: "coverage plan row and founder fit" }],
   persona: [{ owner: "desk", shape: "persona:<id>", note: "agent desk card" }],

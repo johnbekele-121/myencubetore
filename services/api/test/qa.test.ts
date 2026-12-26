@@ -8,6 +8,7 @@ import { EventRelay } from "../src/relay/index.js";
 import { InMemoryRepo } from "../src/repo.js";
 import { SqliteRepo } from "../src/repo-sqlite.js";
 import { createServer } from "../src/server.js";
+import { seedReadyIdea } from "./ready-idea.js";
 import { fakeEngine, report1 } from "./fixtures.js";
 
 const TOKEN = "fake-token-0000000000000000000000000000";
@@ -452,7 +453,8 @@ describe("server wiring", () => {
       ];
       expect((await server.request("/internal/events", { method: "POST", headers: hdr, body: JSON.stringify({ events }) })).status).toBe(200);
       expect(repo.qa.listQuestions("shiftplate")).toEqual([]);
-      const start = await server.request("/v1/runs", { method: "POST", headers: hdr, body: JSON.stringify({ ideaId: "shiftplate", raw: "Hospital canteen surplus for night-shift staff", scenario: { market: "US", funding: "bootstrapped" } }) });
+      await seedReadyIdea(repo, "shiftplate");
+      const start = await server.request("/v1/runs", { method: "POST", headers: hdr, body: JSON.stringify({ ideaId: "shiftplate" }) });
       expect(start.status).toBe(202);
       expect(repo.qa.listQuestions("shiftplate").map((q) => q.question)).toEqual(["Early question?"]);
     } finally {

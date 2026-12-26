@@ -120,6 +120,57 @@ const NAV = {
   ],
 };
 
+// Guided idea intake (services/agents/src/mye_agents/idea_intake.py). Keyed on the first line of its system
+// prompt (_SYSTEM there; keep both in step). The user message is one JSON document between the delimiters; the
+// reply mirrors the agents' fake mode (fake_model_output) so the web E2E sees the same question sequence:
+// ask problem, customer, payer, then stage, then wrap up with the other optional fields `unknown`.
+const INTAKE_FIRST_LINE = /^You run the guided intake of a founder's startup idea/;
+const INTAKE_OPEN = "<<<FOUNDER_INTAKE";
+const INTAKE_CLOSE = "FOUNDER_INTAKE>>>";
+const INTAKE_UNKNOWN_LABEL = "I don't know yet";
+const INTAKE_QUESTIONS = {
+  problem: ["What is the main problem you solve?", ["A slow, manual process", "No good option exists today", "Existing options cost too much"]],
+  customer: ["Who has this problem most?", ["Small businesses", "Individual consumers", "Large companies"]],
+  payer: ["Who pays for it?", ["The customer pays directly", "A business subscription", "A third-party sponsor"]],
+  stage: ["How far along is it today?", ["Just an idea", "A working prototype", "Paying customers"]],
+};
+const INTAKE_FILLER = {
+  solution: "An example solution sentence for the offline demo.",
+  revenueModel: "An example revenue model sentence for the offline demo.",
+  traction: "An example traction sentence for the offline demo.",
+  differentiation: "An example differentiation sentence for the offline demo.",
+  whyNow: "An example timing sentence for the offline demo.",
+};
+const INTAKE_REQUIRED = ["problem", "customer", "payer"];
+const INTAKE_OPTIONAL = ["solution", "revenueModel", "stage", "traction", "differentiation", "whyNow"];
+
+function intakeReply(body) {
+  const user = (body.messages ?? []).filter((m) => m.role === "user").map((m) => textOf(m.content)).join("\n");
+  const a = user.indexOf(INTAKE_OPEN);
+  const b = user.indexOf(INTAKE_CLOSE, a + 1);
+  let state = {};
+  try { state = JSON.parse(user.slice(a + INTAKE_OPEN.length, b)); } catch { /* an unparsable state asks everything again */ }
+  const brief = { ...(state.brief ?? {}) };
+  for (const ex of state.exchanges ?? []) {
+    if (![...INTAKE_REQUIRED, ...INTAKE_OPTIONAL].includes(ex.field) || brief[ex.field]) continue;
+    const chosen = ex.selected ?? [];
+    if (chosen.length === 1 && chosen[0] === INTAKE_UNKNOWN_LABEL) continue;
+    const text = chosen.length ? chosen.join(", ") : (ex.text ?? "");
+    if (text) brief[ex.field] = text.slice(0, 400);
+  }
+  const wanted = [...INTAKE_REQUIRED.filter((f) => !brief[f]), ...(brief.stage ? [] : ["stage"])];
+  if (state.final || !wanted.length) {
+    // final: the agents turn absent optional fields into `unknown`; otherwise fixed sentences (the model may not say unknown)
+    if (!state.final) for (const f of INTAKE_OPTIONAL) brief[f] ??= INTAKE_FILLER[f];
+    return { status: "ask", brief, scenario: {}, questions: [] };
+  }
+  const questions = wanted.slice(0, 3).map((f) => ({
+    field: f, text: INTAKE_QUESTIONS[f][0], kind: "single", why: "It shapes the due diligence.",
+    options: INTAKE_QUESTIONS[f][1].map((label) => ({ label, description: "" })),
+  }));
+  return { status: "ask", brief, scenario: {}, questions };
+}
+
 const textOf = (c) => (typeof c === "string" ? c : Array.isArray(c) ? c.map((p) => p?.text ?? "").join("") : "");
 const systemOf = (body) => (body.messages ?? []).filter((m) => m.role === "system").map((m) => textOf(m.content)).join("\n");
 
@@ -138,6 +189,7 @@ function decide(body) {
   if (tools.includes("submit_evaluation")) return { call: { name: "submit_evaluation", args: EVALUATION } };
   if (tools.includes("submit_prototype")) return { call: { name: "submit_prototype", args: PROTOTYPE } };
   if (tools.includes("submit_plan")) return { call: { name: "submit_plan", args: PLAN } };
+  if (INTAKE_FIRST_LINE.test(sys)) return { text: JSON.stringify(intakeReply(body)) };
   if (/^You turn a builder's notes into a small graph/.test(sys)) return { text: JSON.stringify(EXTRACTION) };
   if (/^You route a founder's question/.test(sys)) return { text: "market, customer, tech" };
   if (/You are the navigator of the myencubetore web app/.test(sys)) return { text: JSON.stringify(NAV) };

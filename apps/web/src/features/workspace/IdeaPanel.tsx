@@ -1,10 +1,13 @@
 import { useState, type FormEvent } from "react";
+import { useNavigate } from "react-router-dom";
 import { Button, Card, Field, Input, Textarea, useToast } from "@mye/ui";
 import { api, ApiError, type Idea } from "../../api/client";
 import { anchorProps } from "../../anchors";
 import { ideaTitle, SUMMARY_MAX, SUMMARY_MIN, TITLE_MAX, TITLE_MIN } from "../../lib/idea";
 import { IDEAS_KEY } from "../../state/ideas";
 import { invalidate } from "../../state/useQuery";
+import { BRIEF_FIELDS, FUNDING_LABEL } from "../intake/model";
+import { countryName } from "./countries";
 
 /** Toast text for a failed digest call. */
 export function digestErrorMessage(e: unknown): string {
@@ -22,6 +25,14 @@ export function IdeaPanel({ idea }: { idea: Idea }) {
   const [editing, setEditing] = useState(false);
   const [tidying, setTidying] = useState(false);
   const toast = useToast();
+  const navigate = useNavigate();
+  const briefRows = [
+    ...BRIEF_FIELDS.flatMap((f) => (idea.brief?.[f.key] ? [{ key: f.key, label: f.label, value: idea.brief[f.key] as string }] : [])),
+    ...(idea.scenario?.market ? [{ key: "market", label: "Market", value: countryName(idea.scenario.market) }] : []),
+    ...(idea.scenario?.funding ? [{ key: "funding", label: "Funding", value: FUNDING_LABEL[idea.scenario.funding] }] : []),
+  ];
+  const hasBrief = briefRows.length > 0;
+  const openBrief = () => navigate(`/ideas/${encodeURIComponent(idea.id)}/brief`);
 
   async function tidy() {
     if (tidying) return;
@@ -44,6 +55,9 @@ export function IdeaPanel({ idea }: { idea: Idea }) {
           {tidying ? "Tidying…" : "Tidy up title"}
         </Button>
       )}
+      <Button size="sm" onClick={openBrief} {...anchorProps("btn", "open-brief", idea.id)}>
+        {hasBrief ? "Edit brief" : "Complete the brief"}
+      </Button>
       <Button size="sm" onClick={() => setEditing(true)} {...anchorProps("btn", "edit-idea")}>
         Edit
       </Button>
@@ -57,6 +71,16 @@ export function IdeaPanel({ idea }: { idea: Idea }) {
       ) : (
         <>
           {idea.summary ? <p className="ws-summary">{idea.summary}</p> : null}
+          {hasBrief ? (
+            <dl className="ws-brief" aria-label="Brief">
+              {briefRows.map((r) => (
+                <div key={r.key} className="ws-brief-row">
+                  <dt>{r.label}</dt>
+                  <dd>{r.value === "unknown" ? <span className="ws-dim">Unknown</span> : r.value}</dd>
+                </div>
+              ))}
+            </dl>
+          ) : null}
           <details className="ws-original">
             <summary {...anchorProps("btn", "show-original")}>Original text</summary>
             <p className="ws-original-text">{idea.raw}</p>

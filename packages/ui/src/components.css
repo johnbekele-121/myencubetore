@@ -309,3 +309,31 @@ a.mye-btn, a.mye-btn:hover { text-decoration: none; }
   .mye-table[data-stack="true"] tbody tr:has(> td[data-select]) { position: relative; padding-right: calc(var(--space-3) + 48px); }
   .mye-table[data-stack="true"] tbody td[data-select] { position: absolute; top: var(--space-1); right: var(--space-2); width: auto; padding: 0; }
 }
+
+/* ---- QuestionCard ---- */
+.mye-qc { display: grid; gap: var(--space-3); min-width: 0; padding: var(--space-4); border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
+.mye-qc[data-state="answered"] { gap: var(--space-1); padding: var(--space-3) var(--space-4); background: transparent; }
+.mye-qc-q { margin: 0; font: var(--weight-semibold) var(--text-lg)/var(--leading-lg) var(--font-sans); overflow-wrap: anywhere; }
+.mye-qc[data-state="answered"] .mye-qc-q { font: var(--weight-medium) var(--text-sm)/var(--leading-sm) var(--font-sans); color: var(--text-muted); }
+.mye-qc-why { margin: calc(var(--space-2) * -1) 0 0; color: var(--text-muted); font-size: var(--text-sm); line-height: var(--leading-sm); max-width: 60ch; }
+.mye-qc-options { display: grid; gap: var(--space-2); grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); min-width: 0; }
+.mye-qc-opt { position: relative; display: flex; align-items: flex-start; gap: var(--space-2); min-height: var(--tap); padding: var(--space-2) var(--space-3); border: 1px solid var(--border-strong); border-radius: var(--radius); background: var(--surface); color: var(--text); cursor: pointer; min-width: 0; transition: background-color var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease); }
+.mye-qc-opt:hover:not([data-disabled="true"]) { background: var(--hover); }
+.mye-qc-opt[data-checked="true"] { background: var(--accent-soft); border-color: var(--accent); }
+.mye-qc-opt[data-disabled="true"] { opacity: 0.5; cursor: not-allowed; }
+.mye-qc-opt:has(.mye-qc-input:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
+/* The real input covers the whole option (invisible), so it is the click, tap and agent-cursor target. */
+.mye-qc-input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: inherit; }
+.mye-qc-mark { flex: none; width: 16px; height: 16px; margin-top: 2px; border: 1.5px solid var(--border-strong); border-radius: 50%; background: var(--surface); box-sizing: border-box; }
+.mye-qc-opt[data-multi="true"] .mye-qc-mark { border-radius: var(--radius-sm); }
+.mye-qc-opt[data-checked="true"] .mye-qc-mark { border-color: var(--accent); background: var(--accent); box-shadow: inset 0 0 0 3px var(--surface); }
+.mye-qc-opt[data-multi="true"][data-checked="true"] .mye-qc-mark { box-shadow: inset 0 0 0 2px var(--accent-soft); }
+.mye-qc-text { display: grid; gap: 2px; min-width: 0; }
+.mye-qc-label { font: var(--weight-medium) var(--text-md)/var(--leading-md) var(--font-sans); overflow-wrap: anywhere; }
+.mye-qc-desc { color: var(--text-muted); font-size: var(--text-sm); line-height: var(--leading-sm); overflow-wrap: anywhere; }
+.mye-qc-extra { min-width: 0; }
+.mye-qc-other { max-width: 36rem; }
+.mye-qc-answer { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); min-width: 0; }
+.mye-qc-answer-text { margin: 0; font: var(--weight-medium) var(--text-md)/var(--leading-md) var(--font-sans); overflow-wrap: anywhere; min-width: 0; }
+@media (max-width: 639px) { .mye-qc { padding: var(--space-3); } .mye-qc-options { grid-template-columns: minmax(0, 1fr); } }
+@media (prefers-reduced-motion: reduce) { .mye-qc-opt { transition: none; } }

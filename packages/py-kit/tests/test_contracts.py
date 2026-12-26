@@ -476,3 +476,93 @@ def test_engine_ops_match_schema_enum():
 
     assert "finance.unitEconomics" in ENGINE_OPS
     assert sorted(ENGINE_OPS) == sorted(schemas.load_schema("engine")["properties"]["op"]["enum"])
+
+
+# ---------- idea intake ----------
+def _runs_errors(name: str, payload):
+    return schemas.def_errors("runs", name, payload)
+
+
+def test_intake_models_agree_with_schema():
+    from mye_kit.contracts import (
+        Idea,
+        IdeaBrief,
+        IdeaCreate,
+        IntakeAnswer,
+        IntakeAnswerRequest,
+        IntakeExchange,
+        IntakeOption,
+        IntakeQuestion,
+        IntakeState,
+        IntakeTurnRequest,
+        IntakeTurnResponse,
+        PartialScenario,
+    )
+
+    brief = IdeaBrief(problem="Couriers cannot afford cargo bikes", payer="unknown", why_now="unknown")
+    assert _ideas_errors("IdeaBrief", brief.dump()) == []
+    assert IdeaBrief.model_validate(brief.dump()) == brief
+    assert brief.dump()["whyNow"] == "unknown"
+
+    opt = IntakeOption(value="couriers", label="Couriers", description="Independent riders")
+    questions = [
+        IntakeQuestion(id="q1", field="customer", text="Who rents the bikes?", kind=k,
+                       options=[opt] if k in ("single", "multi") else [], allow_other=True,
+                       why="Sets segment")
+        for k in ("single", "multi", "text", "country")
+    ]
+    for q in questions:
+        assert _ideas_errors("IntakeQuestion", q.dump()) == []
+        assert IntakeQuestion.model_validate(q.dump()) == q
+    ans = IntakeAnswer(question_id="q1", selected=["couriers"])
+    ex = IntakeExchange(question=questions[0], answer=ans)
+    assert _ideas_errors("IntakeExchange", ex.dump()) == []
+    scenario = PartialScenario(market="PL")
+    raw = "Cargo-bike rental for city couriers"
+    req = IntakeTurnRequest(raw=raw, scenario=scenario, brief=brief, exchanges=[ex], finish=True)
+    assert _ideas_errors("IntakeTurnRequest", req.dump()) == []
+    resp = IntakeTurnResponse(status="ask", questions=questions[:3], brief=brief, scenario=scenario,
+                              missing=["customer", "market"], note="Short note")
+    assert _ideas_errors("IntakeTurnResponse", resp.dump()) == []
+    assert IntakeTurnResponse.model_validate(resp.dump()) == resp
+    assert _ideas_errors("IntakeAnswerRequest", IntakeAnswerRequest().dump()) == []
+    state = IntakeState(idea_id="cargo-bikes", status="none", brief=IdeaBrief(), scenario=PartialScenario(),
+                        missing=[], exchanges=[], asked=0, max_questions=8)
+    assert _ideas_errors("IntakeState", state.dump()) == []
+    idea = Idea(id="cargo-bikes", user_id="u1", raw=raw, stage="dd", current_version=0,
+                created_at="2026-01-01T00:00:00.000Z", intake_status="ready", brief=brief)
+    assert _ideas_errors("Idea", idea.dump()) == []
+    assert _ideas_errors("IdeaCreate", IdeaCreate(copy_of="cargo-bikes").dump()) == []
+
+
+def test_intake_rejections_agree():
+    from mye_kit.contracts import IdeaCreate, IntakeAnswer, IntakeTurnResponse, RunCreateRequest
+
+    assert _ideas_errors("IntakeAnswer", {"questionId": "q1"})
+    with pytest.raises(ValueError):
+        IntakeAnswer(question_id="q1")
+    assert _ideas_errors("IdeaCreate", {})
+    with pytest.raises(ValueError):
+        IdeaCreate()
+    bad = {"ideaId": "cargo-bikes", "raw": "Cargo-bike rental for city couriers"}
+    assert _runs_errors("RunCreateRequest", bad)
+    with pytest.raises(ValueError):
+        RunCreateRequest.model_validate(bad)
+    dup = {"status": "ask", "questions": [], "brief": {}, "scenario": {}, "missing": ["customer", "customer"]}
+    assert _ideas_errors("IntakeTurnResponse", dup)
+    with pytest.raises(ValueError):
+        IntakeTurnResponse.model_validate(dup)
+
+
+def test_run_start_request_brief_optional():
+    from mye_kit.contracts import IdeaBrief
+
+    base = {"ideaId": "cargo-bikes", "raw": "Cargo-bike rental for city couriers",
+            "scenario": {"market": "PL", "funding": "angel"}}
+    assert _runs_errors("RunStartRequest", base) == []
+    with_brief = {**base, "brief": {"problem": "unknown"}}
+    assert _runs_errors("RunStartRequest", with_brief) == []
+    assert RunStartRequest.model_validate(with_brief).dump() == with_brief
+    assert RunStartRequest.model_validate(base).brief is None
+    assert IdeaBrief(problem="unknown").dump() == {"problem": "unknown"}
+    assert _runs_errors("RunStartRequest", {**base, "brief": {"nope": "x"}})

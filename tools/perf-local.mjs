@@ -8,6 +8,7 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { root, startPlatform } from "./dev.mjs";
+import { completeIntake } from "./lib/intake.mjs";
 
 const noFail = process.argv.includes("--no-fail");
 const TARGETS = { coldStartMs: 5000, rssNodeMb: 150, rssPythonMb: 200, fullRunMs: 10_000, sseP95Ms: 200 };
@@ -77,8 +78,9 @@ async function fakeRun(base, n) {
   const ideaId = `perf-${Date.now().toString(36)}-${n}`;
   const raw = "Surplus restaurant meals delivered to night-shift workers";
   await post(base, "/v1/ideas", { id: ideaId, raw });
+  await completeIntake(base, ideaId);
   const t0 = Date.now();
-  const { runId } = await post(base, "/v1/runs", { ideaId, raw, scenario: { market: "US", funding: "bootstrapped" } });
+  const { runId } = await post(base, "/v1/runs", { ideaId });
   const lat = [];
   const agents = new Set();
   const connected = Date.now();

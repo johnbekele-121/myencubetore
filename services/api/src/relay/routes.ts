@@ -1,8 +1,10 @@
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { streamSSE } from "hono/streaming";
-import { validateEventBatchShape, validateRunStart } from "@mye/events/validate";
+import type { RunStartRequest } from "@mye/contracts";
+import { validateEventBatchShape } from "@mye/events/validate";
 import { isInternal, LOCAL_USER_ID } from "../auth.js";
+import { checkRunCreate } from "../validate.js";
 import type { SqliteRepo } from "../repo-sqlite.js";
 import { EventValidationError, RunEventCapError, RunTerminalError, type EventRelay } from "./relay.js";
 
@@ -133,9 +135,28 @@ export function relayRoutes(deps: RelayRoutesDeps) {
     } catch {
       return problem(400, "body must be JSON");
     }
-    const v = validateRunStart(body);
-    if (!v.ok) return problem(422, "invalid run request", { detail: v.error });
-    const r = await agentsUp("/v1/runs", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(v.value) });
+    const v = checkRunCreate(body);
+    if (!v.ok) return problem(422, "invalid run request", { detail: v.violations[0] ?? "invalid" });
+    // Raw text, scenario and brief come from the stored idea, never from the caller.
+    const idea = await deps.repo.getIdea(userId, v.value.ideaId);
+    if (!idea) return problem(404, "idea not found");
+    const missing = [
+      ...(["problem", "customer", "payer"] as const).filter((k) => !idea.brief?.[k]),
+      ...(["market", "funding"] as const).filter((k) => !idea.scenario?.[k]),
+    ];
+    // An edit whose model turn has not completed leaves the stored brief stale.
+    const dirty = (await deps.repo.getIntake(userId, idea.id))?.dirty === true;
+    if (idea.intakeStatus !== "ready" || dirty || missing.length) {
+      return new Response(JSON.stringify({ error: "brief_incomplete", missing }), { status: 409, headers: { "content-type": "application/json" } });
+    }
+    const start: RunStartRequest = {
+      ideaId: idea.id,
+      raw: idea.raw,
+      scenario: { market: idea.scenario!.market!, funding: idea.scenario!.funding! },
+      brief: idea.brief!,
+      ...(v.value.personas ? { personas: v.value.personas } : {}),
+    };
+    const r = await agentsUp("/v1/runs", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(start) });
     if (!r) return unavailable();
     if (r.status === 200 || r.status === 201 || r.status === 202) {
       const text = await r.text();
@@ -144,10 +165,10 @@ export function relayRoutes(deps: RelayRoutesDeps) {
         if (typeof runId === "string") {
           const cur = deps.repo.getRun(runId);
           const t = now().toISOString();
-          if (!cur) deps.repo.putRun({ id: runId, ideaId: v.value.ideaId, userId, state: "queued", status: {}, createdAt: t, updatedAt: t });
+          if (!cur) deps.repo.putRun({ id: runId, ideaId: idea.id, userId, state: "queued", status: {}, createdAt: t, updatedAt: t });
           // The relay may have seen the run's first events before this reply; fix the placeholder idea id.
           else if (cur.ideaId === "unknown") {
-            deps.repo.putRun({ ...cur, ideaId: v.value.ideaId, updatedAt: t });
+            deps.repo.putRun({ ...cur, ideaId: idea.id, updatedAt: t });
             deps.relay.adoptQuestions(runId, v.value.ideaId); // questions that arrived on run.done before the idea id was known
           }
         }

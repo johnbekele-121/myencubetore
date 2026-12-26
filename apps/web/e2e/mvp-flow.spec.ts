@@ -55,12 +55,48 @@ test("MVP flow: settings -> idea -> run -> report -> versions -> Q&A -> profile 
   await expect(page.getByLabel("Backend")).toHaveValue("off");
   expect(await pageText(page)).not.toContain(TEST_KEY);
 
-  // 2. Workspace: new idea.
+  // 2. Workspace: new idea, then the guided brief (the mock model asks six questions in two turns, then the brief is ready).
   await page.locator(anchor("stage:workspace")).click();
   await page.locator(anchor("btn:new-idea")).click();
   await page.getByLabel("Your idea").fill("A generic example service that matches surplus goods with nearby buyers.");
-  await page.locator(anchor("scn:market:GB")).click();
-  await page.locator(anchor("scn:funding:angel")).click();
+  await page.locator(anchor("btn:create-idea")).click();
+  await expect(page).toHaveURL(/\/ideas\/[^/]+\/brief$/);
+  await expect(page.getByText("A generic example service that matches surplus goods with nearby buyers.")).toBeVisible();
+
+  // turn 1: market (country), funding, problem. Continue stays disabled until all three are answered.
+  const next = page.locator(anchor("btn:intake-next"));
+  await expect(page.locator(anchor("intake:q1:country"))).toBeVisible({ timeout: 60_000 });
+  await expect(next).toBeDisabled();
+  await page.locator(anchor("intake:q1:country")).selectOption("GB");
+  await page.locator(anchor("intake:q2:angel")).click();
+  await expect(next).toBeDisabled();
+  await page.locator(anchor("intake:q3:o1")).click();
+  await expect(next).toBeEnabled();
+  await next.click();
+
+  // turn 2: customer, payer, stage ("I don't know yet").
+  await expect(page.locator(anchor("intake:q4:o1"))).toBeVisible({ timeout: 60_000 });
+  await expect(page.locator(anchor("btn:intake-edit:q3"))).toBeVisible(); // the first answers are collapsed with an Edit action
+  await page.locator(anchor("intake:q4:o1")).click();
+  await page.locator(anchor("intake:q5:o2")).click();
+  await page.locator(anchor("intake:q6:unknown")).click();
+  await next.click();
+
+  // The brief is ready. Edit the problem answer to free text, save, and the conversation continues from the server's state.
+  await expect(page.locator(anchor("btn:start-run"))).toBeVisible({ timeout: 60_000 });
+  await page.locator(anchor("btn:intake-edit:q3")).click();
+  await page.locator(anchor("intake:q3:other")).fill("Surplus goods are thrown away because nobody nearby knows they exist.");
+  await expect(next).toHaveText("Save answer");
+  await next.click();
+  // the edit must change the brief itself, not only the transcript
+  const summary = page.getByRole("region", { name: "Brief summary" });
+  await expect(summary.getByText("Surplus goods are thrown away because nobody nearby knows they exist.")).toBeVisible({ timeout: 60_000 });
+  await expect(page.locator(anchor("btn:start-run"))).toBeVisible({ timeout: 60_000 });
+
+  // A reload resumes exactly here.
+  await page.reload();
+  await expect(page.locator(anchor("btn:start-run"))).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator(anchor("btn:intake-edit:q3"))).toBeVisible();
   await page.locator(anchor("btn:start-run")).click();
 
   // 3. Desk: wait until the run is done.
