@@ -47,6 +47,12 @@ export interface QuestionCardProps {
   otherProps?: DataProps;
   /** Extra attributes for the Edit button. */
   editProps?: DataProps;
+  /** Small label above the question text (e.g. the kind of question). Open mode only. */
+  eyebrow?: ReactNode;
+  /** Content between the helper text and the options (e.g. the items the question is about). Open mode only. */
+  intro?: ReactNode;
+  /** Content under the whole card body (e.g. the action buttons). Open mode only. */
+  footer?: ReactNode;
   /** Extra content under the options (e.g. a country select). It reads and writes the same value through the caller. */
   extra?: ReactNode;
   /** Display text of a selected value that is not one of `options` (answered mode). */
@@ -79,6 +85,9 @@ export function QuestionCard({
   otherProps,
   editProps,
   extra,
+  eyebrow,
+  intro,
+  footer,
   formatValue,
   className = "",
   ref,
@@ -125,6 +134,7 @@ export function QuestionCard({
 
   return (
     <section ref={ref} className={`mye-qc ${className}`.trim()} data-state="open" aria-labelledby={qid} aria-describedby={whyId}>
+      {eyebrow ? <div className="mye-qc-eyebrow">{eyebrow}</div> : null}
       <p className="mye-qc-q" id={qid}>
         {question}
       </p>
@@ -133,6 +143,7 @@ export function QuestionCard({
           {why}
         </p>
       ) : null}
+      {intro ? <div className="mye-qc-intro">{intro}</div> : null}
       {otherFirst ? otherNode : null}
       {options.length ? (
         <div className="mye-qc-options" role={multi ? "group" : "radiogroup"} aria-labelledby={qid}>
@@ -168,6 +179,7 @@ export function QuestionCard({
       ) : null}
       {extra ? <div className="mye-qc-extra">{extra}</div> : null}
       {showOther && !otherFirst ? otherNode : null}
+      {footer ? <div className="mye-qc-footer">{footer}</div> : null}
     </section>
   );
 }

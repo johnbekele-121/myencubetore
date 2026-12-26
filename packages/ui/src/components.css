@@ -331,6 +331,8 @@ a.mye-btn, a.mye-btn:hover { text-decoration: none; }
 .mye-qc-text { display: grid; gap: 2px; min-width: 0; }
 .mye-qc-label { font: var(--weight-medium) var(--text-md)/var(--leading-md) var(--font-sans); overflow-wrap: anywhere; }
 .mye-qc-desc { color: var(--text-muted); font-size: var(--text-sm); line-height: var(--leading-sm); overflow-wrap: anywhere; }
+.mye-qc-eyebrow, .mye-qc-intro { min-width: 0; }
+.mye-qc-footer { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); min-width: 0; }
 .mye-qc-extra { min-width: 0; }
 .mye-qc-other { max-width: 36rem; }
 .mye-qc-answer { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); min-width: 0; }

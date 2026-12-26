@@ -4,6 +4,7 @@ import { AppFrame, Breadcrumbs, Button, Icon, Kbd, Menu, NavItem, NavSection, Sp
 import { useAnchor, anchorProps } from "../anchors";
 import { ideaTitle } from "../lib/idea";
 import { useIdeas } from "../state/ideas";
+import { useOpenQuestionCount } from "../state/profileQuestions";
 import { useRunWatcher } from "../state/runWatcher";
 import { useUrlParam } from "../state/useUrlState";
 import { NAV_GROUPS, pageName, TOP_NAV, type NavItem as NavDef } from "./nav";
@@ -39,7 +40,16 @@ export type ChatLayout = "dock" | "sheet" | "full";
 
 function NavEntry({ item, ideaId, pathname }: { item: NavDef; ideaId: string | undefined; pathname: string }) {
   const blocked = item.disabled || (item.needsIdea && !ideaId);
-  const common = { ...(item.icon ? { icon: item.icon } : {}), ...anchorProps(item.area, item.id) };
+  // the shared, cached open-questions query (the Profile screen reads the same key); every entry calls the hook, only Profile shows it
+  const open = useOpenQuestionCount();
+  const badge =
+    item.id === "profile" && open !== undefined && open > 0 ? (
+      <>
+        <span aria-hidden="true">{open}</span>
+        <span className="sr-only"> {open} {open === 1 ? "question needs" : "questions need"} your input</span>
+      </>
+    ) : undefined;
+  const common = { ...(item.icon ? { icon: item.icon } : {}), ...(badge ? { badge } : {}), ...anchorProps(item.area, item.id) };
   if (blocked || !item.to) {
     const why = item.disabled ? "Available in a later phase" : "Select an idea to use this";
     return (

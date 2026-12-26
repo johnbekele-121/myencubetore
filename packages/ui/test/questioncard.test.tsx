@@ -195,3 +195,16 @@ describe("QuestionCard passthrough and disabled", () => {
     expect(screen.getByRole("button", { name: "Pick a country" })).toBeInTheDocument();
   });
 });
+
+describe("QuestionCard slots", () => {
+  it("renders eyebrow, intro and footer in open mode only", () => {
+    const slots = { eyebrow: <span>Conflict</span>, intro: <ul><li>Fact one</li></ul>, footer: <button type="button">Save answer</button> };
+    const { rerender } = render(<Harness {...slots} />);
+    expect(screen.getByText("Conflict")).toBeInTheDocument();
+    expect(screen.getByText("Fact one")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save answer" })).toBeInTheDocument();
+    rerender(<Harness {...slots} answered start={{ selected: ["o2"], text: "" }} />);
+    expect(screen.queryByText("Conflict")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Save answer" })).toBeNull();
+  });
+});
