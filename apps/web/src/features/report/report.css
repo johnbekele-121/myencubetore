@@ -7,6 +7,8 @@
 .rp .mye-stat-label a { display: inline-block; padding: 5px 0; margin: -5px 0; color: var(--accent); }
 .rp-select a { display: inline-flex; align-items: center; min-height: 24px; }
 .rp-dimcell { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
+.mye-table[data-stack="true"] .rp-dimcell { display: grid; justify-items: start; gap: var(--space-1); text-align: left; }
+@media (max-width: 639px) { .rp .rp-dimname { font-weight: var(--weight-semibold); } .rp-dimcell { display: grid; justify-items: start; gap: var(--space-1); text-align: left; } }
 .rp .rp-dimname { text-align: left; text-decoration: none; font-weight: var(--weight-medium); color: var(--text); min-height: 24px; }
 .rp .rp-dimname:hover { text-decoration: underline; color: var(--accent); }
 .rp-sr { display: inline-block; position: relative; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
@@ -75,6 +77,8 @@
 .rp-fig { font: var(--weight-semibold) var(--text-xl)/1.2 var(--font-sans); font-variant-numeric: tabular-nums; }
 .rp-fig .mye-badge { font-size: var(--text-md); padding: 2px var(--space-2); }
 .rp-lens { margin: 0; }
+.rp-decision-wide { grid-column: span 2; }
+.rp-provisional { font-size: var(--text-sm); }
 .rp-why { display: grid; gap: var(--space-1); padding-top: var(--space-3); border-top: 1px solid var(--border); }
 .rp-why h3, .rp-sub { margin: 0; font: var(--weight-semibold) var(--text-md)/var(--leading-md) var(--font-sans); }
 .rp-why-list { margin: 0; padding-left: var(--space-5); display: grid; gap: var(--space-1); max-width: 80ch; }
@@ -87,7 +91,7 @@
 .rp-legacy { padding: 0 var(--space-1); }
 .rp-legacy a { display: inline-flex; align-items: center; min-height: 24px; color: var(--accent); }
 @media (max-width: 899px) { .rp-decision-top { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } .rp-decision-verdict { grid-column: 1 / -1; } }
-@media (max-width: 479px) { .rp-decision { padding: var(--space-3); } .rp-decision-top { grid-template-columns: minmax(0, 1fr); gap: var(--space-3); } }
+@media (max-width: 479px) { .rp-decision-wide { grid-column: auto; } .rp-decision { padding: var(--space-3); } .rp-decision-top { grid-template-columns: minmax(0, 1fr); gap: var(--space-3); } }
 
 /* dimension table cells */
 .rp-owner { flex-basis: 100%; font-size: var(--text-xs); color: var(--text-muted); }
@@ -114,3 +118,10 @@
 .rp-band-summary { margin: 0; }
 .rp-criteria { margin: 0; padding-left: var(--space-5); display: grid; gap: 2px; font-size: var(--text-sm); color: var(--text-muted); }
 .rp-sub { margin-top: var(--space-2); }
+
+/* stacked cards (phones): the dimension heads its card, left-aligned, name on its own line, then owner and the rest */
+@media (max-width: 639px) {
+  .rp .mye-table[data-stack="true"] th[data-label="Dimension"] { display: block; text-align: left; padding-bottom: var(--space-2); }
+  .rp .mye-table[data-stack="true"] th[data-label="Dimension"]::before { display: none; }
+  .rp .mye-table[data-stack="true"] th[data-label="Dimension"] .rp-dimcell { justify-items: start; }
+}

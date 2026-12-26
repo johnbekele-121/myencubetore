@@ -72,3 +72,10 @@ export function nextLevelText(d: DimensionAssessment): string | undefined {
 
 /** Score as shown in prose and bars: whole scores bare ("3"), manual decimals with one place ("6.5"). */
 export const fmtScore = (n: number): string => (Number.isInteger(n) ? String(n) : n.toFixed(1));
+
+/** "1 of 9 dimensions assessed": the headline of an Incomplete report, where no overall can be trusted. */
+export const coverageText = (assessed: number, total: number): string => `${assessed} of ${total} dimension${total === 1 ? "" : "s"} assessed`;
+
+/** The overall of an Incomplete report, as small provisional text. `overall` is already formatted. */
+export const provisionalText = (overall: string, assessed: number, withConfidence = true): string =>
+  `Provisional score ${overall} from ${assessed} dimension${assessed === 1 ? "" : "s"}${withConfidence ? " · confidence not meaningful yet" : ""}`;

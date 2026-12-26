@@ -148,4 +148,16 @@ describe("Versions as cards on a phone", () => {
     expect(within(table).getByText("No-go").closest("[data-tone]")).toHaveAttribute("data-tone", "crit");
     expect(within(table).getByText("Go").closest("[data-tone]")).toHaveAttribute("data-tone", "good");
   });
+
+  it("shows an Incomplete version as provisional, not as a decided score", async () => {
+    const v = makeVersions();
+    const first = v[0] as (typeof v)[number];
+    setup({ [`GET ${base}/versions`]: [{ ...first, version: 3, verdict: "incomplete", confidence: "high", overall: 7 }] });
+    const table = await screen.findByRole("region", { name: "Versions" });
+    const row = within(table).getAllByRole("row")[1] as HTMLElement;
+    expect(row).toHaveTextContent("Incomplete");
+    expect(row).toHaveTextContent("Provisional 7.0");
+    expect(row).toHaveTextContent("Not meaningful yet");
+    expect(row).not.toHaveTextContent("High");
+  });
 });

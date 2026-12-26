@@ -97,7 +97,7 @@ export function DimensionTable({
           <div className="rp-scorecell">
             <ScoreBar value={dim.score} valueText={fmtScore(dim.score)} {...(gate !== undefined ? { gate } : {})} label={`${dim.label} score`} />
             {band ? <span className="rp-band-name">{band}</span> : null}
-            {prev >= 1 && before !== undefined ? <span className="rp-muted rp-delta" title={`Version ${prev} scored ${before === null ? "nothing" : fmt(before)}`}>{before === null ? "New" : `${fmtScore(before)} → ${fmtScore(dim.score)} since v${prev}`}</span> : null}
+            {prev >= 1 && before !== undefined ? <span className="rp-muted rp-delta" title={`Version ${prev} scored ${before === null ? "nothing" : fmtScore(before)}`}>{before === null ? "New" : `${fmtScore(before)} → ${fmtScore(dim.score)} since v${prev}`}</span> : null}
           </div>
         );
       },

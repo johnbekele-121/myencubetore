@@ -24,3 +24,4 @@
 .qa-warn { color: var(--warn); font-size: var(--text-sm); }
 .qa-err { color: var(--crit); font-size: var(--text-sm); }
 .qa-verdict { display: grid; gap: var(--space-2); border-top: 1px solid var(--border); padding-top: var(--space-3); }
+.qa-muted { color: var(--text-muted); font-size: var(--text-sm); margin: 0; }

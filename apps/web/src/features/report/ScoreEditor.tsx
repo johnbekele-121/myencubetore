@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import type { Assessment, Dimension, Report, ReportPatch } from "@mye/contracts";
 import { Button, Dialog, Field, Input, Textarea } from "@mye/ui";
 import { api, ApiError } from "../../api/client";
-import { CONFIDENCE_LABEL, VERDICT_LABEL } from "../../lib/verdict";
+import { CONFIDENCE_LABEL, coverageText, provisionalText, VERDICT_LABEL } from "../../lib/verdict";
 import { useBrowserAssessment } from "../../state/useAssessment";
 import { onReportWritten } from "../../state/invalidate";
 import { invalidatePrefix } from "../../state/useQuery";
@@ -88,7 +88,9 @@ export function ScoreEditor({
     : !rationaleOk
       ? `A rationale needs ${MIN_RATIONALE} to ${MAX_RATIONALE} characters, or leave it empty.`
       : preview.state === "ready"
-        ? `Preview: overall ${fmt(preview.assessment.overall)} / 10, ${CONFIDENCE_LABEL[preview.assessment.confidence].toLowerCase()} confidence, verdict ${VERDICT_LABEL[preview.assessment.verdict]}${
+        ? preview.assessment.verdict === "incomplete"
+          ? `Preview: verdict Incomplete, ${coverageText(preview.assessment.assessed, preview.assessment.total)} (${provisionalText(fmt(preview.assessment.overall), preview.assessment.assessed, false).toLowerCase()})`
+          : `Preview: overall ${fmt(preview.assessment.overall)} / 10, ${CONFIDENCE_LABEL[preview.assessment.confidence].toLowerCase()} confidence, verdict ${VERDICT_LABEL[preview.assessment.verdict]}${
             current && current.verdict !== preview.assessment.verdict ? ` (now ${VERDICT_LABEL[current.verdict]}, overall ${fmt(current.overall)})` : ""
           }`
         : preview.state === "loading"
