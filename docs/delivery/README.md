@@ -27,15 +27,15 @@ Non-goals for MVP: multi-user accounts, cloud deployment, computer-use mode, nat
 
 ## Phases
 
-| #   | Phase                                  | Ships                                                                                                                                                                                  | Depends on |
-| --- | -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------- |
-| 1   | [Fan-out core](phase-1.md)             | Green baseline. Model-agnostic provider layer, async agent loop, wave orchestrator, `mye-pipeline` CLI. A full due-diligence run from the terminal with one env key.                   | —          |
-| 2   | [Local-first platform](phase-2.md)     | AWS removed. SQLite, in-process engines (PyO3 + WASM), two-process runtime, SSE run events, `pnpm dev` with no Docker. Runs started over HTTP, patches applied by the API.             | 1          |
-| 3   | [Settings, keys, search](phase-3.md)   | Settings API: providers (URL, key, protocol), test connection, tier→model mapping, limits, prices. Keychain-encrypted key vault. Web search + fetch with page cache. Budget and cost.  | 2          |
-| 4   | [Web app MVP](phase-4.md)              | `apps/web`: workspace, settings, live agent desk, report tabs with gate, versions and diff, sources. Anchors. E2E smoke test.                                                          | 3          |
-| 5   | [Founder loop and release](phase-5.md) | Q&A answers → patches, builder profile and graph, chat modes (chat, agent, multi, nav), Prototype / Build plan / Launch stages, persona evals, perf and security pass, v0.1.0 release. | 4          |
-| 6   | [Enterprise UI/UX overhaul](phase-6.md) | Design system, sidebar shell, every screen rebuilt, client state fixes, responsive and accessibility gate in the E2E.                                                                  | 5          |
-| 7   | [Decision-grade diligence](phase-7.md) | Guided idea intake, scoring rubric with confidence, weights and dealbreakers, profile clarification questions, founder fit per idea, deeper evidence, investment memo leading the report and PDF. | 6          |
+| #   | Phase                                   | Ships                                                                                                                                                                                             | Depends on |
+| --- | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------- |
+| 1   | [Fan-out core](phase-1.md)              | Green baseline. Model-agnostic provider layer, async agent loop, wave orchestrator, `mye-pipeline` CLI. A full due-diligence run from the terminal with one env key.                              | —          |
+| 2   | [Local-first platform](phase-2.md)      | AWS removed. SQLite, in-process engines (PyO3 + WASM), two-process runtime, SSE run events, `pnpm dev` with no Docker. Runs started over HTTP, patches applied by the API.                        | 1          |
+| 3   | [Settings, keys, search](phase-3.md)    | Settings API: providers (URL, key, protocol), test connection, tier→model mapping, limits, prices. Keychain-encrypted key vault. Web search + fetch with page cache. Budget and cost.             | 2          |
+| 4   | [Web app MVP](phase-4.md)               | `apps/web`: workspace, settings, live agent desk, report tabs with gate, versions and diff, sources. Anchors. E2E smoke test.                                                                     | 3          |
+| 5   | [Founder loop and release](phase-5.md)  | Q&A answers → patches, builder profile and graph, chat modes (chat, agent, multi, nav), Prototype / Build plan / Launch stages, persona evals, perf and security pass, v0.1.0 release.            | 4          |
+| 6   | [Enterprise UI/UX overhaul](phase-6.md) | Design system, sidebar shell, every screen rebuilt, client state fixes, responsive and accessibility gate in the E2E.                                                                             | 5          |
+| 7   | [Decision-grade diligence](phase-7.md)  | Guided idea intake, scoring rubric with confidence, weights and dealbreakers, profile clarification questions, founder fit per idea, deeper evidence, investment memo leading the report and PDF. | 6          |
 
 Each phase doc contains: goal, scope in/out, work packages (WP) with owner subagent, model tier, owned files and acceptance criteria, the exit gate, and phase-specific loop instructions that extend [LOOP.md](LOOP.md).
 
