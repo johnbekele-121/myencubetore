@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from mye_agents.fakes import FakeProvider, offline_scripts
+from mye_agents.fakes import FakeProvider, _resolve, offline_scripts
 from mye_agents.llm.provider import Provider, complete
 from mye_agents.llm.types import (
     ChatRequest,
@@ -77,16 +77,22 @@ def test_offline_scripts_cover_all_personas_and_validate():
             for call in step.get("tool_calls", []):
                 assert call["name"] in spec.tools
                 if call["name"] == "propose_patch":
+                    ops = _resolve(call["input"]["ops"], [1, 2, 3])
                     patch = ReportPatch(idea_id="idea-one", base_version=1, reason=call["input"]["reason"],
-                                        author=PatchAuthor(kind="persona", id=pid), ops=call["input"]["ops"])
+                                        author=PatchAuthor(kind="persona", id=pid), ops=ops)
                     if pid == "intake":
                         assert [o.op for o in patch.ops] == ["setThesis"] + ["setAssumption"] * 3
                     else:
-                        assert len(patch.ops) == (2 * len(spec.owns) or 1)  # finding + setScore per dimension
-                        for op in patch.ops:
-                            if op.op == "setScore":
-                                assert float(op.score).is_integer() and len(op.rationale) >= 20
-                                assert op.evidence_ids and op.would_change
+                        by_dim = {f.finding.id: f.finding for f in patch.ops if f.op == "addFinding"}
+                        scores = [o for o in patch.ops if o.op == "setScore"]
+                        assert [o.dimension for o in scores] == list(spec.owns)
+                        assert len(by_dim) >= max(1, len(spec.owns))
+                        for op in scores:
+                            assert float(op.score).is_integer() and len(op.rationale) >= 20
+                            assert op.evidence_ids and op.would_change
+                            for fid in op.evidence_ids:  # evidence is a finding on the scored dimension
+                                assert by_dim[fid].dimension == op.dimension
+                                assert by_dim[fid].grounding.kind in ("cited", "graph")
                     if pid == "ic":
                         assert any(c["name"] == "engine_score" and c["input"] == {"op": "assess"}
                                    for st in steps for c in st.get("tool_calls", []))

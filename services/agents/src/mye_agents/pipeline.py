@@ -16,7 +16,16 @@ from typing import Any
 
 from mye_kit.redact import redact
 
-from .fakes import FakeFetcher, FakeGraph, FakeProvider, FakeSearch, fake_engine, offline_scripts
+from .fakes import (
+    FakeFetcher,
+    FakeGraph,
+    FakeProvider,
+    FakeSearch,
+    OfflineFetcher,
+    OfflineSearch,
+    fake_engine,
+    offline_scripts,
+)
 from .llm.config import ProviderConfig
 from .llm.http import aclose_shared
 from .router import NO_PROVIDER_HINT, Router
@@ -161,7 +170,8 @@ async def _run(a: argparse.Namespace) -> int:
 
     note("web search is offline in phase 1")
     engine = EngineClient(LocalTransport(fake_engine())) if a.fake else default_engine()
-    tools = ToolDeps(engine=engine, search=FakeSearch(), fetcher=FakeFetcher(), graph=FakeGraph())
+    search, fetcher = (OfflineSearch(), OfflineFetcher()) if a.fake else (FakeSearch(), FakeFetcher())
+    tools = ToolDeps(engine=engine, search=search, fetcher=fetcher, graph=FakeGraph())
 
     bundle: BundleSink | None = None
     if a.api:

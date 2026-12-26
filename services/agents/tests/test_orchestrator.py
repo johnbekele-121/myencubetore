@@ -4,7 +4,14 @@ import asyncio
 
 import pytest
 from mye_agents.agent import AgentLoop, AgentResult
-from mye_agents.fakes import FakeFetcher, FakeGraph, FakeProvider, FakeSearch, fake_engine, offline_scripts
+from mye_agents.fakes import (
+    FakeGraph,
+    FakeProvider,
+    OfflineFetcher,
+    OfflineSearch,
+    fake_engine,
+    offline_scripts,
+)
 from mye_agents.llm.config import ProviderConfig
 from mye_agents.llm.provider import ProviderError
 from mye_agents.orchestrator import Pipeline, RunRequest, ToolDeps
@@ -49,8 +56,8 @@ def make_router(provider, budget=None, limit=0):
 
 
 def deps():
-    return ToolDeps(engine=EngineClient(LocalTransport(fake_engine())), search=FakeSearch(),
-                    fetcher=FakeFetcher(), graph=FakeGraph())
+    return ToolDeps(engine=EngineClient(LocalTransport(fake_engine())), search=OfflineSearch(),
+                    fetcher=OfflineFetcher(), graph=FakeGraph())
 
 
 def req(personas=None):

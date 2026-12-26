@@ -384,9 +384,29 @@ async def test_full_fake_run_assesses_every_dimension_and_rejects_nothing():
                and d["evidenceIds"] and d["wouldChange"] for d in report["dimensions"])
     a = sink.assessment
     assert a["assessed"] == a["total"] == 9 and a["model"] == 2
-    assert a["verdict"] in {"needs-evidence", "no-go", "conditional", "go"}
+    assert a["verdict"] == "go" and a["confidence"] in ("medium", "high") and a["dealbreakers"] == []
+    assert a["overall"] >= a["gate"] and a["missingEvidence"] == []
+    assert all(d["confidence"] == "high" for d in a["dimensions"])
+    assert len(report["sources"]) == 21  # 3 cited sources per researching owner
     ic_calls = [e for e in bus.events if e["type"] == "tool.call" and e.get("agentId") == "ic"]
     assert any(e["tool"] == "engine_score" and '"op":"assess"' in e["summary"] for e in ic_calls)
+
+
+def test_thin_evidence_run_is_needs_evidence():
+    """The needs-evidence path stays covered here (estimate-only findings) and by evals/ic.yaml
+    `needs-evidence-no-go-no-go-statement` and evals/market.yaml `missing-evidence-rationale-refused`."""
+    pytest.importorskip("mye_engine")
+    from mye_kit.engine import default_engine
+
+    r = report_v2([finding("f-market-shops")])
+    for d in r["dimensions"]:
+        d["assessed"] = True
+        d["score"] = 7.0
+        d["evidenceIds"] = ["f-market-shops"] if d["key"] == "market" else None
+    r["dimensions"] = [{k: v for k, v in d.items() if v is not None} for d in r["dimensions"]]
+    r["createdAt"] = "2026-01-01T00:00:00Z"
+    a = default_engine().call("score.assess", {"report": r})
+    assert a["verdict"] == "needs-evidence" and a["confidence"] == "low"
 
 
 def test_format_assessment_prints_engine_values_only():

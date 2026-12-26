@@ -57,7 +57,7 @@ async function settingsSmoke() {
     watch: false, quiet: true, ports,
     dbPath: path.join(tmp, "mye.db"),
     baseEnv: env,
-    env: { MYE_AGENTS_DB_PATH: path.join(tmp, "agents.db"), MYE_VAULT_BACKEND: "file", MYE_MASTER_KEY_PATH: path.join(tmp, "master.key") },
+    env: { MYE_AGENTS_DB_PATH: path.join(tmp, "agents.db"), MYE_VAULT_BACKEND: "file", MYE_MASTER_KEY_PATH: path.join(tmp, "master.key"), MYE_FAKE_SEARCH: "1" }, // offline search/fetch pages for the mock model (test only)
     onUnexpectedExit: (name, c) => console.error(`smoke: ${name} exited unexpectedly (${c})`),
   });
   const base = platform.nodeUrl;

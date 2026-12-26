@@ -7,11 +7,11 @@ from functools import partial
 import pytest
 from mye_agents.agent import AgentInputs, AgentLoop
 from mye_agents.fakes import (
-    FakeFetcher,
     FakeGraph,
     FakeProvider,
     FakeReports,
-    FakeSearch,
+    OfflineFetcher,
+    OfflineSearch,
     fake_engine,
     offline_scripts,
 )
@@ -53,7 +53,8 @@ def make_ctx(bus, persona_id="market"):
         run_id="r_1", idea_id="idea-one", user_id="u_example", persona_id=persona_id, base_version=1,
         owns=tuple(get(persona_id).spec.owns), publisher=bus,
         engine=EngineClient(LocalTransport(fake_engine())),
-        search=FakeSearch(), fetcher=FakeFetcher(), reports=FakeReports({"sources": []}), graph=FakeGraph())
+        search=OfflineSearch(), fetcher=OfflineFetcher(), reports=FakeReports({"sources": []}),
+        graph=FakeGraph())
 
 
 def inputs(**kw):
@@ -80,8 +81,9 @@ async def test_full_offline_run(bus):
     assert res.ok and res.error is None
     assert res.patches and res.patches is ctx.patches
     assert "summary" in res.dossier
-    assert res.tool_calls == 2
-    assert res.usage.input_tokens == 300 and res.usage.output_tokens == 150
+    assert res.tool_calls == 9  # report_read, search, 3 fetches, 3 cites, propose_patch
+    assert len(ctx.sources) == 3
+    assert res.usage.input_tokens == 500 and res.usage.output_tokens == 250
     assert res.duration_ms >= 0
     t = types(bus)
     assert t[0] == "agent.started" and t[-1] == "agent.done"

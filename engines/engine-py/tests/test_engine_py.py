@@ -44,7 +44,7 @@ def _golden_c_report():
         "scenario": {"market": "US", "funding": "bootstrapped"},
         "thesis": "A thesis that is long enough.",
         "dimensions": [{"key": k, "label": k, "weight": 1.0, "score": s, "owner": "cfo"}
-                       for k, s in zip(keys, scores)],
+                       for k, s in zip(keys, scores, strict=True)],
         "findings": [{"id": f"f-{k}-{n}", "persona": "intel", "text": "t", "dimension": k,
                       "grounding": {"kind": "cited", "sourceIds": [n]}}
                      for k in keys for n in (1, 2, 3)],
