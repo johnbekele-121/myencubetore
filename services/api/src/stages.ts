@@ -9,7 +9,7 @@ import type { QaRepo } from "./qa-repo.js";
 import type { Repo } from "./repo.js";
 import type { ArtifactKind, StageRepo } from "./stage-repo.js";
 import { DEFAULT_GATE, STAGES, type Idea, type Stage, type StoredVersion } from "./types.js";
-import { conditionTexts, dealbreakerTexts, evidenceNeeded, fmt } from "./verdict-text.js";
+import { conditionTexts, dealbreakerTexts, evidenceNeeded, fmtPair } from "./verdict-text.js";
 import type { ArtifactBasis } from "./stage-repo.js";
 import { zip } from "./zip.js";
 
@@ -131,14 +131,16 @@ export interface StageCtx {
 export function gateReasons(a: Assessment, report: Pick<Report, "dimensions">): string[] {
   if (a.verdict === "go") return [];
   if (a.verdict === "incomplete") return [incompleteMessage(a)];
-  const below = `overall ${a.model === 1 ? a.overall : fmt(a.overall)} is below the gate ${a.model === 1 ? a.gate : fmt(a.gate)}`;
+  const [o2, g2] = fmtPair(a.overall, a.gate);
+  const below = `overall ${a.model === 1 ? a.overall : o2} is below the gate ${a.model === 1 ? a.gate : g2}`;
   if (a.model === 1) return [below];
   if (a.verdict === "needs-evidence") {
     const labels = evidenceNeeded(a, report).map((e) => e.label);
     return [`Evidence is too thin for a decision: ${labels.length ? labels.join(", ") : "overall confidence is low"}`];
   }
   const found = a.verdict === "no-go" ? [...dealbreakerTexts(a, report), ...conditionTexts(a, report)] : conditionTexts(a, report);
-  return found.length ? found : [below];
+  // Never state "below the gate" unless it is true.
+  return found.length ? found : [a.overall < a.gate ? below : "the conditions for Go are not met; see the report"];
 }
 
 export { DEFAULT_GATE };

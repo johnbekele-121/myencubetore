@@ -33,9 +33,10 @@ export function sanitizeEvaluatorPatch(report: Report, question: Question, verdi
       // `answer` links the finding to this question; only accepted or partial answers carry it (it raises confidence through the engine).
       // Whatever the evaluator sent is replaced: the API alone decides.
       const { answer: _evaluatorAnswer, ...finding } = op.finding;
-      // A finding without a dimension never counts as evidence: default it to the question's dimension.
-      const dimension = finding.dimension ?? dimensionKey;
-      out.push({ ...op, finding: { ...finding, ...(dimension !== undefined ? { dimension } : {}), id, founderInput: true, ...(verdict === "accepted" || verdict === "partial" ? { answer: { questionId: question.id, verdict } } : {}) } });
+      // The evaluator's text read the founder's answer, so it never chooses where an accepted answer counts: the question's own
+      // dimension is used. Without one, the finding is stored unstamped (it counts as evidence nowhere).
+      const stamped = dimensionKey !== undefined && (verdict === "accepted" || verdict === "partial");
+      out.push({ ...op, finding: { ...finding, ...(stamped ? { dimension: dimensionKey } : {}), id, founderInput: true, ...(stamped ? { answer: { questionId: question.id, verdict } } : {}) } });
     } else if (op.op === "setAssumption") {
       if (assumptionAllowed(report, question, verdict, op)) out.push(op);
     } else {

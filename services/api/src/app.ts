@@ -58,6 +58,8 @@ class Rejection extends HTTPException {
   }
 }
 
+/** Assessments computed on read for old versions kept in memory. */
+const ASSESSMENT_CACHE_MAX = 500;
 const IDEA_ID = /^[a-z0-9-]{3,64}$/;
 /** runs.schema RunStartRequest.raw maxLength */
 const IDEA_RAW_MAX = 4000;
@@ -191,7 +193,22 @@ export function createApp(deps: ApiDeps) {
 
   /* ---------- reports ---------- */
   /** The assessment of a stored version: the stored one, or computed now for versions stored before the scoring model 2. */
-  const assessmentOf = async (v: StoredVersion): Promise<Assessment> => v.summary.assessment ?? (await engineOr502(() => deps.engine.assess(v.report), true));
+  // Version rows are immutable: an assessment computed on read for a version stored before this change is kept (bounded, LRU, memory only).
+  const computed = new Map<string, Assessment>();
+  const assessmentOf = async (v: StoredVersion): Promise<Assessment> => {
+    if (v.summary.assessment) return v.summary.assessment;
+    const key = `${v.report.ideaId}/${v.summary.version}`;
+    const hit = computed.get(key);
+    if (hit) {
+      computed.delete(key);
+      computed.set(key, hit); // most recently used last
+      return hit;
+    }
+    const a = await engineOr502(() => deps.engine.assess(v.report), true);
+    computed.set(key, a);
+    if (computed.size > ASSESSMENT_CACHE_MAX) computed.delete(computed.keys().next().value as string);
+    return a;
+  };
   /** Summary with verdict and confidence (and the full assessment when `full`); computed on read, not backfilled, for older versions. */
   const summaryOf = async (v: StoredVersion, full: boolean): Promise<VersionSummary> => {
     const { assessment: stored, ...rest } = v.summary;
@@ -285,7 +302,7 @@ export function createApp(deps: ApiDeps) {
     const report: Report = { ...checked.value, scoringModel: 2, dimensions: checked.value.dimensions.map((d) => ({ ...d, assessed: false })) };
     if (report.ideaId !== idea.id || report.version !== 1) throw new HTTPException(400, { message: "expected version 1 of this idea" });
     const stamped = report.findings.filter((f) => f.answer !== undefined).map((f) => `${f.id}: finding.answer is set by the API only`);
-    if (stamped.length) throw new Rejection(422, "initial report carries finding.answer", stamped);
+    if (stamped.length) throw new Rejection(422, "initial report carries finding.answer", stamped, "invalid");
     const assessment = await engineOr502(() => deps.engine.assess(report));
     await appendOr409(idea, {
       report,
@@ -302,7 +319,7 @@ export function createApp(deps: ApiDeps) {
     const author = patch.author;
     // finding.answer links a finding to an accepted founder answer and raises confidence: only this service sets it (qa-rules.ts).
     const stampedAnswers = patch.ops.flatMap((op) => (op.op === "addFinding" && op.finding.answer !== undefined ? [`addFinding ${op.finding.id}: finding.answer is set by the API only`] : []));
-    if (stampedAnswers.length) throw new Rejection(422, `not permitted: ${stampedAnswers.join("; ")}`, stampedAnswers);
+    if (stampedAnswers.length) throw new Rejection(422, `not permitted: ${stampedAnswers.join("; ")}`, stampedAnswers, "invalid");
     if ((author.kind === "persona" || author.kind === "system") && !c.get("internal")) {
       throw new Rejection(403, `${author.kind} patches are accepted from internal callers only`);
     }
@@ -429,9 +446,13 @@ export function createApp(deps: ApiDeps) {
       default:
         throw new Rejection(400, "unknown author.kind", ["author.kind must be persona, founder or system"]);
     }
-    if (denied.length) throw new Rejection(403, `not permitted: ${denied.join("; ")}`, denied);
+    if (denied.length) throw new Rejection(403, `not permitted: ${denied.join("; ")}`, denied, "invalid");
     const problems = groundingViolations(base.report, patch);
-    if (problems.length) throw new Rejection(422, `ungrounded patch: ${problems.join("; ")}`, problems);
+    if (problems.length) {
+      // a persona's manual score is a malformed score op ("invalid"); everything else is missing grounding
+      const manualOnly = problems.every((p) => p.startsWith("personas cannot set manual scores"));
+      throw new Rejection(422, `ungrounded patch: ${problems.join("; ")}`, problems, manualOnly ? "invalid" : "ungrounded");
+    }
     const res = await engineOr502(() => deps.engine.applyPatch(base.report, patch));
     const version = idea.currentVersion + 1;
     const report = { ...res.report, version, createdAt: now().toISOString() };

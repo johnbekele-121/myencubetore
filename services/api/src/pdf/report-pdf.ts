@@ -3,7 +3,8 @@ import { fileURLToPath } from "node:url";
 import fontkit from "@pdf-lib/fontkit";
 import { PDFDocument, type PDFFont, rgb } from "pdf-lib";
 import type { Assessment, Finding, Question, Report, Source } from "@mye/contracts";
-import { bandOf, CONFIDENCE_LABEL, dealbreakerTexts, dimensionOf, evidenceNeeded, LENS_LABEL, shareText, VERDICT_LABEL } from "../verdict-text.js";
+import { stripInvisible } from "../text-clean.js";
+import { bandOf, CONFIDENCE_LABEL, conditionTexts, dealbreakerTexts, dimensionOf, evidenceNeeded, LENS_LABEL, fmtPair, shareText, VERDICT_LABEL } from "../verdict-text.js";
 import { Doc, type FontKey, heightOf, hex, type Rgb, type Seg, wrapSegments } from "./layout.js";
 
 /**
@@ -79,8 +80,8 @@ export const personaName = (id: string): string => PERSONA_NAMES[id] ?? id;
 
 /** One line, no control or invisible characters. */
 export function flat(text: unknown): string {
-  return String(text ?? "")
-    .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]+/g, " ")
+  return stripInvisible(String(text ?? ""))
+    .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ")
     .replace(/\s+/g, " ")
     .trim();
 }
@@ -301,6 +302,7 @@ export async function buildReportPdf(input: ReportPdfInput): Promise<Uint8Array>
   const a = input.assessment;
   const v2 = a.model === 2;
   const gate = a.gate;
+  const pair = fmtPair(a.overall, a.gate, 1);
   const basis = `based on ${a.assessed} of ${a.total} dimensions`;
   const tone = a.verdict === "go" ? { fg: C.good, bg: C.goodBg } : a.verdict === "no-go" ? { fg: C.crit, bg: C.critBg } : { fg: C.warn, bg: C.warnBg };
   // Earlier-model reports keep their original wording: gate passed or not, or incomplete.
@@ -308,7 +310,7 @@ export async function buildReportPdf(input: ReportPdfInput): Promise<Uint8Array>
   const accentBar = v2 ? tone.fg : a.verdict === "incomplete" ? C.warn : a.verdict === "go" ? C.good : C.crit;
   const values: Seg[][] = [
     v2 ? [chip(VERDICT_LABEL[a.verdict], tone.fg, tone.bg, 10), muted(`  ·  ${CONFIDENCE_LABEL[a.confidence]} confidence  ·  ${LENS_LABEL[a.lens]}`, 9)] : [legacyChip],
-    [seg(`${a.overall.toFixed(1)} / 10`, "bold", 15, C.text), body(`  ·  ${basis}`)],
+    [seg(`${pair[0]} / 10`, "bold", 15, C.text), body(`  ·  ${basis}`)],
     [
       chip(`${counts.cited} cited`, C.accent, C.accentSoft),
       body("  "),
@@ -359,6 +361,10 @@ export async function buildReportPdf(input: ReportPdfInput): Promise<Uint8Array>
   if (v2 && a.dealbreakers.length) {
     infoBox("Dealbreakers", dealbreakerTexts(a, report).map((t) => [body(t)]), C.crit, C.critBg);
   }
+  if (v2 && a.verdict === "conditional") {
+    const conds = conditionTexts(a, report);
+    if (conds.length) infoBox("Conditions for Go", conds.map((t) => [body(t)]), C.warn, C.warnBg);
+  }
   if (v2 && a.verdict === "needs-evidence") {
     const needed = evidenceNeeded(a, report);
     infoBox("Evidence needed", needed.length ? needed.map((e) => [bold(`${e.label}: `), body(e.need)]) : [[body("Overall confidence is low.")]], C.warn, C.warnBg);
@@ -397,7 +403,7 @@ export async function buildReportPdf(input: ReportPdfInput): Promise<Uint8Array>
     page.drawRectangle({ x: X, y: top - 18, width: W, height: 18, color: rgb(...C.surface2) });
     doc.drawAt(page, [muted("DIMENSION", 8, "bold")], colLabel + 6, top - 2);
     doc.drawAt(page, [muted("OWNER", 8, "bold")], colOwner, top - 2);
-    doc.drawAt(page, [muted(`SCORE (gate ${gate.toFixed(1)})`, 8, "bold")], colBar, top - 2);
+    doc.drawAt(page, [muted(`SCORE (gate ${pair[1]})`, 8, "bold")], colBar, top - 2);
     doc.drawAt(page, [muted("OUT OF 10", 8, "bold")], colScore - 6, top - 2, Infinity, "right");
   };
   doc.ensure(18 + 40);

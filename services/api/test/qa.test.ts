@@ -141,8 +141,8 @@ describe("POST /v1/ideas/:id/answers", () => {
         baseVersion: 1,
         author: { kind: "persona", id: "compliance" },
         reason: "Founder answer",
-        // dimension "competition" belongs to intel, not compliance
-        ops: [{ op: "addFinding", finding: { id: "f-x", persona: "compliance", dimension: "competition", text: "Out of scope finding.", grounding: { kind: "estimate", method: "founder answer" }, founderInput: true } }],
+        // the finding names another persona than the author (the dimension is the question's own, whatever the evaluator sends)
+        ops: [{ op: "addFinding", finding: { id: "f-x", persona: "intel", dimension: "competition", text: "Out of scope finding.", grounding: { kind: "estimate", method: "founder answer" }, founderInput: true } }],
       },
     });
     const res = await answer(qid);

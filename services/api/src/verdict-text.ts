@@ -66,25 +66,33 @@ export function dealbreakerTexts(a: Assessment, report: Pick<Report, "dimensions
   return a.dealbreakers.map((x) => `${labelOf(report, x.dimension)} scored ${fmt(x.score)} with ${x.confidence} confidence: blocks Go`);
 }
 
-const reasonText = (r: AssessmentReason, a: Assessment, report: Pick<Report, "dimensions">): string | undefined => {
-  const label = r.dimension ? labelOf(report, r.dimension) : "";
+/** Plain-language text for every engine reason code (a test iterates the contract's enum so a new code fails until it is worded here). */
+export const reasonText = (r: AssessmentReason, a: Assessment, report: Pick<Report, "dimensions">): string => {
+  const label = r.dimension ? labelOf(report, r.dimension) : "A dimension";
+  const [overall, gate] = fmtPair(a.overall, a.gate);
   switch (r.code) {
     case "below-gate":
-      return `overall ${fmt(a.overall)} is below the gate ${fmt(a.gate)}`;
+      return `overall ${overall} is below the gate ${gate}`;
+    case "below-no-go-floor":
+      return `overall ${overall} is far below the gate ${gate}`;
     case "core-low-confidence":
       return `${label} is a core dimension and its evidence is thin`;
     case "core-unassessed":
       return `${label} is a core dimension and is not assessed`;
-    case "below-no-go-floor":
-      return `overall ${fmt(a.overall)} is far below the gate ${fmt(a.gate)}`;
-    default:
-      return undefined; // dealbreaker, low-confidence, unconfirmed-low-score, incomplete have their own text
+    case "unconfirmed-low-score":
+      return `${label} scored low on thin evidence: confirm or disprove it before moving on`;
+    case "dealbreaker":
+      return `${label} is a dealbreaker`;
+    case "low-confidence":
+      return "overall confidence is low";
+    case "incomplete":
+      return "too few dimensions are assessed";
   }
 };
 
-/** Conditions of a conditional verdict, from the engine's reasons. */
+/** Conditions of a conditional or no-go verdict, from the engine's reasons (dealbreakers have their own text). */
 export function conditionTexts(a: Assessment, report: Pick<Report, "dimensions">): string[] {
-  return a.reasons.map((r) => reasonText(r, a, report)).filter((t): t is string => t !== undefined);
+  return a.reasons.filter((r) => r.code !== "dealbreaker").map((r) => reasonText(r, a, report));
 }
 
 /** One decimal, like the rest of the UI. */
@@ -92,3 +100,15 @@ export const fmt = (n: number): string => (Number.isInteger(n) ? String(n) : n.t
 
 /** Weight share as a whole-number percentage (display only; the share itself is the engine's). */
 export const shareText = (share: number): string => `${(share * 100).toFixed(0)}%`;
+
+/**
+ * Overall and gate as text. One decimal, or integers as they are; when the two differ but round to the same text
+ * ("6.5 is below 6.5"), both get as many decimals as it takes to tell them apart. `fixed`: always one decimal at least.
+ */
+export function fmtPair(overall: number, gate: number, fixed = 0): [string, string] {
+  const one = (n: number) => (fixed === 1 || !Number.isInteger(n) ? n.toFixed(1) : String(n));
+  const [a, b] = [one(overall), one(gate)];
+  if (a !== b || overall === gate) return [a, b];
+  for (let d = 2; d <= 6; d++) if (overall.toFixed(d) !== gate.toFixed(d)) return [overall.toFixed(d), gate.toFixed(d)];
+  return [String(overall), String(gate)];
+}
