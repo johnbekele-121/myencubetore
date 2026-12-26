@@ -11,7 +11,7 @@ const VIEW_AREAS: ReadonlySet<AnchorArea> = new Set<AnchorArea>(["stage", "tab",
 const READ_ONLY_BTN = [/^new-idea$/, /^show-change$/, /^edit-score-[A-Za-z0-9_.-]+$/, /^merge-facts$/, /^edit-(prototype|plan)$/, /^open-chat$/, /^close-chat$/, /^export-pdf$/, /^edit-idea$/, /^cancel-edit-idea$/, /^show-original$/, /^intake-cancel$/];
 
 /** Read-only buttons that carry a sub segment (the row id), e.g. `btn:show-document:d_0a1b2c3d`. */
-const READ_ONLY_BTN_WITH_SUB = [/^show-document$/, /^show-idea$/, /^intake-edit$/, /^open-brief$/];
+const READ_ONLY_BTN_WITH_SUB = [/^show-document$/, /^show-idea$/, /^intake-edit$/, /^open-brief$/, /^show-rubric$/];
 
 /** Chat's own controls: the executor never acts on them (it must not allow itself, or send a message for you). */
 const REFUSED = new Set(["btn:chat-allow", "btn:chat-skip", "btn:chat-stop-steps", "btn:chat-input", "btn:send-chat", "btn:cancel-chat"]);
@@ -49,6 +49,7 @@ const BTN_LABELS: Record<string, string> = {
   "retry-document": "Retry processing an imported document (model call)",
   "delete-document": "Delete an imported document",
   "show-document": "Show the kept text of an imported document",
+  "show-rubric": "Show the scoring rubric of a dimension",
   "new-idea": "Open the new-idea form",
   "create-idea": "Create the idea and open its brief",
   "intake-next": "Send the answers and get the next questions (model call)",

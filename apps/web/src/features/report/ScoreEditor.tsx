@@ -1,32 +1,51 @@
-import { useState } from "react";
-import type { Dimension, Report, ReportPatch } from "@mye/contracts";
-import { Button, Dialog, Field, Input } from "@mye/ui";
+import { useMemo, useState } from "react";
+import type { Assessment, Dimension, Report, ReportPatch } from "@mye/contracts";
+import { Button, Dialog, Field, Input, Textarea } from "@mye/ui";
 import { api, ApiError } from "../../api/client";
+import { CONFIDENCE_LABEL, VERDICT_LABEL } from "../../lib/verdict";
+import { useBrowserAssessment } from "../../state/useAssessment";
 import { onReportWritten } from "../../state/invalidate";
 import { invalidatePrefix } from "../../state/useQuery";
 import { fmt } from "./parts";
-import type { Verdict } from "../../lib/verdict";
 
-export type Engine = { state: "loading" } | { state: "unavailable" } | ({ state: "ready" } & { overall: number; passesGate: boolean; verdict?: Verdict | undefined; assessed?: number | undefined; total?: number | undefined });
+const MIN_RATIONALE = 3;
+const MAX_RATIONALE = 600;
 
-/** Dimension edit dialog: engine preview of the overall, then a manual `setScore` patch (the API stays the only writer). */
+/**
+ * The report as it would be after this manual score. Mirrors `setScore` with `manual: true`: the score and the optional
+ * rationale replace the old ones, and the evidence list and "would change" text are cleared. The engine does the scoring.
+ */
+function edited(report: Report, dim: Dimension, score: number, rationale: string): Report {
+  return {
+    ...report,
+    dimensions: report.dimensions.map((d) => {
+      if (d.key !== dim.key) return d;
+      const { rationale: _r, evidenceIds: _e, wouldChange: _w, ...rest } = d;
+      return { ...rest, score, manual: true, assessed: true, ...(rationale ? { rationale } : {}) };
+    }),
+  };
+}
+
+/** Dimension edit dialog: engine preview of overall, confidence and verdict, then a manual `setScore` patch (the API stays the only writer). */
 export function ScoreEditor({
   ideaId,
   report,
   dim,
-  draft,
-  onDraft,
-  preview,
+  current,
+  onClose,
   errorLines,
 }: {
   ideaId: string;
   report: Report;
   dim: Dimension;
-  draft: string;
-  onDraft: (key: string, v: string | undefined) => void;
-  preview: Engine;
+  /** Assessment of the report as it is now, for the before/after line. */
+  current: Assessment | undefined;
+  onClose: () => void;
   errorLines: (e: unknown) => string[];
 }) {
+  const startRationale = dim.manual ? (dim.rationale ?? "") : "";
+  const [draft, setDraft] = useState(String(dim.score));
+  const [rationale, setRationale] = useState(startRationale);
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState<string[]>([]);
   const [stale, setStale] = useState(false);
@@ -35,7 +54,12 @@ export function ScoreEditor({
   const changed = report.version !== base;
   const num = draft.trim() === "" ? NaN : Number(draft);
   const valid = Number.isFinite(num) && num >= 0 && num <= 10;
-  const close = () => onDraft(dim.key, undefined);
+  const text = rationale.trim();
+  const rationaleOk = text === "" || (text.length >= MIN_RATIONALE && text.length <= MAX_RATIONALE);
+  const ok = valid && rationaleOk;
+
+  const candidate = useMemo(() => (ok ? edited(report, dim, num, text) : null), [ok, report, dim, num, text]);
+  const preview = useBrowserAssessment(candidate);
 
   async function save() {
     setSaving(true);
@@ -46,11 +70,11 @@ export function ScoreEditor({
       baseVersion: base,
       author: { kind: "founder", id: "local" },
       reason: `Manual score for ${dim.label}`,
-      ops: [{ op: "setScore", dimension: dim.key, score: num, manual: true }],
+      ops: [{ op: "setScore", dimension: dim.key, score: num, manual: true, ...(text ? { rationale: text } : {}) }],
     };
     try {
       await api.patches.submit(ideaId, patch);
-      close();
+      onClose();
       onReportWritten(ideaId);
     } catch (e) {
       if (e instanceof ApiError && e.status === 409) setStale(true);
@@ -61,24 +85,28 @@ export function ScoreEditor({
 
   const note = !valid
     ? "Enter a score between 0 and 10."
-    : preview.state === "ready"
-      ? `Preview: ${fmt(preview.overall)} (${preview.verdict === "incomplete" ? "incomplete: too few dimensions assessed" : preview.passesGate ? "passes the gate" : "below the gate"})`
-      : preview.state === "loading"
-        ? "Preview: computing..."
-        : "Preview unavailable; you can still save.";
+    : !rationaleOk
+      ? `A rationale needs ${MIN_RATIONALE} to ${MAX_RATIONALE} characters, or leave it empty.`
+      : preview.state === "ready"
+        ? `Preview: overall ${fmt(preview.assessment.overall)} / 10, ${CONFIDENCE_LABEL[preview.assessment.confidence].toLowerCase()} confidence, verdict ${VERDICT_LABEL[preview.assessment.verdict]}${
+            current && current.verdict !== preview.assessment.verdict ? ` (now ${VERDICT_LABEL[current.verdict]}, overall ${fmt(current.overall)})` : ""
+          }`
+        : preview.state === "loading"
+          ? "Preview: computing..."
+          : "Preview unavailable; you can still save.";
 
   return (
     <Dialog
       open
-      onClose={close}
+      onClose={onClose}
       title={`Edit score: ${dim.label}`}
-      description={`Currently ${fmt(dim.score)}. The overall score is previewed with the engine before you save.`}
+      description={`Currently ${fmt(dim.score)}. The overall score, confidence and verdict are previewed with the engine before you save.`}
       footer={
         <>
-          <Button disabled={saving} onClick={close}>
+          <Button disabled={saving} onClick={onClose}>
             Cancel
           </Button>
-          <Button variant="primary" disabled={!valid} loading={saving} onClick={() => void save()}>
+          <Button variant="primary" disabled={!ok} loading={saving} onClick={() => void save()}>
             Save
           </Button>
         </>
@@ -86,15 +114,10 @@ export function ScoreEditor({
     >
       <div className="rp-edit">
         <Field label="New score (0 to 10)">
-          <Input
-            type="number"
-            inputMode="decimal"
-            min={0}
-            max={10}
-            step={0.1}
-            value={draft}
-            onChange={(e) => onDraft(dim.key, e.target.value)}
-          />
+          <Input type="number" inputMode="decimal" min={0} max={10} step={0.1} value={draft} onChange={(e) => setDraft(e.target.value)} />
+        </Field>
+        <Field label="Why this score (optional)" hint="Shown next to the score. Your score replaces the persona's rationale and evidence list.">
+          <Textarea rows={3} maxLength={MAX_RATIONALE} value={rationale} onChange={(e) => setRationale(e.target.value)} />
         </Field>
         <p className="rp-note" aria-live="polite" data-testid="preview-overall">
           {note}
@@ -108,7 +131,8 @@ export function ScoreEditor({
               onClick={() => {
                 setBase(report.version);
                 setStale(false);
-                onDraft(dim.key, String(dim.score));
+                setDraft(String(dim.score));
+                setRationale(startRationale);
               }}
             >
               Reload values

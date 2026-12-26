@@ -47,3 +47,11 @@
   .desk-dur { display: none; }
   .desk-act { grid-area: act; }
 }
+.desk-scores { list-style: none; margin: 0; padding: 0 var(--space-3) var(--space-2); display: grid; gap: var(--space-1); }
+.desk-score { display: grid; gap: 2px; min-width: 0; font-size: var(--text-sm); }
+.desk-score-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); }
+.desk-score-dim { font-weight: var(--weight-medium); }
+.desk-score-num { font-variant-numeric: tabular-nums; }
+.desk-score-why { color: var(--text-muted); overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+.desk-scores-full { padding: 0; gap: var(--space-2); }
+.desk-scores-full .desk-score-why { -webkit-line-clamp: unset; line-clamp: unset; display: block; }

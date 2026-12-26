@@ -6,13 +6,21 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ToastProvider } from "@mye/ui";
 import type { PrototypeSpec, StageState } from "@mye/contracts";
 import { createApi } from "../api/client";
-import { FIXTURE_IDEA_ID, makeIdea, makeReport, makeStoredVersion, makeVersions, makeReportDiff } from "../test/fixtures";
+import { FIXTURE_IDEA_ID, makeDimensions, makeIdea, makeReport, makeVersions, makeReportDiff } from "../test/fixtures";
+import { storedFor } from "../test/scoring";
 import { json, mockFetch, type Handler } from "../test/mockFetch";
 import { useQuery } from "../state/useQuery";
 import { ImportTab } from "./profile/ImportTab";
 import { ProfileScreen } from "./profile";
 
-vi.mock("./report/engine", () => ({ previewOverall: async () => ({ overall: 6.3, passesGate: true }) }));
+// The browser engine loader needs a real browser; the Node build of the same engine stands in for it.
+vi.mock("../lib/engine", async () => {
+  const { assess } = await import("@mye/engine");
+  return { assessReport: async (r: Parameters<typeof assess>[0]) => assess(r) };
+});
+
+/** A report that scores 8 everywhere: a Go. */
+const makeStoredVersion = (o: { report?: ReturnType<typeof makeReport> } = {}) => storedFor(o.report ?? makeReport({ dimensions: makeDimensions(Array(9).fill(8)) }));
 
 import Workspace from "./workspace";
 import ReportPage from "./report";
@@ -81,7 +89,7 @@ describe("workspace", () => {
 
 describe("report", () => {
   const routes = (over: Record<string, Handler> = {}): Record<string, Handler> => ({
-    [`GET /v1/reports/${IDEA}/versions/latest`]: makeStoredVersion({ report: makeReport() }),
+    [`GET /v1/reports/${IDEA}/versions/latest`]: makeStoredVersion(),
     [`GET /v1/ideas/${IDEA}`]: makeIdea(),
     ...over,
   });
@@ -100,7 +108,7 @@ describe("report", () => {
   it("restores the tab from ?tab= and writes it back, keeping other params", async () => {
     stub(routes());
     render(ui(`/ideas/${IDEA}/report?tab=assumptions&x=1`));
-    await screen.findByText("Passes the gate");
+    await screen.findByText("Go");
     expect(screen.getByRole("tab", { name: "Assumptions" })).toHaveAttribute("aria-selected", "true");
     await userEvent.click(screen.getByRole("tab", { name: "Sources" }));
     await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent(`?tab=sources&x=1`));
@@ -110,7 +118,7 @@ describe("report", () => {
   it("falls back to Summary for an unknown ?tab=", async () => {
     stub(routes());
     render(ui(`/ideas/${IDEA}/report?tab=nope`));
-    await screen.findByText("Passes the gate");
+    await screen.findByText("Go");
     expect(screen.getByRole("tab", { name: "Summary" })).toHaveAttribute("aria-selected", "true");
   });
 
@@ -129,7 +137,7 @@ describe("report", () => {
     const other = "other-idea";
     stub(
       routes({
-        [`GET /v1/reports/${other}/versions/latest`]: makeStoredVersion({ report: makeReport() }),
+        [`GET /v1/reports/${other}/versions/latest`]: makeStoredVersion(),
         [`GET /v1/ideas/${other}`]: makeIdea({ id: other }),
       }),
     );
@@ -143,7 +151,7 @@ describe("report", () => {
         </MemoryRouter>
       </ToastProvider>,
     );
-    await screen.findByText("Passes the gate");
+    await screen.findByText("Go");
     const edit = screen.getAllByRole("button", { name: /^Edit score for/ })[0]!;
     await userEvent.click(edit);
     expect(screen.getAllByRole("spinbutton")).toHaveLength(1);
