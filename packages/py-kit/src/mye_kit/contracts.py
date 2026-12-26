@@ -188,7 +188,7 @@ class UiAction(Model):
         str,
         Field(
             pattern=r"^(stage|tab|persona|dim|kpi|finding|flag|assumption|qa|qa-input|qa-submit|source|alt|scn|feat"
-            r"|profile|graph-node|coverage|btn|verdict):[A-Za-z0-9_.-]+(:[A-Za-z0-9_.-]+)?$"
+            r"|profile|graph-node|coverage|btn|verdict|intake):[A-Za-z0-9_.-]+(:[A-Za-z0-9_.-]+)?$"
         ),
     ]
     label: Annotated[str, Field(max_length=120)]
@@ -344,6 +344,19 @@ class RunStartRequest(Model):
     idea_id: Annotated[str, Field(pattern=r"^[a-z0-9-]{3,64}$")]
     raw: Annotated[str, Field(min_length=10, max_length=4000)]
     scenario: Scenario
+    personas: Annotated[list[PersonaId], Field(min_length=1)] | None = None
+    brief: IdeaBrief | None = None
+
+    @field_validator("personas")
+    @classmethod
+    def _unique_personas(cls, v: list[str] | None) -> list[str] | None:
+        if v is not None and len(set(v)) != len(v):
+            raise ValueError("personas must be unique")
+        return v
+
+
+class RunCreateRequest(Model):
+    idea_id: Annotated[str, Field(pattern=r"^[a-z0-9-]{3,64}$")]
     personas: Annotated[list[PersonaId], Field(min_length=1)] | None = None
 
     @field_validator("personas")
@@ -570,9 +583,156 @@ class IdeaDigest(Model):
 class IdeaUpdate(Model):
     title: IdeaTitle | None = None
     summary: IdeaSummary | None = None
+    scenario: PartialScenario | None = None
 
     @model_validator(mode="after")
     def _non_empty(self) -> IdeaUpdate:
-        if self.title is None and self.summary is None:
-            raise ValueError("at least one of title, summary is required")
+        if self.title is None and self.summary is None and self.scenario is None:
+            raise ValueError("at least one of title, summary, scenario is required")
         return self
+
+
+# ---------- idea intake (web -> Node; Node -> Python /internal/ideas/intake) ----------
+BriefField = Literal[
+    "problem", "customer", "payer", "solution", "revenueModel", "stage", "traction",
+    "differentiation", "whyNow"
+]
+IntakeField = Literal[
+    "idea", "market", "funding",
+    "problem", "customer", "payer", "solution", "revenueModel", "stage", "traction",
+    "differentiation", "whyNow",
+]
+IntakeStatus = Literal["ask", "ready", "unclear"]
+BriefText = Annotated[str, Field(min_length=1, max_length=400)]
+IdeaId = Annotated[str, Field(pattern=r"^[a-z0-9-]{3,64}$")]
+QuestionId = Annotated[str, Field(pattern=r"^q[0-9]{1,2}$")]
+IntakeNote = Annotated[str, Field(min_length=1, max_length=300)]
+
+
+class IdeaBrief(Model):
+    """Absent field = not filled yet; the literal "unknown" = the founder does not know yet."""
+
+    problem: BriefText | None = None
+    customer: BriefText | None = None
+    payer: BriefText | None = None
+    solution: BriefText | None = None
+    revenue_model: BriefText | None = None
+    stage: BriefText | None = None
+    traction: BriefText | None = None
+    differentiation: BriefText | None = None
+    why_now: BriefText | None = None
+
+
+class PartialScenario(Model):
+    market: Annotated[str, Field(pattern=r"^[A-Z]{2}$")] | None = None
+    funding: Literal["bootstrapped", "angel", "vc", "grant"] | None = None
+
+
+class IntakeOption(Model):
+    value: Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,39}$")]
+    label: Annotated[str, Field(min_length=1, max_length=80)]
+    description: Annotated[str, Field(min_length=1, max_length=200)] | None = None
+
+
+class IntakeQuestion(Model):
+    id: QuestionId
+    field: IntakeField
+    text: Annotated[str, Field(min_length=5, max_length=300)]
+    kind: Literal["single", "multi", "text", "country"]
+    options: Annotated[list[IntakeOption], Field(max_length=6)]
+    allow_other: bool
+    why: Annotated[str, Field(min_length=1, max_length=200)] | None = None
+
+
+class IntakeAnswer(Model):
+    question_id: QuestionId
+    selected: Annotated[list[str], Field(min_length=1, max_length=6)] | None = None
+    text: Annotated[str, Field(min_length=1, max_length=1000)] | None = None
+
+    @model_validator(mode="after")
+    def _has_answer(self) -> IntakeAnswer:
+        if self.selected is None and self.text is None:
+            raise ValueError("at least one of selected, text is required")
+        if self.selected is not None and len(set(self.selected)) != len(self.selected):
+            raise ValueError("selected must be unique")
+        return self
+
+
+class IntakeExchange(Model):
+    question: IntakeQuestion
+    answer: IntakeAnswer | None = None
+
+
+def _unique(v: list[str]) -> list[str]:
+    if len(set(v)) != len(v):
+        raise ValueError("items must be unique")
+    return v
+
+
+class IntakeTurnRequest(Model):
+    raw: Annotated[str, Field(min_length=10, max_length=4000)]
+    scenario: PartialScenario
+    brief: IdeaBrief
+    exchanges: Annotated[list[IntakeExchange], Field(max_length=16)]
+    finish: bool | None = None
+
+
+class IntakeTurnResponse(Model):
+    status: IntakeStatus
+    questions: Annotated[list[IntakeQuestion], Field(max_length=3)]
+    brief: IdeaBrief
+    scenario: PartialScenario
+    missing: list[IntakeField]
+    note: IntakeNote | None = None
+
+    _u = field_validator("missing")(_unique)
+
+
+class IntakeAnswerRequest(Model):
+    answers: Annotated[list[IntakeAnswer], Field(max_length=16)] | None = None
+    finish: bool | None = None
+    restart: bool | None = None
+
+
+class IntakeState(Model):
+    idea_id: IdeaId
+    status: Literal["none", "ask", "unclear", "ready"]
+    brief: IdeaBrief
+    scenario: PartialScenario
+    missing: list[IntakeField]
+    exchanges: Annotated[list[IntakeExchange], Field(max_length=19)]
+    asked: Annotated[int, Field(ge=0)]
+    max_questions: Annotated[int, Field(ge=1)]
+    note: IntakeNote | None = None
+
+    _u = field_validator("missing")(_unique)
+
+
+class IdeaCreate(Model):
+    raw: Annotated[str, Field(min_length=10, max_length=4000)] | None = None
+    id: IdeaId | None = None
+    copy_of: IdeaId | None = None
+
+    @model_validator(mode="after")
+    def _raw_or_copy(self) -> IdeaCreate:
+        if self.raw is None and self.copy_of is None:
+            raise ValueError("raw or copyOf is required")
+        return self
+
+
+class Idea(Model):
+    id: str
+    user_id: str
+    raw: str
+    stage: Literal["dd", "prototype", "plan", "launch"]
+    current_version: Annotated[int, Field(ge=0)]
+    created_at: str
+    title: IdeaTitle | None = None
+    summary: IdeaSummary | None = None
+    intake_status: IntakeStatus | None = None
+    brief: IdeaBrief | None = None
+    scenario: PartialScenario | None = None
+
+
+RunStartRequest.model_rebuild()
+IdeaUpdate.model_rebuild()

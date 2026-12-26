@@ -295,6 +295,7 @@ export interface RunStartRequest {
       | "ic"
     )[]
   ];
+  brief?: IdeaBrief;
 }
 export interface Scenario {
   /**
@@ -302,6 +303,60 @@ export interface Scenario {
    */
   market: string;
   funding: "bootstrapped" | "angel" | "vc" | "grant";
+}
+/**
+ * The idea brief the founder fills through intake. A field that is absent has not been filled yet; the literal string `unknown` means the founder does not know yet.
+ */
+export interface IdeaBrief {
+  problem?: string;
+  customer?: string;
+  payer?: string;
+  solution?: string;
+  revenueModel?: string;
+  stage?: string;
+  traction?: string;
+  differentiation?: string;
+  whyNow?: string;
+}
+/**
+ * Web to Node API. The API fills raw, scenario and brief from the stored idea.
+ *
+ * This interface was referenced by `Runs`'s JSON-Schema
+ * via the `definition` "RunCreateRequest".
+ */
+export interface RunCreateRequest {
+  ideaId: string;
+  /**
+   * @minItems 1
+   */
+  personas?: [
+    (
+      | "intake"
+      | "market"
+      | "customer"
+      | "intel"
+      | "compliance"
+      | "tech"
+      | "bizdev"
+      | "cfo"
+      | "redteam"
+      | "founder"
+      | "ic"
+    ),
+    ...(
+      | "intake"
+      | "market"
+      | "customer"
+      | "intel"
+      | "compliance"
+      | "tech"
+      | "bizdev"
+      | "cfo"
+      | "redteam"
+      | "founder"
+      | "ic"
+    )[]
+  ];
 }
 /**
  * This interface was referenced by `Runs`'s JSON-Schema

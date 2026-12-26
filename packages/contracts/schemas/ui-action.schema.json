@@ -12,7 +12,7 @@
     "anchor": {
       "type": "string",
       "description": "Grammar: <area>:<id>[:<sub>]",
-      "pattern": "^(stage|tab|persona|dim|kpi|finding|flag|assumption|qa|qa-input|qa-submit|source|alt|scn|feat|profile|graph-node|coverage|btn|verdict):[A-Za-z0-9_.-]+(:[A-Za-z0-9_.-]+)?$"
+      "pattern": "^(stage|tab|persona|dim|kpi|finding|flag|assumption|qa|qa-input|qa-submit|source|alt|scn|feat|profile|graph-node|coverage|btn|verdict|intake):[A-Za-z0-9_.-]+(:[A-Za-z0-9_.-]+)?$"
     },
     "label": { "type": "string", "maxLength": 120, "description": "Human-readable trace line, e.g. 'finding CA-1'" },
     "text": { "type": "string", "maxLength": 4000, "description": "For kind=type" },

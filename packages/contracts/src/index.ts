@@ -16,6 +16,7 @@ export type { RunEvent, Mode } from "../gen/ts/events.js";
 export type {
   RunStartRequest,
   RunStartResponse,
+  RunCreateRequest,
   RunStatus,
   RejectedPatch,
   InternalEventBatch,
@@ -58,7 +59,26 @@ export type {
 } from "../gen/ts/qa.js";
 export type { ChatMode, ChatTurnRequest, ChatTurnAccepted, ChatTurnForward, ReportDigest, ChatMessage, ChatSession } from "../gen/ts/chat.js";
 export type { Stage, StageChangeRequest, StageState, PrototypeSpec, BuildPlan, LaunchBundle } from "../gen/ts/stages.js";
-export type { IdeaDigestRequest, IdeaDigest, IdeaUpdate } from "../gen/ts/ideas.js";
+export type {
+  IdeaDigestRequest,
+  IdeaDigest,
+  IdeaUpdate,
+  BriefField,
+  IntakeField,
+  IdeaBrief,
+  PartialScenario,
+  IntakeOption,
+  IntakeQuestion,
+  IntakeAnswer,
+  IntakeExchange,
+  IntakeStatus,
+  IntakeTurnRequest,
+  IntakeTurnResponse,
+  IntakeAnswerRequest,
+  IntakeState,
+  IdeaCreate,
+  Idea,
+} from "../gen/ts/ideas.js";
 export type {
   Fact as ProfileFact,
   FactProps as ProfileFactProps,

@@ -2,21 +2,42 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://myencubetore.dev/schemas/ideas.schema.json",
   "title": "Ideas",
-  "description": "Idea digest: a fast model call turns a founder's raw idea text into a clean title and one-sentence summary; plus the idea update payload. Only $defs are used.",
+  "description": "Idea digest: a fast model call turns a founder's raw idea text into a clean title and one-sentence summary; the idea update/create payloads and the stored Idea; and the guided intake (idea brief, questions with choices, answers, turn request/response, state). Only $defs are used.",
   "$defs": {
     "IdeaDigestRequest": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["raw"],
-      "properties": { "raw": { "type": "string", "minLength": 10, "maxLength": 4000 } }
+      "required": [
+        "raw"
+      ],
+      "properties": {
+        "raw": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 4000
+        }
+      }
     },
     "IdeaDigest": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["title", "summary"],
+      "required": [
+        "title",
+        "summary"
+      ],
       "properties": {
-        "title": { "type": "string", "minLength": 3, "maxLength": 80, "description": "Short, correctly spelled name for the idea; no trailing period." },
-        "summary": { "type": "string", "minLength": 10, "maxLength": 280, "description": "One plain-language sentence: what it is, for whom, where." }
+        "title": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 80,
+          "description": "Short, correctly spelled name for the idea; no trailing period."
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 280,
+          "description": "One plain-language sentence: what it is, for whom, where."
+        }
       }
     },
     "IdeaUpdate": {
@@ -24,8 +45,509 @@
       "additionalProperties": false,
       "minProperties": 1,
       "properties": {
-        "title": { "type": "string", "minLength": 3, "maxLength": 80 },
-        "summary": { "type": "string", "minLength": 10, "maxLength": 280 }
+        "title": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 80
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 280
+        },
+        "scenario": {
+          "$ref": "#/$defs/PartialScenario"
+        }
+      }
+    },
+    "BriefField": {
+      "enum": [
+        "problem",
+        "customer",
+        "payer",
+        "solution",
+        "revenueModel",
+        "stage",
+        "traction",
+        "differentiation",
+        "whyNow"
+      ]
+    },
+    "IntakeField": {
+      "enum": [
+        "idea",
+        "market",
+        "funding",
+        "problem",
+        "customer",
+        "payer",
+        "solution",
+        "revenueModel",
+        "stage",
+        "traction",
+        "differentiation",
+        "whyNow"
+      ]
+    },
+    "IdeaBrief": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The idea brief the founder fills through intake. A field that is absent has not been filled yet; the literal string `unknown` means the founder does not know yet.",
+      "properties": {
+        "problem": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 400
+        },
+        "customer": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 400
+        },
+        "payer": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 400
+        },
+        "solution": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 400
+        },
+        "revenueModel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 400
+        },
+        "stage": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 400
+        },
+        "traction": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 400
+        },
+        "differentiation": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 400
+        },
+        "whyNow": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 400
+        }
+      }
+    },
+    "PartialScenario": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Scenario fields collected so far; funding mirrors report.schema.json#/$defs/Scenario.funding.",
+      "properties": {
+        "market": {
+          "type": "string",
+          "pattern": "^[A-Z]{2}$",
+          "description": "ISO 3166-1 alpha-2 launch market"
+        },
+        "funding": {
+          "enum": [
+            "bootstrapped",
+            "angel",
+            "vc",
+            "grant"
+          ]
+        }
+      }
+    },
+    "IntakeOption": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "value",
+        "label"
+      ],
+      "properties": {
+        "value": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,39}$"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "description": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        }
+      }
+    },
+    "IntakeQuestion": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "field",
+        "text",
+        "kind",
+        "options",
+        "allowOther"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^q[0-9]{1,2}$"
+        },
+        "field": {
+          "$ref": "#/$defs/IntakeField"
+        },
+        "text": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 300
+        },
+        "kind": {
+          "enum": [
+            "single",
+            "multi",
+            "text",
+            "country"
+          ]
+        },
+        "options": {
+          "type": "array",
+          "minItems": 0,
+          "maxItems": 6,
+          "items": {
+            "$ref": "#/$defs/IntakeOption"
+          }
+        },
+        "allowOther": {
+          "type": "boolean",
+          "description": "Free text is accepted besides the options."
+        },
+        "why": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200,
+          "description": "One line on why the question matters."
+        }
+      }
+    },
+    "IntakeAnswer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "questionId"
+      ],
+      "anyOf": [
+        {
+          "required": [
+            "selected"
+          ]
+        },
+        {
+          "required": [
+            "text"
+          ]
+        }
+      ],
+      "properties": {
+        "questionId": {
+          "type": "string",
+          "pattern": "^q[0-9]{1,2}$"
+        },
+        "selected": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 6,
+          "uniqueItems": true,
+          "items": {
+            "type": "string"
+          },
+          "description": "Option values."
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000
+        }
+      }
+    },
+    "IntakeExchange": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "question"
+      ],
+      "properties": {
+        "question": {
+          "$ref": "#/$defs/IntakeQuestion"
+        },
+        "answer": {
+          "$ref": "#/$defs/IntakeAnswer"
+        }
+      },
+      "description": "A question and its answer; an absent answer means still pending."
+    },
+    "IntakeStatus": {
+      "enum": [
+        "ask",
+        "ready",
+        "unclear"
+      ]
+    },
+    "IntakeTurnRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "raw",
+        "scenario",
+        "brief",
+        "exchanges"
+      ],
+      "description": "Node API to Python agents (internal, stateless).",
+      "properties": {
+        "raw": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 4000
+        },
+        "scenario": {
+          "$ref": "#/$defs/PartialScenario"
+        },
+        "brief": {
+          "$ref": "#/$defs/IdeaBrief"
+        },
+        "exchanges": {
+          "type": "array",
+          "maxItems": 16,
+          "items": {
+            "$ref": "#/$defs/IntakeExchange"
+          },
+          "description": "The answered exchanges."
+        },
+        "finish": {
+          "type": "boolean",
+          "description": "The founder wants to stop answering: remaining optional fields become unknown."
+        }
+      }
+    },
+    "IntakeTurnResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "questions",
+        "brief",
+        "scenario",
+        "missing"
+      ],
+      "description": "Python agents to Node API.",
+      "properties": {
+        "status": {
+          "$ref": "#/$defs/IntakeStatus"
+        },
+        "questions": {
+          "type": "array",
+          "maxItems": 3,
+          "items": {
+            "$ref": "#/$defs/IntakeQuestion"
+          },
+          "description": "Empty when ready."
+        },
+        "brief": {
+          "$ref": "#/$defs/IdeaBrief"
+        },
+        "scenario": {
+          "$ref": "#/$defs/PartialScenario"
+        },
+        "missing": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/IntakeField"
+          }
+        },
+        "note": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300,
+          "description": "Short plain-language line shown to the founder, e.g. why the idea is unclear."
+        }
+      }
+    },
+    "IntakeAnswerRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Web to Node API. An empty object starts or resumes the intake.",
+      "properties": {
+        "answers": {
+          "type": "array",
+          "maxItems": 16,
+          "items": {
+            "$ref": "#/$defs/IntakeAnswer"
+          }
+        },
+        "finish": {
+          "type": "boolean"
+        },
+        "restart": {
+          "type": "boolean"
+        }
+      }
+    },
+    "IntakeState": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "ideaId",
+        "status",
+        "brief",
+        "scenario",
+        "missing",
+        "exchanges",
+        "asked",
+        "maxQuestions"
+      ],
+      "description": "Node API to web. status none means the intake was never started.",
+      "properties": {
+        "ideaId": {
+          "type": "string",
+          "pattern": "^[a-z0-9-]{3,64}$"
+        },
+        "status": {
+          "enum": [
+            "none",
+            "ask",
+            "unclear",
+            "ready"
+          ]
+        },
+        "brief": {
+          "$ref": "#/$defs/IdeaBrief"
+        },
+        "scenario": {
+          "$ref": "#/$defs/PartialScenario"
+        },
+        "missing": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/IntakeField"
+          }
+        },
+        "exchanges": {
+          "type": "array",
+          "maxItems": 19,
+          "items": {
+            "$ref": "#/$defs/IntakeExchange"
+          },
+          "description": "Answered plus pending."
+        },
+        "asked": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "maxQuestions": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "note": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        }
+      }
+    },
+    "IdeaCreate": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Web to Node API. copyOf copies the text, title, brief and scenario of an existing idea.",
+      "anyOf": [
+        {
+          "required": [
+            "raw"
+          ]
+        },
+        {
+          "required": [
+            "copyOf"
+          ]
+        }
+      ],
+      "properties": {
+        "raw": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 4000
+        },
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z0-9-]{3,64}$"
+        },
+        "copyOf": {
+          "type": "string",
+          "pattern": "^[a-z0-9-]{3,64}$"
+        }
+      }
+    },
+    "Idea": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "userId",
+        "raw",
+        "stage",
+        "currentVersion",
+        "createdAt"
+      ],
+      "description": "Node API to web.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "userId": {
+          "type": "string"
+        },
+        "raw": {
+          "type": "string"
+        },
+        "stage": {
+          "$ref": "stages.schema.json#/$defs/Stage"
+        },
+        "currentVersion": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 80
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 280
+        },
+        "intakeStatus": {
+          "$ref": "#/$defs/IntakeStatus",
+          "description": "Absent means the intake was never started."
+        },
+        "brief": {
+          "$ref": "#/$defs/IdeaBrief"
+        },
+        "scenario": {
+          "$ref": "#/$defs/PartialScenario"
+        }
       }
     }
   }

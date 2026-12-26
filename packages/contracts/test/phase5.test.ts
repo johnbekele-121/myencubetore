@@ -141,3 +141,59 @@ describe("ideas schema", () => {
     expect(check(schemas.ideas, "IdeaUpdate", { title: "Fine", extra: 1 })).toBe(false);
   });
 });
+
+describe("ideas intake schema", () => {
+  const q = (kind: string, extra: object = {}) => ({
+    id: "q1", field: "customer", text: "Who rents the bikes?", kind, options: [], allowOther: true, ...extra,
+  });
+  const opt = { value: "couriers", label: "Couriers", description: "Independent delivery riders" };
+  it("accepts a brief with an unknown field and rejects bad ones", () => {
+    const brief = { problem: "Couriers cannot afford cargo bikes", payer: "unknown" };
+    expect(check(schemas.ideas, "IdeaBrief", brief)).toBe(true);
+    expect(check(schemas.ideas, "IdeaBrief", { ...brief, age: "30" })).toBe(false);
+    expect(check(schemas.ideas, "IdeaBrief", { problem: "" })).toBe(false);
+  });
+  it("accepts a question of each kind", () => {
+    expect(check(schemas.ideas, "IntakeQuestion", q("single", { options: [opt], why: "Sets the segment" }))).toBe(true);
+    expect(check(schemas.ideas, "IntakeQuestion", q("multi", { options: [opt, { ...opt, value: "shops" }] }))).toBe(true);
+    expect(check(schemas.ideas, "IntakeQuestion", q("text"))).toBe(true);
+    expect(check(schemas.ideas, "IntakeQuestion", q("country", { field: "market" }))).toBe(true);
+    expect(check(schemas.ideas, "IntakeQuestion", q("other"))).toBe(false);
+    expect(check(schemas.ideas, "IntakeQuestion", q("single", { id: "x1" }))).toBe(false);
+  });
+  it("requires selected or text in an answer", () => {
+    expect(check(schemas.ideas, "IntakeAnswer", { questionId: "q1" })).toBe(false);
+    expect(check(schemas.ideas, "IntakeAnswer", { questionId: "q1", selected: ["couriers"] })).toBe(true);
+    expect(check(schemas.ideas, "IntakeAnswer", { questionId: "q1", text: "Bike shops" })).toBe(true);
+    expect(check(schemas.ideas, "IntakeAnswer", { questionId: "q1", selected: ["a", "a"] })).toBe(false);
+  });
+  it("turn request/response and state validate", () => {
+    const raw = "Cargo-bike rental for city couriers";
+    expect(check(schemas.ideas, "IntakeTurnRequest", { raw, scenario: {}, brief: {}, exchanges: [] })).toBe(true);
+    const res = { status: "ask", questions: [q("text")], brief: {}, scenario: { market: "PL" }, missing: ["customer"] };
+    expect(check(schemas.ideas, "IntakeTurnResponse", res)).toBe(true);
+    expect(check(schemas.ideas, "IntakeTurnResponse", { ...res, missing: ["customer", "customer"] })).toBe(false);
+    expect(check(schemas.ideas, "IntakeAnswerRequest", {})).toBe(true);
+    const state = { ideaId: "cargo-bikes", status: "none", brief: {}, scenario: {}, missing: [], exchanges: [], asked: 0, maxQuestions: 8 };
+    expect(check(schemas.ideas, "IntakeState", state)).toBe(true);
+    expect(check(schemas.ideas, "IntakeState", { ...state, status: "done" })).toBe(false);
+  });
+  it("IdeaCreate needs raw or copyOf; Idea validates", () => {
+    expect(check(schemas.ideas, "IdeaCreate", {})).toBe(false);
+    expect(check(schemas.ideas, "IdeaCreate", { raw: "Cargo-bike rental for city couriers" })).toBe(true);
+    expect(check(schemas.ideas, "IdeaCreate", { copyOf: "cargo-bikes" })).toBe(true);
+    const idea = { id: "cargo-bikes", userId: "u1", raw: "Cargo-bike rental", stage: "dd", currentVersion: 0, createdAt: NOW, intakeStatus: "ready", brief: { problem: "unknown" } };
+    expect(check(schemas.ideas, "Idea", idea)).toBe(true);
+    expect(check(schemas.ideas, "Idea", { ...idea, stage: "x" })).toBe(false);
+    expect(check(schemas.ideas, "IdeaUpdate", { scenario: { funding: "angel" } })).toBe(true);
+    expect(check(schemas.ideas, "IdeaUpdate", {})).toBe(false);
+  });
+  it("RunCreateRequest is strict; RunStartRequest takes an optional brief", () => {
+    expect(check(schemas.runs, "RunCreateRequest", { ideaId: "cargo-bikes" })).toBe(true);
+    expect(check(schemas.runs, "RunCreateRequest", { ideaId: "cargo-bikes", raw: "Cargo-bike rental for city couriers" })).toBe(false);
+    const start = { ideaId: "cargo-bikes", raw: "Cargo-bike rental for city couriers", scenario: { market: "PL", funding: "angel" } };
+    expect(check(schemas.runs, "RunStartRequest", start)).toBe(true);
+    expect(check(schemas.runs, "RunStartRequest", { ...start, brief: { problem: "unknown" } })).toBe(true);
+    expect(check(schemas.runs, "RunStartRequest", { ...start, brief: { nope: "x" } })).toBe(false);
+  });
+});
