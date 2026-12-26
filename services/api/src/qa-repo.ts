@@ -37,7 +37,7 @@ export class InMemoryQaRepo implements QaRepo {
       const k = dedupeKey(p.by, p.question);
       if (seen.has(k)) continue;
       seen.add(k);
-      const q: Question = { id: newId(), ideaId, by: p.by, dimension: p.dimension, question: p.question, why: p.why, rubric: [...p.rubric], status: "open", createdAt };
+      const q: Question = { id: newId(), ideaId, by: p.by, dimension: p.dimension, ...(p.dimensionKey ? { dimensionKey: p.dimensionKey } : {}), question: p.question, why: p.why, rubric: [...p.rubric], status: "open", createdAt };
       list.push(q);
       added.push(structuredClone(q));
     }
@@ -69,6 +69,7 @@ interface QuestionRow {
   idea_id: string;
   by_persona: string;
   dimension: string;
+  dimension_key: string | null;
   question: string;
   why: string;
   rubric_json: string;
@@ -82,6 +83,7 @@ const toQuestion = (r: QuestionRow): Question => ({
   ideaId: r.idea_id,
   by: r.by_persona as Question["by"],
   dimension: r.dimension,
+  ...(r.dimension_key ? { dimensionKey: r.dimension_key } : {}),
   question: r.question,
   why: r.why,
   rubric: JSON.parse(r.rubric_json) as Question["rubric"],
@@ -107,8 +109,8 @@ export class SqliteQaRepo implements QaRepo {
   addQuestions(ideaId: string, proposed: readonly ProposedQuestion[], createdAt: string, newId: () => string): Question[] {
     const count = this.q("SELECT COUNT(*) AS n FROM questions WHERE idea_id = ?");
     const ins = this.q(
-      `INSERT OR IGNORE INTO questions (id, idea_id, by_persona, dimension, question, question_key, why, rubric_json, status, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'open', ?)`,
+      `INSERT OR IGNORE INTO questions (id, idea_id, by_persona, dimension, question, question_key, why, rubric_json, status, created_at, dimension_key)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?)`,
     );
     return this.db.transaction(() => {
       let n = (count.get(ideaId) as { n: number }).n;
@@ -116,10 +118,10 @@ export class SqliteQaRepo implements QaRepo {
       for (const p of proposed) {
         if (n >= MAX_QUESTIONS_PER_IDEA) break;
         const id = newId();
-        const r = ins.run(id, ideaId, p.by, p.dimension, p.question, dedupeKey(p.by, p.question), p.why, JSON.stringify(p.rubric), createdAt);
+        const r = ins.run(id, ideaId, p.by, p.dimension, p.question, dedupeKey(p.by, p.question), p.why, JSON.stringify(p.rubric), createdAt, p.dimensionKey ?? null);
         if (r.changes === 1) {
           n++;
-          added.push({ id, ideaId, by: p.by, dimension: p.dimension, question: p.question, why: p.why, rubric: [...p.rubric], status: "open", createdAt });
+          added.push({ id, ideaId, by: p.by, dimension: p.dimension, ...(p.dimensionKey ? { dimensionKey: p.dimensionKey } : {}), question: p.question, why: p.why, rubric: [...p.rubric], status: "open", createdAt });
         }
       }
       return added;

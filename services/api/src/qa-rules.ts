@@ -19,6 +19,7 @@ export function assumptionAllowed(report: Report, question: Pick<Question, "by" 
 }
 
 export function sanitizeEvaluatorPatch(report: Report, question: Question, verdict: AnswerVerdict["verdict"], attempt: number, ops: ReportPatch["ops"]): { ops: Op[]; duplicates: string[]; rejected: string[] } {
+  const dimensionKey = resolveDimensionKey(question, report).dimensionKey;
   const qid = question.id.replace(FINDING_ID_BAD, "-").slice(0, 40);
   const taken = new Set(report.findings.map((f) => f.id));
   const duplicates: string[] = [];
@@ -29,7 +30,12 @@ export function sanitizeEvaluatorPatch(report: Report, question: Question, verdi
     if (op.op === "addFinding") {
       const id = `f-${question.by}-a-${qid}-${attempt}-${k++}`;
       if (taken.has(id)) duplicates.push(id);
-      out.push({ ...op, finding: { ...op.finding, id, founderInput: true } });
+      // `answer` links the finding to this question; only accepted or partial answers carry it (it raises confidence through the engine).
+      // Whatever the evaluator sent is replaced: the API alone decides.
+      const { answer: _evaluatorAnswer, ...finding } = op.finding;
+      // A finding without a dimension never counts as evidence: default it to the question's dimension.
+      const dimension = finding.dimension ?? dimensionKey;
+      out.push({ ...op, finding: { ...finding, ...(dimension !== undefined ? { dimension } : {}), id, founderInput: true, ...(verdict === "accepted" || verdict === "partial" ? { answer: { questionId: question.id, verdict } } : {}) } });
     } else if (op.op === "setAssumption") {
       if (assumptionAllowed(report, question, verdict, op)) out.push(op);
     } else {
@@ -38,4 +44,14 @@ export function sanitizeEvaluatorPatch(report: Report, question: Question, verdi
     }
   }
   return { ops: out, duplicates, rejected };
+}
+
+/**
+ * The question with its `dimensionKey`. Questions stored before the key existed fall back to the single dimension
+ * whose owner is the asking persona; none or several: the key stays absent (no re-score).
+ */
+export function resolveDimensionKey(question: Question, report: Report | undefined): Question {
+  if (question.dimensionKey !== undefined || !report) return question;
+  const owned = report.dimensions.filter((d) => d.owner === question.by);
+  return owned.length === 1 ? { ...question, dimensionKey: owned[0]!.key } : question;
 }

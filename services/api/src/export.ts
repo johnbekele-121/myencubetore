@@ -1,6 +1,7 @@
-import type { BuildPlan, LaunchBundle, PrototypeSpec, Question, Report } from "@mye/contracts";
+import type { Assessment, BuildPlan, LaunchBundle, PrototypeSpec, Question, Report } from "@mye/contracts";
 import type { ArtifactBasis } from "./stage-repo.js";
 import { DEFAULT_GATE } from "./types.js";
+import { bandOf, CONFIDENCE_LABEL, dealbreakerTexts, dimensionOf, evidenceNeeded, fmt, LENS_LABEL, shareText, VERDICT_LABEL } from "./verdict-text.js";
 import { assertBundlePath } from "./zip.js";
 
 /**
@@ -13,11 +14,8 @@ export interface BundleInput {
   ideaId: string;
   raw: string;
   report: Report;
-  overall: number;
-  passesGate: boolean;
-  verdict?: string;
-  assessed?: number;
-  total?: number;
+  /** From the score engine: overall, verdict, confidence and the rest are read from here, never computed. */
+  assessment: Assessment;
   prototype: PrototypeSpec;
   plan: BuildPlan;
   /** Versions the stored prototype and plan were generated from, and the latest versions now. */
@@ -82,8 +80,7 @@ function readme(i: BundleInput): string {
     "",
     "## Verdict",
     "",
-    `- Overall score: ${esc(i.overall)}`,
-    `- Gate (${esc(i.report.gate ?? DEFAULT_GATE)}): ${i.passesGate ? "passed" : "not passed"}`,
+    ...verdictLines(i),
     `- Report version: ${esc(i.report.version)}`,
     "",
     "## Contents",
@@ -96,6 +93,19 @@ function readme(i: BundleInput): string {
     "- `src/README.md`: where the code goes",
     "",
   ].join("\n");
+}
+
+/** Verdict section lines. Reports from the earlier model keep their original wording. */
+function verdictLines(i: BundleInput): string[] {
+  const a = i.assessment;
+  if (a.model === 1) return [`- Overall score: ${esc(a.overall)}`, `- Gate (${esc(i.report.gate ?? DEFAULT_GATE)}): ${a.verdict === "go" ? "passed" : "not passed"}`];
+  return [
+    `- Verdict: ${VERDICT_LABEL[a.verdict]}`,
+    `- Overall score: ${esc(fmt(a.overall))} (gate ${esc(fmt(a.gate))})`,
+    `- Confidence: ${CONFIDENCE_LABEL[a.confidence]}`,
+    `- Lens: ${LENS_LABEL[a.lens]}`,
+    ...a.dealbreakers.length ? [`- Dealbreakers: ${dealbreakerTexts(a, i.report).map(esc).join("; ")}`] : [],
+  ];
 }
 
 function grounding(r: Report, f: Report["findings"][number]): string {
@@ -113,19 +123,40 @@ function grounding(r: Report, f: Report["findings"][number]): string {
 
 function reportDoc(i: BundleInput): string {
   const r = i.report;
-  const dims = r.dimensions.map((d) => `| ${esc(d.label)} | ${d.assessed === false ? "Not assessed" : esc(d.score)} | ${esc(d.weight)} | ${esc(d.owner)} |`);
+  const a = i.assessment;
+  const legacy = a.model === 1;
+  const dims = r.dimensions.map((d) => {
+    const score = d.assessed === false ? "Not assessed" : esc(d.score);
+    if (legacy) return `| ${esc(d.label)} | ${score} | ${esc(d.weight)} | ${esc(d.owner)} |`;
+    const x = dimensionOf(a, d.key);
+    const band = d.assessed === false ? undefined : bandOf(a, d.key);
+    return `| ${esc(d.label)} | ${score} | ${band ? esc(band.band.name) : "-"} | ${x ? CONFIDENCE_LABEL[x.confidence] : "-"} | ${x ? shareText(x.weightShare) : "-"} | ${esc(d.owner)} |`;
+  });
+  const rationale = legacy
+    ? []
+    : r.dimensions.flatMap((d) => {
+        if (d.assessed === false || !d.rationale) return [];
+        const band = bandOf(a, d.key);
+        return [`- ${esc(d.label)}${band ? ` (${esc(band.band.name)}: ${esc(band.band.summary)})` : ""}: ${esc(d.rationale)}${d.wouldChange ? ` Would change with: ${esc(d.wouldChange)}` : ""}`];
+      });
+  const needed = !legacy && a.verdict === "needs-evidence" ? evidenceNeeded(a, r).map((e) => `- ${esc(e.label)}: ${esc(e.need)}`) : [];
+  const summaryLine = legacy
+    ? `Overall score ${esc(a.overall)}; gate ${esc(r.gate ?? DEFAULT_GATE)} ${a.verdict === "go" ? "passed" : "not passed"}.`
+    : `${VERDICT_LABEL[a.verdict]}. Overall score ${esc(fmt(a.overall))}; gate ${esc(fmt(a.gate))}; ${CONFIDENCE_LABEL[a.confidence].toLowerCase()} confidence; ${LENS_LABEL[a.lens].toLowerCase()}.`;
   const findings = r.findings.map((f) => `- ${code(f.id)} (${esc(f.persona)}${f.dimension ? `, ${esc(f.dimension)}` : ""}): ${esc(f.text)}\n  - Grounding: ${grounding(r, f)}`);
   return [
     "# Due-diligence report",
     "",
-    `Overall score ${esc(i.overall)}; gate ${esc(r.gate ?? DEFAULT_GATE)} ${i.passesGate ? "passed" : "not passed"}.`,
+    summaryLine,
     "",
     "## Dimensions",
     "",
-    "| Dimension | Score | Weight | Owner |",
-    "| --- | --- | --- | --- |",
+    ...(legacy ? ["| Dimension | Score | Weight | Owner |", "| --- | --- | --- | --- |"] : ["| Dimension | Score | Band | Confidence | Weight share | Owner |", "| --- | --- | --- | --- | --- | --- |"]),
     ...dims,
     "",
+    ...(rationale.length ? ["## Rationale", "", list(rationale), ""] : []),
+    ...(!legacy && a.dealbreakers.length ? ["## Dealbreakers", "", list(dealbreakerTexts(a, r).map(esc)), ""] : []),
+    ...(needed.length ? ["## Evidence needed", "", list(needed), ""] : []),
     "## Findings",
     "",
     list(findings),
