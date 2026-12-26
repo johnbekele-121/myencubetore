@@ -19,9 +19,11 @@ from collections.abc import Callable
 from typing import Any
 
 from .extract import ExtractionError, extract
-from .models import ImportRequest, has_amount
+from .models import ImportRequest, has_amount, normalize_fact
+from .questions import MAX_EXISTING
+from .review import ClarifyFailed, map_answer, review
 from .sensitivity import classify, filter_text
-from .store import ProfileStore, StaleClaim, clean_source
+from .store import ProfileStore, StaleClaim, clean_source, preview
 
 log = logging.getLogger(__name__)
 
@@ -83,6 +85,14 @@ class MergeRefused(ValueError):
     pass
 
 
+class QuestionProblem(Exception):
+    """A question route failure: HTTP status, stable code, fixed message (never text from the builder)."""
+
+    def __init__(self, status: int, code: str, message: str) -> None:
+        super().__init__(message)
+        self.status, self.code, self.message = status, code, message
+
+
 def agent_node(n: dict[str, Any]) -> dict[str, Any]:
     """A profile-tier node as agents see it: label verbatim, props reduced to the whitelist."""
     out = {k: v for k, v in n.items() if k != "props"}
@@ -95,8 +105,9 @@ def agent_node(n: dict[str, Any]) -> dict[str, Any]:
 class ProfileService:
     def __init__(self, *, router: Callable[[], Any] | None = None, engine: Callable[[], Any] | None = None,
                  db_path: str | os.PathLike[str] | None = None, user_id: str = "u",
-                 store: ProfileStore | None = None) -> None:
+                 store: ProfileStore | None = None, fake_review: bool | None = None) -> None:
         self._router, self._engine = router, engine
+        self._fake_review = fake_review  # None: follow MYE_FAKE_LLM at call time
         self._db_path, self._user = db_path, user_id
         self._store = store
         self._task: asyncio.Task[None] | None = None
@@ -250,9 +261,16 @@ class ProfileService:
             for c, n in (ex.dropped or {}).items():
                 dropped[c] = dropped.get(c, 0) + n
             dropped = dict(sorted(dropped.items()))
-            # facts and the document's `done` state commit together: an interruption cannot duplicate facts
+            by_ref: dict[str, Any] = {}
+            for f in ex.facts:
+                by_ref.setdefault(f.ref, normalize_fact(f))
+            facts = list(by_ref.values())
+            ids = await self._io(self.store.new_ids, facts)
+            drafts = await self._review(router, [preview(f, ids[f.ref]) for f in facts])
+            # facts, questions and the document's `done` state commit together: an interruption cannot duplicate facts
             await self._io(lambda: self.store.add_extraction(
-                ex.facts, ex.edges, source, doc["chars"], doc["kept"], dropped, finish=(did, att, ex.invalid)))
+                facts, ex.edges, source, doc["chars"], doc["kept"], dropped, finish=(did, att, ex.invalid),
+                ids=ids, questions=drafts))
             log.info("profile document %s: done", did)
         except asyncio.CancelledError:
             raise
@@ -264,6 +282,83 @@ class ProfileService:
                 await self._io(self.store.log_import, source, doc["chars"], doc["kept"], dropped)
             await self._io(lambda: self.store.finish_document(did, att, error=(code, message)))
             log.warning("profile document %s: failed (%s)", did, code)
+
+    # ---------- clarification questions ----------
+    def _fake(self) -> bool:
+        return self._fake_review if self._fake_review is not None else os.environ.get("MYE_FAKE_LLM") == "1"
+
+    def text_ok(self, text: str) -> bool:
+        """True when text passes the sensitivity filter untouched (nothing dropped, something kept)."""
+        res = filter_text(text, self.filter_engine())
+        return not res.dropped and bool(res.kept)
+
+    async def _review(self, router: Any, new: list[dict[str, Any]]) -> list[Any]:
+        """Questions for the document's new facts. A failed review never fails the document."""
+        try:
+            existing = await self._io(self.store.recent_facts, MAX_EXISTING)
+            return await review(router, new, existing, user_id=self._user, check=self.text_ok, fake=self._fake())
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            log.warning("profile review failed: %s (facts=%d)", type(e).__name__, len(new))
+            return []
+
+    async def answer_question(self, qid: str, selected: str | None, text: str | None) -> dict[str, Any]:
+        """Apply a choice or a free-text answer. Returns {question, facts, removed}; raises QuestionProblem."""
+        raw = await self._io(self.store.question_raw, qid)
+        if raw is None:
+            raise QuestionProblem(404, "not_found", "no such question")
+        if raw["status"] != "open":
+            raise QuestionProblem(409, "not_open", "the question is no longer open")
+        if text is not None and not raw["allowOther"]:
+            raise QuestionProblem(400, "invalid_request", "this question has no free-text answer")
+        if selected is not None:
+            opt = next((o for o in raw["options"] if o["value"] == selected), None)
+            if opt is None:
+                raise QuestionProblem(400, "invalid_request", "the selected value is not one of the options")
+            answer, action = {"selected": [selected]}, opt["action"]
+        else:
+            res = await asyncio.to_thread(filter_text, text or "", self.filter_engine())
+            kept = "\n".join(res.kept).strip()
+            log.info("profile answer: %d chars, %d sentences kept, dropped %s", len(text or ""), len(res.kept),
+                     dict(sorted(res.dropped.items())))
+            if not kept:
+                raise QuestionProblem(422, "nothing_to_store", "nothing in the answer can be stored")
+            facts = [f for i in raw["factIds"] if (f := await self._io(self.store.fact, i)) is not None]
+            try:
+                router = self._router() if self._router is not None else None
+                action = await map_answer(router, raw, facts, kept, user_id=self._user, check=self.text_ok,
+                                          fake=self._fake())
+            except ClarifyFailed as e:
+                raise QuestionProblem(502, "clarify_failed", "the answer could not be applied") from e
+            except Exception as e:
+                log.warning("profile clarify failed: %s", type(e).__name__)
+                raise QuestionProblem(502, "clarify_failed", "the answer could not be applied") from e
+            answer = {"text": kept}
+        outcome, result = await self._io(self.store.apply_answer, qid, answer, action)
+        if outcome == "ok" and result is not None:
+            log.info("profile question %s resolved", qid)
+            return result
+        if outcome == "missing":
+            raise QuestionProblem(404, "not_found", "no such question")
+        if outcome == "not_open":
+            raise QuestionProblem(409, "not_open", "the question is no longer open")
+        if selected is not None:
+            raise QuestionProblem(400, "invalid_request", "the selected value is not one of the options")
+        raise QuestionProblem(502, "clarify_failed", "the answer could not be applied")
+
+    async def dismiss_question(self, qid: str) -> dict[str, Any]:
+        outcome, result = await self._io(self.store.dismiss_question, qid)
+        if outcome == "missing":
+            raise QuestionProblem(404, "not_found", "no such question")
+        if outcome == "not_open" or result is None:
+            raise QuestionProblem(409, "not_open", "the question is no longer open")
+        return result
+
+    def confirm_many(self, ids: list[str]) -> dict[str, Any]:
+        """Bulk confirm; facts with an open question are skipped and counted."""
+        facts, skipped, missing = self.store.confirm_many(ids)
+        return {"facts": facts, "skipped": skipped, "missing": missing}
 
     # ---------- derived numbers ----------
     def _finance_derived(self, private_nodes: list[dict[str, Any]]) -> dict[str, Any]:

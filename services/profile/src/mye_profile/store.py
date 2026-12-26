@@ -22,7 +22,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from .models import MAX_LABEL, ExtractedEdge, ExtractedFact, normalize_fact
+from . import questions as Q
+from .models import MAX_LABEL, ExtractedEdge, ExtractedFact, normalize_fact, tier_for
 
 log = logging.getLogger(__name__)
 REPO_ROOT = Path(__file__).resolve().parents[4]
@@ -66,6 +67,15 @@ MIGRATIONS: tuple[tuple[str, ...], ...] = (
         "CREATE INDEX documents_user_sha ON documents (user_id, sha256)",
         "CREATE INDEX documents_user_created ON documents (user_id, created_at)",
     ),
+    (  # clarification questions; each option holds its stored action (never sent out)
+        """CREATE TABLE questions (
+          id TEXT NOT NULL, user_id TEXT NOT NULL DEFAULT 'u', document_id TEXT, kind TEXT NOT NULL,
+          text TEXT NOT NULL, why TEXT, fact_ids TEXT NOT NULL, options TEXT NOT NULL,
+          allow_other INTEGER NOT NULL, status TEXT NOT NULL, created_at TEXT NOT NULL,
+          answer TEXT, answered_at TEXT, outcome TEXT, PRIMARY KEY (user_id, id))""",
+        "CREATE INDEX questions_user_status ON questions (user_id, status)",
+        "CREATE INDEX questions_user_doc ON questions (user_id, document_id)",
+    ),
 )
 
 ACTIVE = ("queued", "processing")
@@ -100,8 +110,31 @@ def _props(f: ExtractedFact) -> dict[str, Any]:
     return p
 
 
+def preview(f: ExtractedFact, fid: str) -> dict[str, Any]:
+    """A normalised extracted fact in stored-fact shape (id given), before it is inserted."""
+    d: dict[str, Any] = {"id": fid, "text": f.text, "nodeType": f.nodeType, "tier": f.tier or tier_for(f.nodeType)}
+    if f.level is not None:
+        d["level"] = f.level
+    p = _props(f)
+    if p:
+        d["props"] = p
+    return d
+
+
 class StaleClaim(RuntimeError):
     pass
+
+
+class QuestionOpen(RuntimeError):
+    """A pending fact cannot be confirmed while an open question involves it."""
+
+    def __init__(self, ids: list[str]) -> None:
+        super().__init__("an open question involves this fact")
+        self.ids = ids
+
+
+class StaleAction(RuntimeError):
+    """The facts an action refers to are gone or no longer belong to the question."""
 
 
 class ProfileStore:
@@ -195,9 +228,12 @@ class ProfileStore:
     # ---------- import ----------
     def add_extraction(self, facts: Iterable[ExtractedFact], edges: Iterable[ExtractedEdge], source: str,
                        chars_in: int, kept: int, dropped: dict[str, int], *, finish: tuple[str, int, int] | None = None,
+                       ids: dict[str, str] | None = None, questions: list[Q.Draft] | None = None,
                        ) -> list[dict[str, Any]]:
         """Insert facts. With `finish=(doc_id, attempt, invalid)` the document is set done in the same
-        transaction; a stale claim raises StaleClaim and nothing is written."""
+        transaction; a stale claim raises StaleClaim and nothing is written. `ids` (ref -> fact id, from
+        `new_ids`) fixes the ids in advance so `questions` (drafts naming them) commit in the same transaction;
+        they replace the document's earlier open questions and are capped so at most MAX_OPEN are open."""
         facts = [normalize_fact(f) for f in facts]
         src = f"import:{clean_source(source)}:{datetime.now(UTC).date().isoformat()}"
 
@@ -208,9 +244,12 @@ class ProfileStore:
             for f in facts:
                 if f.ref in ref_to_id:
                     continue
-                fid = f"{_PREFIX[f.nodeType]}_{secrets.token_hex(4)}"  # opaque: wording never leaks into ids
-                while fid in taken:
-                    fid = f"{_PREFIX[f.nodeType]}_{secrets.token_hex(4)}"
+                if ids is not None:
+                    fid = ids[f.ref]
+                else:
+                    fid = f"{_PREFIX[f.nodeType]}_{secrets.token_hex(4)}"  # opaque: wording never leaks into ids
+                    while fid in taken:
+                        fid = f"{_PREFIX[f.nodeType]}_{secrets.token_hex(4)}"
                 taken.add(fid)
                 ref_to_id[f.ref] = fid
                 created.append(fid)
@@ -229,11 +268,28 @@ class ProfileStore:
                       (self.user, clean_source(source), _now(), chars_in, kept, json.dumps(dropped), len(created)))
             if finish is not None and not self._settle(c, finish[0], finish[1], len(created), finish[2], dropped, None):
                 raise StaleClaim("document claim is no longer current")
+            if finish is not None and questions is not None:
+                self._store_questions(c, finish[0], questions)
             rows = [c.execute("SELECT * FROM facts WHERE user_id=? AND id=?", (self.user, i)).fetchone()
                     for i in created]
-            return [self._fact(r) for r in rows]
+            return self._dec(c, [self._fact(r) for r in rows])
 
         return self._tx(run)
+
+    def new_ids(self, facts: Iterable[ExtractedFact]) -> dict[str, str]:
+        """Reserve opaque ids (ref -> id) for normalised facts, for `add_extraction(ids=...)`."""
+        with self._lock:
+            taken = {r[0] for r in self._c.execute("SELECT id FROM facts WHERE user_id=?", (self.user,))}
+        out: dict[str, str] = {}
+        for f in facts:
+            if f.ref in out:
+                continue
+            fid = f"{_PREFIX[f.nodeType]}_{secrets.token_hex(4)}"
+            while fid in taken:
+                fid = f"{_PREFIX[f.nodeType]}_{secrets.token_hex(4)}"
+            taken.add(fid)
+            out[f.ref] = fid
+        return out
 
     def log_import(self, source: str, chars_in: int, kept: int, dropped: dict[str, int]) -> None:
         def run(c: sqlite3.Connection) -> None:
@@ -293,6 +349,7 @@ class ProfileStore:
                         return "busy", None
                     c.execute("UPDATE documents SET status='queued', error_code=NULL, error_message=NULL,"
                               " updated_at=? WHERE user_id=? AND id=?", (now, self.user, ex[0]["id"]))
+                    self._drop_doc_questions(c, ex[0]["id"])
                     return "requeued", self._doc(self._get_doc(c, ex[0]["id"]))
             if count(c, False) >= MAX_DOCUMENTS:
                 return "full", None
@@ -314,16 +371,23 @@ class ProfileStore:
                                    (self.user, sha256)).fetchall()
         return [self._doc(r) for r in rows]
 
+    def _open_by_doc(self, c: sqlite3.Connection) -> dict[str, int]:
+        return {r[0]: int(r[1]) for r in c.execute(
+            "SELECT document_id, COUNT(*) FROM questions WHERE user_id=? AND status='open' AND document_id IS NOT NULL"
+            " GROUP BY document_id", (self.user,))}
+
     def documents(self, limit: int = MAX_DOCUMENTS) -> list[dict[str, Any]]:
         with self._lock:
             rows = self._c.execute("SELECT * FROM documents WHERE user_id=? ORDER BY created_at DESC, rowid DESC LIMIT ?",
                                    (self.user, limit)).fetchall()
-        return [self._doc(r) for r in rows]
+            counts = self._open_by_doc(self._c)
+        return [{**self._doc(r), "questions": counts.get(r["id"], 0)} for r in rows]
 
     def document(self, did: str, text: bool = False) -> dict[str, Any] | None:
         with self._lock:
             r = self._get_doc(self._c, did)
-        return self._doc(r, text) if r else None
+            n = self._open_by_doc(self._c).get(did, 0) if r else 0
+        return {**self._doc(r, text), "questions": n} if r else None
 
     def retry_document(self, did: str, max_active: int = 20) -> tuple[str, dict[str, Any] | None]:
         """failed -> queued. Returns (outcome, document); outcome: queued | not_retryable | missing | busy."""
@@ -339,6 +403,7 @@ class ProfileStore:
                 return "busy", None
             c.execute("UPDATE documents SET status='queued', error_code=NULL, error_message=NULL, updated_at=?"
                       " WHERE user_id=? AND id=?", (_now(), self.user, did))
+            self._drop_doc_questions(c, did)
             return "queued", self._doc(self._get_doc(c, did))
         return self._tx(run)
 
@@ -351,6 +416,7 @@ class ProfileStore:
             if r["status"] in ACTIVE:
                 return "busy"
             c.execute("DELETE FROM documents WHERE user_id=? AND id=?", (self.user, did))
+            self._drop_doc_questions(c, did)
             return "deleted"
         out = self._tx(run)
         if out == "deleted":
@@ -418,7 +484,14 @@ class ProfileStore:
                 rows = self._c.execute(
                     "SELECT * FROM facts WHERE user_id=? ORDER BY created_at, rowid LIMIT ?", (self.user, limit)
                 ).fetchall()
-        return [self._fact(r) for r in rows]
+            return self._dec(self._c, [self._fact(r) for r in rows])
+
+    def recent_facts(self, limit: int) -> list[dict[str, Any]]:
+        """The newest `limit` facts (pending and confirmed), oldest first."""
+        with self._lock:
+            rows = self._c.execute("SELECT * FROM facts WHERE user_id=? ORDER BY created_at DESC, rowid DESC LIMIT ?",
+                                   (self.user, limit)).fetchall()
+        return [self._fact(r) for r in reversed(rows)]
 
     def pending_count(self) -> int:
         with self._lock:
@@ -428,20 +501,52 @@ class ProfileStore:
     def fact(self, fid: str) -> dict[str, Any] | None:
         with self._lock:
             r = self._c.execute("SELECT * FROM facts WHERE user_id=? AND id=?", (self.user, fid)).fetchone()
-        return self._fact(r) if r else None
+            return self._dec(self._c, [self._fact(r)])[0] if r else None
+
+    def _fact_row(self, c: sqlite3.Connection, fid: str) -> sqlite3.Row | None:
+        return c.execute("SELECT * FROM facts WHERE user_id=? AND id=?", (self.user, fid)).fetchone()
 
     def confirm(self, fid: str) -> dict[str, Any] | None:
+        """Raises QuestionOpen for a pending fact that an open question involves."""
         def run(c: sqlite3.Connection) -> dict[str, Any] | None:
-            r = c.execute("SELECT * FROM facts WHERE user_id=? AND id=?", (self.user, fid)).fetchone()
+            r = self._fact_row(c, fid)
             if r is None:
                 return None
             if r["status"] != "confirmed":
-                c.execute("UPDATE facts SET status='confirmed' WHERE user_id=? AND id=?", (self.user, fid))
-                self._put_node(c, r, r["text"])
+                qids = self._open_map(c).get(fid)
+                if qids:
+                    raise QuestionOpen(qids)
+                self._confirm_row(c, r)
                 self._bump(c)
-            return self._fact(c.execute("SELECT * FROM facts WHERE user_id=? AND id=?",
-                                        (self.user, fid)).fetchone())
+            return self._dec(c, [self._fact(self._fact_row(c, fid))])[0]  # type: ignore[arg-type]
         return self._tx(run)
+
+    def confirm_many(self, ids: Iterable[str]) -> tuple[list[dict[str, Any]], int, int]:
+        """Bulk confirm: facts with an open question are skipped. Returns (confirmed now, skipped, missing)."""
+        def run(c: sqlite3.Connection) -> tuple[list[dict[str, Any]], int, int]:
+            omap = self._open_map(c)
+            done: list[str] = []
+            skipped = missing = 0
+            for fid in dict.fromkeys(ids):
+                r = self._fact_row(c, fid)
+                if r is None:
+                    missing += 1
+                elif r["status"] == "confirmed":
+                    continue
+                elif fid in omap:
+                    skipped += 1
+                else:
+                    self._confirm_row(c, r)
+                    done.append(fid)
+            if done:
+                self._bump(c)
+            facts = [self._fact(self._fact_row(c, i)) for i in done]  # type: ignore[arg-type]
+            return self._dec(c, facts), skipped, missing
+        return self._tx(run)
+
+    def _confirm_row(self, c: sqlite3.Connection, r: sqlite3.Row) -> None:
+        c.execute("UPDATE facts SET status='confirmed' WHERE user_id=? AND id=?", (self.user, r["id"]))
+        self._put_node(c, r, r["text"])
 
     def _put_node(self, c: sqlite3.Connection, r: sqlite3.Row, text: str) -> None:
         c.execute("INSERT OR REPLACE INTO nodes (id,user_id,type,label,tier,conf,status,src,level,props)"
@@ -449,13 +554,22 @@ class ProfileStore:
                   (r["id"], self.user, r["node_type"], text[:MAX_LABEL], r["tier"], r["conf"], r["src"],
                    r["level"], r["props"]))
 
-    def remove(self, fid: str) -> bool:
-        def run(c: sqlite3.Connection) -> bool:
-            cur = c.execute("DELETE FROM facts WHERE user_id=? AND id=?", (self.user, fid))
-            if cur.rowcount == 0:
-                return False
+    def _delete_facts(self, c: sqlite3.Connection, ids: Iterable[str], skip_q: str | None = None) -> list[str]:
+        """Delete facts with their node and edges, and take them out of open questions. Returns the ids that existed."""
+        gone: list[str] = []
+        for fid in dict.fromkeys(ids):
+            if c.execute("DELETE FROM facts WHERE user_id=? AND id=?", (self.user, fid)).rowcount:
+                gone.append(fid)
             c.execute("DELETE FROM nodes WHERE user_id=? AND id=?", (self.user, fid))
             c.execute("DELETE FROM edges WHERE user_id=? AND (s=? OR t=?)", (self.user, fid, fid))
+        if gone:
+            self._prune(c, set(gone), skip_q)
+        return gone
+
+    def remove(self, fid: str) -> bool:
+        def run(c: sqlite3.Connection) -> bool:
+            if not self._delete_facts(c, [fid]):
+                return False
             self._bump(c)
             return True
         out = self._tx(run)
@@ -465,33 +579,266 @@ class ProfileStore:
     def merge(self, ids: list[str], text: str) -> dict[str, Any] | None:
         """Fold facts into the first id (it keeps its type, tier and edges); the others disappear."""
         def run(c: sqlite3.Connection) -> dict[str, Any] | None:
-            uniq = list(dict.fromkeys(ids))
-            rows = [c.execute("SELECT * FROM facts WHERE user_id=? AND id=?", (self.user, i)).fetchone()
-                    for i in uniq]
-            if len(uniq) < 2 or any(r is None for r in rows):
-                return None
-            if len({(r["node_type"], r["tier"]) for r in rows}) != 1:
-                raise ValueError("facts of different types or tiers cannot be merged")
-            keep = uniq[0]
-            all_confirmed = all(r["status"] == "confirmed" for r in rows)
-            status = "confirmed" if all_confirmed else "pending"
-            c.execute("UPDATE facts SET text=?, status=? WHERE user_id=? AND id=?", (text, status, self.user, keep))
-            for other in uniq[1:]:
-                c.execute("UPDATE OR IGNORE edges SET s=? WHERE user_id=? AND s=?", (keep, self.user, other))
-                c.execute("UPDATE OR IGNORE edges SET t=? WHERE user_id=? AND t=?", (keep, self.user, other))
-                c.execute("DELETE FROM edges WHERE user_id=? AND (s=? OR t=?)", (self.user, other, other))
-                c.execute("DELETE FROM facts WHERE user_id=? AND id=?", (self.user, other))
-                c.execute("DELETE FROM nodes WHERE user_id=? AND id=?", (self.user, other))
-            c.execute("DELETE FROM edges WHERE user_id=? AND s=t", (self.user,))
-            c.execute("DELETE FROM nodes WHERE user_id=? AND id=?", (self.user, keep))
-            kept_row = c.execute("SELECT * FROM facts WHERE user_id=? AND id=?", (self.user, keep)).fetchone()
-            if status == "confirmed":
-                self._put_node(c, kept_row, text)
-            self._bump(c)
-            return self._fact(kept_row)
+            kept_row = self._merge_rows(c, ids, text, strict=True)
+            return self._dec(c, [self._fact(kept_row)])[0] if kept_row is not None else None
         out = self._tx(run)
         self._scrub()
         return out
+
+    def _merge_rows(self, c: sqlite3.Connection, ids: list[str], text: str, *, strict: bool,
+                    skip_q: str | None = None) -> sqlite3.Row | None:
+        uniq = list(dict.fromkeys(ids))
+        rows = [self._fact_row(c, i) for i in uniq]
+        if len(uniq) < 2 or any(r is None for r in rows):
+            return None
+        if strict and len({(r["node_type"], r["tier"]) for r in rows if r}) != 1:
+            raise ValueError("facts of different types or tiers cannot be merged")
+        keep = uniq[0]
+        status = "confirmed" if all(r["status"] == "confirmed" for r in rows if r) else "pending"
+        c.execute("UPDATE facts SET text=?, status=? WHERE user_id=? AND id=?", (text, status, self.user, keep))
+        for other in uniq[1:]:
+            c.execute("UPDATE OR IGNORE edges SET s=? WHERE user_id=? AND s=?", (keep, self.user, other))
+            c.execute("UPDATE OR IGNORE edges SET t=? WHERE user_id=? AND t=?", (keep, self.user, other))
+        self._delete_facts(c, uniq[1:], skip_q)
+        c.execute("DELETE FROM edges WHERE user_id=? AND s=t", (self.user,))
+        c.execute("DELETE FROM nodes WHERE user_id=? AND id=?", (self.user, keep))
+        kept_row = self._fact_row(c, keep)
+        if status == "confirmed" and kept_row is not None:
+            self._put_node(c, kept_row, text)
+        self._bump(c)
+        return kept_row
+
+    # ---------- clarification questions ----------
+    def _open_map(self, c: sqlite3.Connection) -> dict[str, list[str]]:
+        m: dict[str, list[str]] = {}
+        for r in c.execute("SELECT id, fact_ids FROM questions WHERE user_id=? AND status='open'"
+                           " ORDER BY created_at, rowid", (self.user,)):
+            for f in json.loads(r["fact_ids"]):
+                m.setdefault(f, []).append(r["id"])
+        return m
+
+    def _dec(self, c: sqlite3.Connection, facts: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Add `openQuestionIds` (only when non-empty)."""
+        m = self._open_map(c)
+        for f in facts:
+            if f["id"] in m:
+                f["openQuestionIds"] = m[f["id"]][:20]
+        return facts
+
+    @staticmethod
+    def _q_out(r: sqlite3.Row) -> dict[str, Any]:
+        d: dict[str, Any] = {
+            "id": r["id"], "kind": r["kind"], "text": r["text"], "factIds": json.loads(r["fact_ids"]),
+            "options": [{k: v for k, v in o.items() if k in ("value", "label", "description")}
+                        for o in json.loads(r["options"])],
+            "allowOther": bool(r["allow_other"]), "status": r["status"], "createdAt": r["created_at"]}
+        if r["document_id"]:
+            d["documentId"] = r["document_id"]
+        if r["why"]:
+            d["why"] = r["why"]
+        if r["answer"]:
+            d["answer"] = json.loads(r["answer"])
+        if r["answered_at"]:
+            d["answeredAt"] = r["answered_at"]
+        if r["outcome"]:
+            d["outcome"] = r["outcome"]
+        return d
+
+    def _q_row(self, c: sqlite3.Connection, qid: str) -> sqlite3.Row | None:
+        return c.execute("SELECT * FROM questions WHERE user_id=? AND id=?", (self.user, qid)).fetchone()
+
+    def open_count(self) -> int:
+        with self._lock:
+            return int(self._c.execute("SELECT COUNT(*) FROM questions WHERE user_id=? AND status='open'",
+                                       (self.user,)).fetchone()[0])
+
+    def questions(self, status: str = "open") -> tuple[list[dict[str, Any]], int]:
+        """(questions, open count). `open`: all open, oldest first. `all`: the 50 newest, open ones first."""
+        with self._lock:
+            if status == "open":
+                rows = self._c.execute("SELECT * FROM questions WHERE user_id=? AND status='open'"
+                                       " ORDER BY created_at, rowid", (self.user,)).fetchall()
+            else:
+                rows = self._c.execute("SELECT * FROM questions WHERE user_id=? ORDER BY created_at DESC, rowid DESC"
+                                       " LIMIT 50", (self.user,)).fetchall()
+                rows.sort(key=lambda r: r["status"] != "open")
+        return [self._q_out(r) for r in rows], self.open_count()
+
+    def question(self, qid: str) -> dict[str, Any] | None:
+        """The question as sent out (no stored actions)."""
+        with self._lock:
+            r = self._q_row(self._c, qid)
+        return self._q_out(r) if r else None
+
+    def question_raw(self, qid: str) -> dict[str, Any] | None:
+        """Internal: the question with each option's stored `action`."""
+        with self._lock:
+            r = self._q_row(self._c, qid)
+        return {**self._q_out(r), "options": json.loads(r["options"])} if r else None
+
+    def _drop_doc_questions(self, c: sqlite3.Connection, did: str) -> None:
+        c.execute("DELETE FROM questions WHERE user_id=? AND document_id=? AND status='open'", (self.user, did))
+
+    def _store_questions(self, c: sqlite3.Connection, did: str, drafts: list[Q.Draft]) -> None:
+        self._drop_doc_questions(c, did)
+        room = Q.MAX_OPEN - int(c.execute("SELECT COUNT(*) FROM questions WHERE user_id=? AND status='open'",
+                                          (self.user,)).fetchone()[0])
+        live = [d for d in drafts if all(self._fact_row(c, i) is not None for i in d.fact_ids)]
+        chosen = live[:max(room, 0)]
+        if len(chosen) < len(drafts):
+            log.info("profile review: %d questions discarded (cap or facts gone)", len(drafts) - len(chosen))
+        for d in chosen:
+            qid = f"q_{secrets.token_hex(4)}"
+            while self._q_row(c, qid) is not None:
+                qid = f"q_{secrets.token_hex(4)}"
+            c.execute("INSERT INTO questions (id,user_id,document_id,kind,text,why,fact_ids,options,allow_other,status,created_at)"
+                      " VALUES (?,?,?,?,?,?,?,?,?,'open',?)",
+                      (qid, self.user, did, d.kind, d.text, d.why, json.dumps(d.fact_ids), json.dumps(d.options),
+                       int(d.allow_other), _now()))
+
+    @staticmethod
+    def _prune_action(a: dict[str, Any], gone: set[str]) -> dict[str, Any] | None:
+        t = a["type"]
+        if t == "keep":
+            left = [i for i in a["keep"] if i not in gone]
+            return {**a, "keep": left} if left else None
+        if t == "drop":
+            left = [i for i in a["ids"] if i not in gone]
+            return {**a, "ids": left} if left else None
+        if t == "merge":
+            left = [i for i in a["ids"] if i not in gone]
+            return {**a, "ids": left} if len(left) >= 2 else None
+        if t in ("retype", "update"):
+            return None if a["factId"] in gone else a
+        return a
+
+    def _prune(self, c: sqlite3.Connection, gone: set[str], skip_q: str | None = None) -> None:
+        """Facts are gone: take them out of open questions; a question left without enough facts or options closes."""
+        for r in c.execute("SELECT * FROM questions WHERE user_id=? AND status='open'", (self.user,)).fetchall():
+            fids = json.loads(r["fact_ids"])
+            if r["id"] == skip_q or not gone & set(fids):
+                continue
+            left = [i for i in fids if i not in gone]
+            opts = []
+            for o in json.loads(r["options"]):
+                a = self._prune_action(o["action"], gone)
+                if a is not None:
+                    opts.append({**o, "action": a})
+            if (not left or (r["kind"] in ("conflict", "duplicate") and len(left) < 2)
+                    or (len(opts) < 2 and not r["allow_other"])):
+                c.execute("UPDATE questions SET status='dismissed', outcome=?, fact_ids=?, options=?"
+                          " WHERE user_id=? AND id=?", (Q.AUTO_DISMISSED, json.dumps(left or fids), json.dumps(opts),
+                                                         self.user, r["id"]))
+            else:
+                c.execute("UPDATE questions SET fact_ids=?, options=? WHERE user_id=? AND id=?",
+                          (json.dumps(left), json.dumps(opts), self.user, r["id"]))
+
+    def _refresh(self, c: sqlite3.Connection, fid: str) -> None:
+        r = self._fact_row(c, fid)
+        if r is not None and r["status"] == "confirmed":
+            self._put_node(c, r, r["text"])
+
+    def _set_type(self, c: sqlite3.Connection, fid: str, node_type: str) -> None:
+        r = self._fact_row(c, fid)
+        if r is None:
+            raise StaleAction("fact is gone")
+        props = json.loads(r["props"])
+        tier = tier_for(node_type)  # type: ignore[arg-type]
+        if node_type != "Constraint":
+            props.pop("blocking", None)
+        if tier != "profile":
+            props.pop("capabilities", None)
+        if node_type != "Finance":
+            props.pop("value", None)
+            props.pop("metric", None)
+        c.execute("UPDATE facts SET node_type=?, tier=?, level=?, props=? WHERE user_id=? AND id=?",
+                  (node_type, tier, r["level"] if node_type == "Skill" else None, json.dumps(props), self.user, fid))
+        self._refresh(c, fid)
+
+    def _set_text_props(self, c: sqlite3.Connection, fid: str, text: str | None, p: dict[str, Any] | None) -> None:
+        r = self._fact_row(c, fid)
+        if r is None:
+            raise StaleAction("fact is gone")
+        props = json.loads(r["props"])
+        level = r["level"]
+        if p and "level" in p and r["node_type"] == "Skill":
+            level = p["level"]
+        if p and "blocking" in p and r["node_type"] == "Constraint":
+            props["blocking"] = p["blocking"]
+        c.execute("UPDATE facts SET text=?, level=?, props=? WHERE user_id=? AND id=?",
+                  (text if text is not None else r["text"], level, json.dumps(props), self.user, fid))
+        self._refresh(c, fid)
+
+    def _apply(self, c: sqlite3.Connection, a: dict[str, Any], qfacts: list[str], qid: str
+               ) -> tuple[list[str], list[str], str]:
+        """Apply one stored action. Returns (changed ids, removed ids, outcome sentence).
+        Raises StaleAction (before any write) when its facts are gone or outside the question."""
+        refs = Q.action_ids(a)
+        rows = {i: self._fact_row(c, i) for i in dict.fromkeys([*refs, *qfacts])}
+        if not set(refs) <= set(qfacts) or any(rows[i] is None for i in refs):
+            raise StaleAction("facts changed")
+        texts = {i: r["text"] for i, r in rows.items() if r is not None}
+        t = a["type"]
+        changed: list[str] = []
+        removed: list[str] = []
+        if t == "keep":
+            removed = self._delete_facts(c, [i for i in qfacts if i not in a["keep"]], qid)
+            changed = list(a["keep"])
+        elif t == "drop":
+            removed = self._delete_facts(c, a["ids"], qid)
+        elif t == "merge":
+            if self._merge_rows(c, a["ids"], a["text"], strict=False, skip_q=qid) is None:
+                raise StaleAction("facts changed")
+            first = a["ids"][0]
+            if rows[first]["node_type"] != a["nodeType"]:  # type: ignore[index]
+                self._set_type(c, first, a["nodeType"])
+            if a.get("props"):
+                self._set_text_props(c, first, None, a["props"])
+            changed, removed = [first], list(dict.fromkeys(a["ids"][1:]))
+        elif t == "retype":
+            self._set_type(c, a["factId"], a["nodeType"])
+            changed = [a["factId"]]
+        elif t == "update":
+            self._set_text_props(c, a["factId"], a.get("text"), a.get("props"))
+            changed = [a["factId"]]
+        if changed or removed:
+            self._bump(c)
+        return changed, removed, Q.outcome_sentence(a, texts, len(removed))
+
+    def apply_answer(self, qid: str, answer: dict[str, Any], action: dict[str, Any]) -> tuple[str, dict[str, Any] | None]:
+        """Apply `action` and resolve the question in one transaction.
+        Returns (missing | not_open | stale | ok, {question, facts, removed})."""
+        def run(c: sqlite3.Connection) -> tuple[str, dict[str, Any] | None]:
+            r = self._q_row(c, qid)
+            if r is None:
+                return "missing", None
+            if r["status"] != "open":
+                return "not_open", None
+            changed, removed, outcome = self._apply(c, action, json.loads(r["fact_ids"]), qid)
+            c.execute("UPDATE questions SET status='resolved', answer=?, answered_at=?, outcome=? WHERE user_id=? AND id=?",
+                      (json.dumps(answer), _now(), outcome, self.user, qid))
+            facts = [self._fact(f) for i in changed if i not in removed and (f := self._fact_row(c, i)) is not None]
+            return "ok", {"question": self._q_out(self._q_row(c, qid)),  # type: ignore[arg-type]
+                          "facts": self._dec(c, facts), "removed": removed}
+        try:
+            out = self._tx(run)
+        except StaleAction:
+            return "stale", None
+        if out[1] and out[1]["removed"]:
+            self._scrub()
+        return out
+
+    def dismiss_question(self, qid: str) -> tuple[str, dict[str, Any] | None]:
+        def run(c: sqlite3.Connection) -> tuple[str, dict[str, Any] | None]:
+            r = self._q_row(c, qid)
+            if r is None:
+                return "missing", None
+            if r["status"] != "open":
+                return "not_open", None
+            c.execute("UPDATE questions SET status='dismissed', outcome=? WHERE user_id=? AND id=?",
+                      (Q.DISMISSED, self.user, qid))
+            return "ok", {"question": self._q_out(self._q_row(c, qid)), "facts": [], "removed": []}  # type: ignore[arg-type]
+        return self._tx(run)
 
     # ---------- graph ----------
     def graph(self, tiers: tuple[str, ...] = ("profile", "private", "style")) -> dict[str, Any]:

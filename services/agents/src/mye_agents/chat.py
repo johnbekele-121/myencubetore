@@ -155,6 +155,8 @@ NAV_SYSTEM = (
 # the UiAction schema model). Keep in step with that file; the navigator may only target these shapes.
 
 _SEG = r"[A-Za-z0-9_.-]+"
+_QID = r"q_[a-f0-9]{8,32}"  # profile question id
+_OPT = r"[A-Za-z0-9][A-Za-z0-9_.-]{0,39}"  # question option value (o1, o2, ...)
 ANCHOR_SHAPES: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
     (label, re.compile(rx))
     for label, rx in (
@@ -162,7 +164,10 @@ ANCHOR_SHAPES: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
             "stage:<workspace|desk|report|versions|qa|prototype|plan|launch>",
             r"stage:(workspace|desk|report|versions|qa|prototype|plan|launch)",
         ),
-        ("tab:<id>  (settings, profile, chat, or a report tab such as summary, sources, qa)", rf"tab:{_SEG}"),
+        (
+            "tab:<id>  (settings, profile, profile-questions, chat, or a report tab: summary, sources, qa)",
+            rf"tab:{_SEG}",
+        ),
         (
             "btn:new-idea | btn:start-run | btn:cancel-run | btn:show-change | btn:approve-prototype | "
             "btn:export-pdf | btn:save-settings | btn:edit-score-<dimension>",
@@ -208,6 +213,13 @@ ANCHOR_SHAPES: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
             rf"btn:(import-profile|merge-facts|merge-submit|(confirm-fact|remove-fact):{_SEG})",
         ),
         (
+            "profile:<questionId>:<optionValue> (a choice on a profile question card; selecting does "
+            "not answer) | profile:<questionId>:other (the free-text choice) | "
+            "btn:answer-question:<questionId> | "
+            "btn:dismiss-question:<questionId>  (<questionId> is q_ followed by hex)",
+            rf"profile:{_QID}:(other|{_OPT})|btn:(answer-question|dismiss-question):{_QID}",
+        ),
+        (
             "btn:retry-document:<id> | btn:delete-document:<id> | btn:show-document:<id>",
             rf"btn:(retry-document|delete-document|show-document):{_SEG}",
         ),
@@ -226,7 +238,7 @@ ANCHOR_SHAPES: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
 # Areas whose elements only show or reveal things; any other area is a write.
 VIEW_AREAS = frozenset({
     "stage", "tab", "persona", "dim", "kpi", "finding", "flag", "source", "assumption", "graph-node",
-    "coverage", "qa", "qa-input", "verdict", "alt", "feat", "intake",
+    "coverage", "qa", "qa-input", "verdict", "alt", "feat", "intake", "profile",
 })
 # Buttons that only open, close or preview (matched against the id segment; a sub segment makes it a write).
 _FREE_BTN = re.compile(
