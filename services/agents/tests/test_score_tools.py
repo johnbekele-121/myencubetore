@@ -254,11 +254,14 @@ GAP_RATIONALES = [
     "Every input is an assumption, so the economics are shaky.",
     "The unit price is unverified and the churn is unconfirmed.",
     "Insufficient data on buyers means a cautious mid score.",
-    "We lack sources for the competitor list, so this stays moderate.",
+    "We could not find any sources for the competitor list, so this stays moderate.",
     "Not enough information was found about the incumbents.",
     "Based solely on assumptions about buyer behaviour.",
-    "Could not find any cited statute for the licence.",
+    "I could not find any cited statute for the licence.",
     "The estimates are not verified by any registry.",
+    "The licence duty is not yet confirmed.",
+    "No data was found on buyer counts.",
+    "The shop count could not be verified.",
 ]
 OK_RATIONALES = [
     "Reachable buyers number in the low thousands and one paid alternative exists, matching the 5-6 band.",
@@ -266,6 +269,12 @@ OK_RATIONALES = [
     "No data protection regime applies to the product, which fits the light-touch band criteria.",
     "Nobody has paid for or built a workaround, so the problem fits the 1-2 band.",
     "LTV to CAC is between 1 and 3 and payback is 12 to 24 months, matching the 5-6 band.",
+    "Couriers cannot find a cheaper alternative within the city, matching the 3-4 band.",
+    "Customers did not find any substitute that handles returns, matching the 7-8 band.",
+    "Incumbents lack a data moat, so switching costs are low, matching the 5-6 band.",
+    "Buyers have little information advantage over sellers, matching the 5-6 band.",
+    "Fees are limited to research grants only, matching the 5-6 band.",
+    "No sources of competition exist in the city, matching the 7-8 band.",
 ]
 
 
@@ -284,6 +293,11 @@ def test_guard_does_not_flag_any_rubric_criterion_or_summary():
         texts = [b["summary"] for b in r["bands"]] + [c for b in r["bands"] for c in b["criteria"]]
         for t in texts:
             assert score_rules.evidence_gap_match(t) is None, f"{key}: {t!r} matched the guard"
+
+
+def test_guard_skips_text_over_the_contract_bound():
+    assert score_rules.evidence_gap_match("no evidence " + "x" * 600) is None
+    assert score_rules.evidence_gap_match("no evidence " + "x" * 580)
 
 
 def test_pattern_list_is_one_tuple_of_compilable_regexes():

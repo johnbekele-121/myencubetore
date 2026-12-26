@@ -14,30 +14,37 @@ MAX_EVIDENCE_IDS = 12
 SCORE_MIN, SCORE_MAX = 1, 10
 MAX_DELTA = 2
 
-# One list, one test. A persona rationale that matches one of these argues from missing evidence ("I could not
-# verify this") instead of from what the idea is. Missing evidence lowers confidence, which the engine
-# computes; it must not leak into the score. Case-insensitive, searched anywhere in the rationale.
-_GAP = (r"(evidence|sources?|citations?|information|research|"
-        r"data(?!\s+(protection|privacy|processing|subject|controller|residency)))")
+# One list, one test. A QUALITY NUDGE, NOT ENFORCEMENT: it catches the first-person or epistemic phrasing of
+# a rationale that argues from the persona's own missing evidence ("I could not verify this", "no evidence",
+# "unverified", "not yet confirmed") instead of from what the idea is. The real controls are the prompt rule
+# and the engine, which turns missing evidence into confidence and never into the score; the API does not
+# apply this heuristic. Patterns are deliberately narrow: ordinary argument about the idea's world ("couriers
+# cannot find a cheaper alternative", "incumbents lack a data moat") must pass, so none matches on a bare verb
+# or noun.
+# Case-insensitive, searched anywhere in the rationale.
+_STUDY = r"(evidence|data|information|sources?|citations?)"
+_FIRST = r"\b(i|we)\b"
 EVIDENCE_GAP_PATTERNS: tuple[str, ...] = (
-    rf"\bno (supporting |direct |reliable |hard |public |cited |verified )*{_GAP}\b",
-    rf"\b(lack|lacks|lacking|absence of)\b[^.;]{{0,30}}\b{_GAP}\b",
-    r"\b(unverified|unverifiable|unsupported|unconfirmed|unsourced|uncited)\b",
-    r"\bnot (yet )?(verified|validated|confirmed|sourced|cited|supported)\b",
-    r"\b(could not|couldn't|cannot|can't|unable to|did not|didn't|failed to)\b[^.;]{0,20}"
-    r"\b(find|verify|confirm|validate|source|locate)\b",
-    rf"\b(insufficient|inadequate|limited|thin|sparse|scarce|little)\b[^.;]{{0,20}}\b{_GAP}\b",
-    rf"\bnot (enough|sufficient)\b[^.;]{{0,20}}\b{_GAP}\b",
-    r"\b(inputs?|numbers?|figures?|values?|estimates?|assumptions?)\b[^.;]{0,40}\b(is|are|remains?|stay|stays)\b"
-    r"[^.;]{0,15}\b(an? )?(assumptions?|assumed|guesses|guess|unverified)\b",
-    r"\bonly (assumptions|assumed|guesses|estimates)\b",
+    r"\bno (supporting |direct |reliable |hard |cited |verified )*evidence\b",
+    rf"\bno {_STUDY} (was|were) (found|available|provided)\b",
+    r"\b(unverified|unverifiable|unconfirmed|unsourced|uncited)\b",
+    r"\bnot (yet )?(verified|confirmed|sourced|cited)\b",
+    rf"{_FIRST} (could not|couldn't|cannot|can't|was unable to|were unable to|did not|didn't|failed to) "
+    r"(find|verify|confirm|locate|source)\b",
+    r"\bcould not be (verified|confirmed|found|sourced|located)\b",
+    rf"\b(insufficient|inadequate) {_STUDY}\b",
+    rf"\bnot (enough|sufficient) {_STUDY}\b",
+    r"\b(every|all) (inputs?|numbers|figures|estimates) (is|are) (an? )?(assumptions?|assumed|guesses)\b",
     r"\b(based|relies|relying|rests?) (solely |only |purely )?on (assumptions|guesses)\b",
 )
 _GAP_RX = tuple(re.compile(p, re.I) for p in EVIDENCE_GAP_PATTERNS)
+MAX_RATIONALE = 600  # the contract's bound; longer text is the schema's to refuse, never regex input
 
 
 def evidence_gap_match(rationale: str) -> str | None:
     """The first text in `rationale` that argues from missing evidence, or None."""
+    if len(rationale) > MAX_RATIONALE:
+        return None
     for rx in _GAP_RX:
         if m := rx.search(rationale):
             return m.group(0)
