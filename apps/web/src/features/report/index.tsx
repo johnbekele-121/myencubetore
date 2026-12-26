@@ -260,6 +260,7 @@ function ReportView({ ideaId, idea, stored }: { ideaId: string; idea: Idea | und
           </>
         }
       />
+      {past && why ? <p className="rp-note">{why}</p> : null}
       {approveErr.map((l, i) => (
         <p key={i} className="rp-err" role="alert">
           {l}

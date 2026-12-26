@@ -61,7 +61,8 @@ test("MVP flow: settings -> idea -> run -> report -> versions -> Q&A -> profile 
   await page.getByLabel("Your idea").fill("A generic example service that matches surplus goods with nearby buyers.");
   await page.locator(anchor("btn:create-idea")).click();
   await expect(page).toHaveURL(/\/ideas\/[^/]+\/brief$/);
-  await expect(page.getByText("A generic example service that matches surplus goods with nearby buyers.")).toBeVisible();
+  // scoped to the brief: the sidebar may list the new idea too, depending on when it refreshes
+  await expect(page.getByRole("region", { name: "Idea brief" }).getByText("A generic example service that matches surplus goods with nearby buyers.")).toBeVisible();
 
   // turn 1: market (country), funding, problem. Continue stays disabled until all three are answered.
   const next = page.locator(anchor("btn:intake-next"));
@@ -110,8 +111,36 @@ test("MVP flow: settings -> idea -> run -> report -> versions -> Q&A -> profile 
   // 4. Report.
   await page.getByRole("link", { name: "View report" }).click();
   await expect(page).toHaveURL(/\/report(\?.*)?$/);
-  await expect(page.locator(anchor("kpi:overall"))).toBeVisible();
-  expect(await page.locator('[data-anchor^="dim:"]').count()).toBeGreaterThan(0);
+  // The decision block comes first: the mock personas scored every dimension 7 with cited sources, so the verdict is Go.
+  const decision = page.getByRole("region", { name: "Decision" });
+  await expect(decision).toHaveAttribute("data-verdict", "go");
+  await expect(decision.locator(anchor("verdict:gate"))).toContainText("Go");
+  await expect(decision.locator(anchor("kpi:overall"))).toContainText("7.0 / 10");
+  await expect(decision).toContainText("High"); // confidence
+  await expect(decision).toContainText("Weighted for angel funding"); // the lens answered in the brief
+  await expect(decision.getByRole("heading", { name: "Blockers" })).toHaveCount(0);
+  // The dimension table: nine rows, each scored 7 with cited evidence, one row expanded to its full rationale.
+  const dims = page.getByRole("region", { name: "Dimensions" }).getByRole("table");
+  expect(await page.locator('[data-anchor^="dim:"]').count()).toBe(9);
+  await expect(dims).toBeVisible();
+  const market = page.locator(`tr${anchor("dim:market")}`);
+  await expect(market).toContainText(/7\s*Large/); // score 7, band "Large"
+  await expect(market).toContainText("High"); // confidence
+  await expect(market).toContainText("3 cited sources");
+  await market.getByRole("button", { name: /^Show more rationale for / }).click();
+  await expect(market.getByRole("button", { name: /^Show less rationale for / })).toHaveAttribute("aria-expanded", "true");
+  // A dimension's own page: its score, band and the rubric on demand.
+  await market.getByRole("button", { name: /^Show findings for / }).first().click();
+  await expect(page.getByText(/^Scored 7 \(/)).toBeVisible();
+  const rubricBtn = page.locator(anchor("btn:show-rubric:market"));
+  await expect(rubricBtn).toHaveText("Show rubric");
+  await rubricBtn.click();
+  await expect(rubricBtn).toHaveText("Hide rubric");
+  const rubric = page.getByRole("region", { name: /^Rubric for / });
+  await expect(rubric.locator('[aria-current="true"]')).toHaveCount(1); // the band the score falls in
+  await expect(rubric.getByText("Current band")).toBeVisible();
+  await rubricBtn.click();
+  await expect(rubric).toHaveCount(0);
   await page.getByRole("tab", { name: "Sources" }).click();
   await expect(page.getByRole("tabpanel")).toBeVisible();
 
@@ -212,10 +241,12 @@ test("MVP flow: settings -> idea -> run -> report -> versions -> Q&A -> profile 
   await expect(steps.getByText("done")).toHaveCount(2);
   await chat.locator(anchor("btn:close-chat")).click();
 
-  // 9. Gate: the mock personas moved every dimension above the gate, so the report can be approved.
+  // 9. Gate: the verdict is still Go (the accepted answer only adds evidence), so the report can be approved.
   await page.locator(anchor("stage:report")).click();
   await expect(page).toHaveURL(/\/report(\?.*)?$/);
-  await expect(page.getByText("Passes the gate")).toBeVisible();
+  await expect(page.getByRole("region", { name: "Decision" })).toHaveAttribute("data-verdict", "go");
+  await expect(page.locator(anchor("verdict:gate"))).toContainText("Go");
+  await expect(page.locator(anchor("btn:approve-prototype"))).toBeEnabled();
   await page.locator(anchor("btn:approve-prototype")).click();
   await page.getByRole("button", { name: "Approve and continue" }).click();
   await expect(page.getByText(/Already past due diligence \(stage: prototype\)/)).toBeVisible();
