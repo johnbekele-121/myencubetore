@@ -261,7 +261,6 @@ function ReportView({ ideaId, idea, stored }: { ideaId: string; idea: Idea | und
           </>
         }
       />
-      {past && why ? <p className="rp-note">{why}</p> : null}
       {!canApprove && why ? (
         <p id="rp-approve-why" className="rp-note" data-testid="approve-why">
           {why}
