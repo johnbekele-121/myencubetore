@@ -1,6 +1,7 @@
 import { Link } from "react-router-dom";
 import { Badge, Button, ErrorState } from "@mye/ui";
 import type { ProfileTier } from "../../api/client";
+import { keys } from "../../state/invalidate";
 import { profileProblem } from "./errors";
 
 export const TIER_INFO: Record<ProfileTier, { tone: "accent" | "warn" | "neutral"; line: string }> = {
@@ -46,6 +47,8 @@ export function ProblemView({ error, onRetry }: { error: unknown; onRetry?: () =
 
 export const KEYS = {
   facts: "profile:facts",
+  questionsOpen: keys.profileQuestionsOpen,
+  questionsAll: keys.profileQuestionsAll,
   graph: "profile:graph",
   documents: "profile:documents",
   document: (id: string) => `profile:document:${id}`,

@@ -10,7 +10,16 @@ export const keys = {
   questions: (id: string) => `questions:${id}`,
   reportPrefix: (id: string) => `report:${id}:`,
   stagesPrefix: (id: string) => `stages:${id}:`,
+  /** Every builder-profile query (facts, graph, coverage, founder fit, documents, questions). */
+  profilePrefix: "profile:",
+  profileQuestionsOpen: "profile:questions:open",
+  profileQuestionsAll: "profile:questions:all",
 } as const;
+
+/** The builder profile changed (a question answered or skipped): facts, graph, coverage, founder fit, documents and questions re-read. */
+export function onProfileChanged(): void {
+  invalidatePrefix(keys.profilePrefix);
+}
 
 /** A report changed (patch, QA accept, approve, manual score, new run version). */
 export function onReportWritten(ideaId: string): void {

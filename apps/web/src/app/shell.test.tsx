@@ -3,6 +3,7 @@ import { userEvent } from "@testing-library/user-event";
 import { ToastProvider } from "@mye/ui";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { clearQueryCache } from "../state/useQuery";
 import { mockFetch } from "../test/mockFetch";
 import { AppRoutes } from "./routes";
 
@@ -66,6 +67,26 @@ describe("shell", () => {
     expect(screen.getByRole("link", { name: "Settings" })).toBeEnabled();
     expect(screen.getByRole("link", { name: "Profile" })).toHaveAttribute("href", "/profile");
     expect(screen.getByRole("link", { name: "Workspace" })).toHaveAttribute("aria-current", "page");
+  });
+
+  it("shows the open profile question count on the Profile item, and nothing when there are none", async () => {
+    const mount = (open: number) => {
+      vi.stubGlobal("fetch", mockFetch({ "GET /v1/ideas": IDEAS, "GET /v1/profile/questions": { questions: [], open } }));
+      return render(
+        <ToastProvider>
+          <MemoryRouter initialEntries={["/"]}>
+            <AppRoutes />
+          </MemoryRouter>
+        </ToastProvider>,
+      );
+    };
+    const first = mount(3);
+    expect(await screen.findByRole("link", { name: "Profile 3 questions need your input" })).toBeInTheDocument();
+    first.unmount();
+    clearQueryCache();
+    mount(0);
+    await screen.findByRole("heading", { name: "Workspace" });
+    expect(screen.getByRole("link", { name: "Profile" })).toBeInTheDocument();
   });
 
   it("groups the sidebar into due diligence and build", async () => {
