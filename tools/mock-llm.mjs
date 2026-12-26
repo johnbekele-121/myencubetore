@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // Dependency-free OpenAI-compatible mock model server for `smoke-local.mjs --settings` and the web e2e flow.
 // Deterministic, keyed by what the request asks (tool names, system prompt): every analyst persona gets one valid
-// propose_patch (finding + max score adjustment on the dimensions it owns), the customer persona also asks one
-// founder question, and the one-shot calls (answer evaluation, prototype, build plan, profile extraction, chat
+// propose_patch (finding with an explicit id + a scoring-model-2 setScore on each dimension it owns), the customer
+// persona also asks one founder question, the committee runs engine_score assess first, and the one-shot calls (answer evaluation, prototype, build plan, profile extraction, chat
 // router, navigator, chat reply) get fixed valid output. Requires `Authorization: Bearer <apiKey>`. Records auth header NAMES only.
 import http from "node:http";
 import { fileURLToPath } from "node:url";
@@ -17,12 +17,22 @@ const finding = (persona, dimension, id) => ({
     grounding: { kind: "estimate", method: "mock model" },
   },
 });
-// Dimensions each persona owns (dimensions.yaml). Every owner gets one finding and the largest allowed score
-// adjustment (+2 on the neutral prior 5.0 = 7.0), so the overall clears the 6.5 gate deterministically.
+// Dimensions each persona owns (dimensions.yaml). Every owner files one finding with the explicit id
+// f-<persona>-<dimension> and one setScore in the scoring-model-2 form (integer, rationale of at least 20 characters,
+// evidenceIds, wouldChange). Keep in step with offline_score / offline_scripts in services/agents/.../fakes.py.
+// The evidence is an estimate, so the engine reads every dimension as low confidence: under scoringModel 2 the
+// verdict is needs-evidence, never go. On a legacy report (no scoringModel) the overall of 7 clears the 6.5 gate.
 const OWNS = {
   market: ["market"], customer: ["problem", "customer"], intel: ["competition"], compliance: ["regulatory"],
   tech: ["feasibility"], bizdev: ["gtm"], cfo: ["economics"], founder: ["founder"],
 };
+const MOCK_SCORE = 7;
+const setScore = (dimension, evidenceId) => ({
+  op: "setScore", dimension, score: MOCK_SCORE,
+  rationale: `Synthetic mock rationale: the ${dimension} band criteria are met here.`,
+  evidenceIds: [evidenceId],
+  wouldChange: `A cited source on ${dimension} would raise confidence in this example.`,
+});
 const PATCHES = {
   intake: {
     reason: "mock intake",
@@ -36,7 +46,7 @@ const PATCHES = {
     reason: `mock ${persona}`,
     ops: dims.flatMap((d) => [
       finding(persona, d, `f-${persona}-${d}`),
-      { op: "adjustScore", dimension: d, delta: 2, evidence: "mock model" },
+      setScore(d, `f-${persona}-${d}`),
     ]),
   }])),
   // The investment committee files its verdict as a finding; a verdict persona that files nothing counts as failed.
@@ -57,6 +67,7 @@ export const MOCK_QUESTION = {
   question: "Which buyers have you spoken to about assumption A1, and what did they say?",
   why: "Assumption A1 has the weakest evidence in the report.",
   dimension: "customer",
+  dimensionKey: "customer", // customer owns problem and customer, so it must name one
   rubric: [
     "Names a concrete buyer segment",
     "Reports what they said, not what the founder hopes",
@@ -197,6 +208,7 @@ function decide(body) {
   const persona = personaOf(body);
   if (persona && sys.includes("## Chat mode")) return { text: `Mock ${persona} reply: here is a short answer from this persona.` };
   if (persona) {
+    if (persona === "ic" && tools.includes("engine_score") && !called(msgs, "engine_score")) return { call: { name: "engine_score", args: { op: "assess" } } };
     if (ASKS[persona] && tools.includes("ask_founder") && !called(msgs, "ask_founder")) return { call: { name: "ask_founder", args: ASKS[persona] } };
     if (PATCHES[persona] && tools.includes("propose_patch") && !called(msgs, "propose_patch")) return { call: { name: "propose_patch", args: PATCHES[persona] } };
     return { text: `${persona} summary: mock run complete.` };
