@@ -571,3 +571,162 @@ def test_no_founder_text_in_logs(caplog):
     with caplog.at_level(logging.DEBUG), client(fake=True) as c:
         c.post("/internal/ideas/intake", json=BODY, headers=AUTH)
     assert "SECRETRAW" not in caplog.text and "Cargo" not in caplog.text
+
+
+# ---------- follow-up: asked once, per-turn limit, non-answer options, field definitions ----------
+SC = {"market": "PL", "funding": "vc"}
+
+
+def _ex(i: int, field: str, selected=None, txt=None, options=("Alpha", "Beta")) -> dict:
+    opts = [{"value": f"o{n + 1}", "label": o} for n, o in enumerate(options)]
+    if field not in ("problem", "customer", "payer"):
+        opts.append({"value": "unknown", "label": "I don't know yet"})
+    answer = {
+        "questionId": f"q{i}",
+        **({"selected": selected} if selected else {}),
+        **({"text": txt} if txt else {}),
+    }
+    return {
+        "question": {
+            "id": f"q{i}",
+            "field": field,
+            "text": f"About {field}?",
+            "kind": "single",
+            "options": opts,
+            "allowOther": True,
+        },
+        "answer": answer,
+    }
+
+
+async def test_answered_field_is_never_asked_again_and_founder_answer_fills_it():
+    ex = [_ex(1, "traction", ["o1", "o2"], "and a waitlist")]
+    reply = ask_reply(questions=[q("traction"), q("stage")])
+    r = await run_turn(request(exchanges=ex, scenario=SC, brief={"problem": "p x"}), stub(reply))
+    assert [x.field for x in r.questions] == ["stage"]
+    assert r.brief.traction == "Alpha; Beta; and a waitlist"
+
+
+async def test_model_sentence_preferred_over_founder_answer_when_supplied():
+    ex = [_ex(1, "traction", ["o1"])]
+    reply = ask_reply(
+        brief={"traction": "Ten courier agencies joined the waitlist."}, questions=[q("traction")]
+    )
+    r = await run_turn(request(exchanges=ex, scenario=SC), stub(reply))
+    assert r.brief.traction == "Ten courier agencies joined the waitlist."
+    assert all(x.field != "traction" for x in r.questions)
+
+
+async def test_founder_answer_clipped_and_later_exchange_wins():
+    ex = [_ex(1, "stage", ["o1"]), _ex(2, "stage", ["o2"]), _ex(3, "solution", txt="y" * 600)]
+    r = await run_turn(request(exchanges=ex, scenario=SC), stub(ask_reply()))
+    assert r.brief.stage == "Beta" and len(r.brief.solution) == 400
+
+
+async def test_optional_unknown_then_real_answer_uses_the_answer():
+    ex = [_ex(1, "stage", ["unknown"]), _ex(2, "stage", ["o1"])]
+    r = await run_turn(request(exchanges=ex, scenario=SC), stub(ask_reply()))
+    assert r.brief.stage == "Alpha"
+    ex = [_ex(1, "stage", ["o1"]), _ex(2, "stage", ["unknown"])]
+    r = await run_turn(request(exchanges=ex, scenario=SC), stub(ask_reply()))
+    assert r.brief.stage == "unknown"
+
+
+async def test_required_unknown_only_gets_fallback_once_then_text_verbatim():
+    ex = [_ex(1, "payer", ["unknown"])]
+    reply = ask_reply(questions=[q("payer"), q("customer")])
+    r = await run_turn(request(exchanges=ex, scenario=SC), stub(reply))
+    assert [x.field for x in r.questions] == ["payer", "customer"]
+    assert r.questions[0].kind == "text" and r.questions[0].text == "Who pays for it?"
+    assert r.questions[0].id == "q2" and "payer" in r.missing
+    fb = {"question": r.questions[0].dump(), "answer": {"questionId": "q2", "text": "Courier agencies pay."}}
+    r2 = await run_turn(request(exchanges=[*ex, fb], scenario=SC), stub(ask_reply()))
+    assert r2.brief.payer == "Courier agencies pay." and "payer" not in r2.missing
+
+
+@pytest.mark.parametrize(("done", "limit"), [(5, 3), (6, 2), (7, 1)])
+async def test_model_questions_limited_by_remaining_budget(done, limit):
+    ex = [_ex(i + 1, "idea", txt="more words here") for i in range(done)]
+    for e in ex:
+        e["question"]["field"] = "idea"
+    reply = ask_reply(questions=[q("customer"), q("payer"), q("stage"), q("traction")])
+    r = await run_turn(request(exchanges=ex, scenario=SC, brief={"problem": "p x"}), stub(reply))
+    assert len(r.questions) == limit
+    assert r.questions[0].id == f"q{done + 1}"
+
+
+async def test_fixed_questions_may_go_past_the_cap_but_model_ones_do_not():
+    ex = [_ex(i + 1, "idea", txt="more words here") for i in range(7)]
+    for e in ex:
+        e["question"]["field"] = "idea"
+    r = await run_turn(request(exchanges=ex), stub(ask_reply(questions=[q("problem"), q("customer")])))
+    assert [x.field for x in r.questions] == ["market", "funding", "problem"]
+
+
+@pytest.mark.parametrize(
+    "label",
+    [
+        "Not sure",
+        "not sure yet",
+        "Unsure",
+        "Not decided yet",
+        "Not yet clear",
+        "I don't know",
+        "Don't know yet",
+        "do not know",
+        "Unknown",
+        "None of the above",
+        "Other",
+        "OTHER.",
+    ],
+)
+async def test_non_answer_options_are_dropped(label):
+    reply = ask_reply(
+        questions=[
+            {
+                **q("stage", options=("Idea", "Pilot", "Live")),
+                "options": [{"label": o} for o in ("Idea", label, "Pilot")],
+            }
+        ]
+    )
+    r = await run_turn(
+        request(exchanges=[], scenario=SC, brief={"problem": "p x", "customer": "c x", "payer": "pay x"}),
+        stub(reply),
+    )
+    st = r.questions[0]
+    assert [o.label for o in st.options] == ["Idea", "Pilot", "I don't know yet"]
+
+
+async def test_option_filter_falls_through_to_text_under_two_options():
+    reply = ask_reply(
+        questions=[
+            {**q("stage"), "options": [{"label": "Idea"}, {"label": "Not sure yet"}, {"label": "Unsure"}]}
+        ]
+    )
+    r = await run_turn(
+        request(scenario=SC, brief={"problem": "p x", "customer": "c x", "payer": "pay x"}), stub(reply)
+    )
+    assert r.questions[0].kind == "text" and r.questions[0].options == []
+    keep = ask_reply(
+        questions=[{**q("stage"), "options": [{"label": "Other markets expansion"}, {"label": "Idea"}]}]
+    )
+    r = await run_turn(
+        request(scenario=SC, brief={"problem": "p x", "customer": "c x", "payer": "pay x"}), stub(keep)
+    )
+    assert r.questions[0].options[0].label == "Other markets expansion"
+
+
+def test_system_prompt_has_field_definitions_and_rules():
+    s = idea_intake._SYSTEM
+    for needle in (
+        "problem: the pain being solved",
+        "payer: who pays for it",
+        "stage: how far along",
+        "traction: evidence of demand",
+        "differentiation: why it wins",
+        "whyNow: what has changed",
+        "already states a field, fill it and do not ask about it",
+        "the app adds those itself",
+    ):
+        assert needle in s.replace("\\\n", "")
+    assert s.splitlines()[0] == "You run the guided intake of a founder's startup idea for myencubetore."
