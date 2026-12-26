@@ -137,13 +137,45 @@ describe("decision block", () => {
     // the open question of that dimension is one click away; answered ones are not offered
     expect(within(problem).getByRole("link", { name: "Answer 1 open question about Problem severity" })).toHaveAttribute("href", `/ideas/${FIXTURE_IDEA_ID}/qa?question=q-1`);
     expect(within(items[a.missingEvidence.indexOf("economics")]!).getByRole("link", { name: /Answer 1 open question about Unit economics/ })).toBeInTheDocument();
-    // a dimension without open questions only offers its findings
+    // a dimension without a mapped open question still links to Q&A while the idea has open questions
     const customer = items[a.missingEvidence.indexOf("customer")]!;
-    expect(within(customer).queryByRole("link")).toBeNull();
+    expect(within(customer).getByRole("link", { name: "Open the Q&A screen" })).toHaveAttribute("href", `/ideas/${FIXTURE_IDEA_ID}/qa`);
     expect(approve()).toBeDisabled();
     expect(approve()).toHaveAttribute("title", expect.stringMatching(/Add the evidence/));
     await userEvent.setup().click(within(customer).getByRole("button", { name: "Show findings for Customer pull" }));
     expect(document.querySelector('[data-anchor="tab:customer-pull"]')).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("needs evidence with only unmapped open questions links to the Q&A screen instead of showing text with nothing to click", async () => {
+    const stored = storedFor(SCENARIOS.needsEvidence());
+    const { dimensionKey: _k, ...legacyQ } = question({ id: "q-old", dimension: "market" });
+    setup(stored, { questions: [legacyQ as Question] });
+    await screen.findByText("Needs evidence");
+    const list = screen.getByRole("heading", { name: "Evidence needed" }).parentElement as HTMLElement;
+    const links = within(list).getAllByRole("link", { name: "Open the Q&A screen" });
+    expect(links).toHaveLength(stored.summary.assessment!.missingEvidence.length);
+    expect(links[0]).toHaveAttribute("href", `/ideas/${FIXTURE_IDEA_ID}/qa`);
+  });
+
+  it("offers no Q&A link when the idea has no open questions", async () => {
+    setup(storedFor(SCENARIOS.needsEvidence()));
+    await screen.findByText("Needs evidence");
+    expect(screen.queryByRole("link", { name: "Open the Q&A screen" })).toBeNull();
+  });
+
+  it("states why Approve is off in visible text that the button points to", async () => {
+    setup(storedFor(SCENARIOS.needsEvidence()));
+    await screen.findByText("Needs evidence");
+    const why = screen.getByTestId("approve-why");
+    expect(why).toHaveTextContent(/Approve unlocks with a Go verdict/);
+    expect(approve()).toHaveAttribute("aria-describedby", why.id);
+  });
+
+  it("shows no Approve note on a Go", async () => {
+    setup(storedFor(SCENARIOS.go()));
+    await screen.findByText("Go");
+    expect(screen.queryByTestId("approve-why")).toBeNull();
+    expect(approve()).not.toHaveAttribute("aria-describedby");
   });
 
   it("incomplete: says how many dimensions have a score", async () => {

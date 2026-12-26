@@ -12,6 +12,7 @@ export function DecisionBlock({
   assessment: a,
   label,
   openQuestions,
+  anyOpenQuestions = false,
   onOpenDimension,
 }: {
   ideaId: string;
@@ -19,6 +20,8 @@ export function DecisionBlock({
   label: LabelOf;
   /** Open questions by dimension key. */
   openQuestions: ReadonlyMap<string, Question[]>;
+  /** The idea has open questions, even if none is tied to a dimension (asked before dimensions were recorded). */
+  anyOpenQuestions?: boolean;
   onOpenDimension: (dimensionKey: string) => void;
 }) {
   const model2 = isModel2(a);
@@ -109,6 +112,8 @@ export function DecisionBlock({
                       <Link to={`${qa}?question=${encodeURIComponent(first.id)}`}>
                         {open.length === 1 ? `Answer 1 open question about ${label(key)}` : `Answer ${open.length} open questions about ${label(key)}`}
                       </Link>
+                    ) : anyOpenQuestions ? (
+                      <Link to={qa}>Open the Q&amp;A screen</Link>
                     ) : null}
                     <button type="button" className="rp-link" onClick={() => onOpenDimension(key)}>
                       {`Show findings for ${label(key)}`}

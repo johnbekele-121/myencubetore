@@ -82,7 +82,7 @@ describe("stage bar", () => {
       },
     });
     expect(await screen.findByText("Stage: Prototype")).toBeInTheDocument();
-    expect(screen.getByText("Gate: overall 72 of 65 needed")).toBeInTheDocument();
+    expect(screen.getByText("Gate: overall 72.0 of 65.0 needed")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Move to Build plan" }));
     expect(await screen.findByText("Stage: Build plan")).toBeInTheDocument();
     expect(f.calls.find((c) => c.method === "POST")?.body).toEqual({ to: "plan" });
@@ -109,7 +109,15 @@ describe("stage bar", () => {
       [`GET ${base}/stage`]: state({}, { verdict: "incomplete", passed: false, overall: 7, assessed: 1, total: 9, reasons: ["Example reason"] }),
       [`GET ${base}/prototype`]: () => err(404, "no prototype yet"),
     });
-    expect(await screen.findByText("Gate: Incomplete, 1 of 9 dimensions assessed (provisional overall 7)")).toBeInTheDocument();
+    expect(await screen.findByText("Gate: Incomplete, 1 of 9 dimensions assessed (provisional overall 7.0)")).toBeInTheDocument();
+  });
+
+  it("formats the gate overall and threshold, never a raw float", async () => {
+    setup("prototype", {
+      [`GET ${base}/stage`]: state({}, { verdict: "conditional", passed: false, overall: 6.333333333333333, threshold: 6.5, reasons: ["Example reason"] }),
+      [`GET ${base}/prototype`]: () => err(404, "no prototype yet"),
+    });
+    expect(await screen.findByText("Gate: Conditional, overall 6.3 of 6.5 needed")).toBeInTheDocument();
   });
 
   it("shows blocking reasons and 409 reasons inline", async () => {

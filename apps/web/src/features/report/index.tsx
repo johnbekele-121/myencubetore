@@ -28,7 +28,7 @@ import { ideaTitle } from "../../lib/idea";
 import { countGrounding } from "./format";
 import { relativeTime } from "../../lib/time";
 import { fmt, indexFindings, slug } from "./parts";
-import { CONFIDENCE_LABEL, CONFIDENCE_TONE, fmtScore, INCOMPLETE_NOTE, isAssessed, VERDICT_LABEL, VERDICT_TONE, type Assessment } from "../../lib/verdict";
+import { CONFIDENCE_LABEL, CONFIDENCE_TONE, fmtScore, INCOMPLETE_NOTE, isAssessed, VERDICT_LABEL, VERDICT_TONE, type Assessment, type Verdict } from "../../lib/verdict";
 import { useAssessment } from "../../state/useAssessment";
 import { DecisionBlock } from "./Decision";
 import { isModel2 } from "./decisionText";
@@ -57,11 +57,11 @@ function openByDimension(questions: Question[] | undefined): Map<string, Questio
   return m;
 }
 
-/** Why Approve is off, in one sentence (also its tooltip). */
-function approveHint(past: boolean, stage: string | undefined, a: Assessment | undefined): string | undefined {
+/** Why Approve is off, in one sentence. Undefined only when it is on. */
+function approveHint(past: boolean, stage: string | undefined, verdict: Verdict | undefined, state: "loading" | "ready" | "unavailable"): string | undefined {
   if (past) return `Already past due diligence (stage: ${stage}).`;
-  if (!a) return undefined;
-  switch (a.verdict) {
+  if (verdict === undefined) return state === "loading" ? "Checking the verdict before Approve can be used." : undefined;
+  switch (verdict) {
     case "go":
       return undefined;
     case "incomplete":
@@ -232,7 +232,7 @@ function ReportView({ ideaId, idea, stored }: { ideaId: string; idea: Idea | und
     else if (e.key === "End") go(sections.length - 1);
   };
 
-  const why = approveHint(past, idea?.stage, assessment);
+  const why = approveHint(past, idea?.stage, verdict, asm.state);
 
   return (
     <>
@@ -253,6 +253,7 @@ function ReportView({ ideaId, idea, stored }: { ideaId: string; idea: Idea | und
               loading={approving}
               onClick={() => setConfirming(true)}
               title={why}
+              aria-describedby={!canApprove && why ? "rp-approve-why" : undefined}
               {...anchorProps("btn", "approve-prototype")}
             >
               Approve → Prototype
@@ -261,6 +262,11 @@ function ReportView({ ideaId, idea, stored }: { ideaId: string; idea: Idea | und
         }
       />
       {past && why ? <p className="rp-note">{why}</p> : null}
+      {!canApprove && why ? (
+        <p id="rp-approve-why" className="rp-note" data-testid="approve-why">
+          {why}
+        </p>
+      ) : null}
       {approveErr.map((l, i) => (
         <p key={i} className="rp-err" role="alert">
           {l}
@@ -277,7 +283,7 @@ function ReportView({ ideaId, idea, stored }: { ideaId: string; idea: Idea | und
       />
 
       {assessment ? (
-        <DecisionBlock ideaId={ideaId} assessment={assessment} label={labelOf} openQuestions={openByDim} onOpenDimension={openDimension} />
+        <DecisionBlock ideaId={ideaId} assessment={assessment} label={labelOf} openQuestions={openByDim} anyOpenQuestions={(openQuestions ?? 0) > 0} onOpenDimension={openDimension} />
       ) : asm.state === "loading" ? (
         <div className="rp-decision" aria-busy="true" aria-label="Checking the verdict">
           <Skeleton height="5rem" />
