@@ -89,6 +89,21 @@ describe("stage bar", () => {
     expect(screen.getByText("no saved build plan")).toBeInTheDocument();
   });
 
+  it.each([
+    ["go", "Go", "good"],
+    ["conditional", "Conditional", "warn"],
+    ["no-go", "No-go", "crit"],
+    ["needs-evidence", "Needs evidence", "warn"],
+    ["incomplete", "Incomplete", "warn"],
+  ] as const)("names the %s verdict in the gate status", async (verdict, label, tone) => {
+    setup("prototype", {
+      [`GET ${base}/stage`]: state({}, { verdict, passed: verdict === "go", overall: 6.1, threshold: 6.5, reasons: verdict === "go" ? [] : ["Example reason"] }),
+      [`GET ${base}/prototype`]: () => err(404, "no prototype yet"),
+    });
+    const gate = await screen.findByText(`Gate: ${label}, overall 6.1 of 6.5 needed`);
+    expect(gate.closest("[data-tone]")).toHaveAttribute("data-tone", tone);
+  });
+
   it("shows blocking reasons and 409 reasons inline", async () => {
     const user = userEvent.setup();
     setup("prototype", {

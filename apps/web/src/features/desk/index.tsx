@@ -1,15 +1,17 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { Button, ConfirmDialog, EmptyState, ErrorState, PageHeader, Skeleton, Stat, StatGroup, StatusDot } from "@mye/ui";
-import { api, type PersonaCard } from "../../api/client";
+import { api, type PersonaCard, type StoredVersion } from "../../api/client";
 import { useAnchor } from "../../anchors";
 import { keys } from "../../state/invalidate";
+import { useAssessment } from "../../state/useAssessment";
 import { useQuery } from "../../state/useQuery";
 import { trackRun } from "../../state/runWatcher";
 import { personaList, useRun, type RunState } from "../../state/runStore";
 import { formatCost, formatElapsed, formatTokens, WAVE_NAMES } from "./format";
 import { relativeTime } from "../../lib/time";
 import { PersonaPanel, PersonaRow, type ShownStatus, type ViewCard } from "./PersonaRows";
+import { ownedScores, type OwnedScore } from "./scores";
 import "./desk.css";
 
 const WAVES = [0, 1, 2, 3, 4];
@@ -41,6 +43,11 @@ function Desk({ ideaId, runId, cards }: { ideaId: string; runId: string; cards: 
   // default: the first running persona follows along; the user's explicit choice (or collapse) wins
   const selectedId = picked !== undefined ? picked : (list.find((p) => p.status === "running")?.id ?? null);
 
+  // the latest report (shared with the Report screen, refreshed when a run adds a version) for each owner's scores
+  const latest = useQuery<StoredVersion>(`report:${ideaId}:latest`, (signal) => api.reports.version(ideaId, "latest", { signal }));
+  const asm = useAssessment(latest.data?.report, latest.data?.summary);
+  const assessment = asm.state === "ready" ? asm.assessment : undefined;
+
   const known = new Set<string>(cards.map((c) => c.id));
   // personas outside the known cards; a stable string key so the memo only recomputes when the set changes
   const extraKey = list.filter((p) => !known.has(p.id)).map((p) => p.id).join("\n");
@@ -59,6 +66,12 @@ function Desk({ ideaId, runId, cards }: { ideaId: string; runId: string; cards: 
     const p = run.personas[id];
     if (p) return p.status;
     return run.order.length > 0 ? "not in run" : "queued";
+  };
+
+  // a persona that is queued or running is about to replace its scores, so the old ones are hidden until it finishes
+  const scoresOf = (id: string): OwnedScore[] => {
+    const st = statusOf(id);
+    return st === "queued" || st === "running" ? [] : ownedScores(latest.data?.report, assessment, id);
   };
 
   const active = run.phase === "running" || run.phase === "connecting";
@@ -179,6 +192,7 @@ function Desk({ ideaId, runId, cards }: { ideaId: string; runId: string; cards: 
                     selected={selectedId === c.id}
                     panelId="desk-detail"
                     onSelect={() => setPicked(selectedId === c.id ? null : c.id)}
+                    scores={scoresOf(c.id)}
                   />
                 ))}
               </ul>
@@ -187,7 +201,7 @@ function Desk({ ideaId, runId, cards }: { ideaId: string; runId: string; cards: 
         </div>
         <aside className="desk-side" aria-label="Live output">
           {selected ? (
-            <PersonaPanel card={selected} run={run.personas[selected.id]} status={statusOf(selected.id)} panelId="desk-detail" />
+            <PersonaPanel card={selected} run={run.personas[selected.id]} status={statusOf(selected.id)} panelId="desk-detail" scores={scoresOf(selected.id)} />
           ) : (
             <p className="desk-muted desk-hint">Select a persona to follow its tool calls and output as they stream in.</p>
           )}

@@ -14,6 +14,7 @@ import type {
   IdeaBrief,
   IdeaCreate,
   IdeaUpdate,
+  VersionSummary,
   IntakeAnswer,
   IntakeAnswerRequest,
   IntakeExchange,
@@ -75,15 +76,8 @@ export type Stage = "dd" | "prototype" | "plan" | "launch";
 /** The stored idea (contract). `intakeStatus` is absent until the guided intake was started. */
 export type Idea = ContractIdea;
 
-export interface VersionSummary {
-  version: number;
-  /** `<kind>:<id>`, e.g. `founder:local` or `system:pipeline`. */
-  author: string;
-  reason: string;
-  /** Engine-computed overall at this version. */
-  overall: number;
-  createdAt: string;
-}
+/** Contract type: `verdict`, `confidence` and `assessment` are absent on stored versions from before the scoring model (the browser then assesses). The list route omits `assessment`. */
+export type { VersionSummary };
 
 export interface StoredVersion {
   report: Report;

@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import type { AnswerVerdict, Question } from "@mye/contracts";
 import { Avatar, Button, EmptyState, ErrorState, Field, PageHeader, Skeleton, StatusDot, Table, Textarea, type TableColumn } from "@mye/ui";
 import { ApiError, api, type AnswerResult, type PersonaCard } from "../../api/client";
@@ -157,7 +157,9 @@ function QaView({ ideaId, questions, cards }: { ideaId: string; questions: Quest
     const order = new Map(cards.map((c, i) => [c.id as string, i]));
     return [...questions].sort((a, b) => (order.get(a.by) ?? 999) - (order.get(b.by) ?? 999) || a.by.localeCompare(b.by));
   }, [questions, cards]);
-  const [chosen, setChosen] = useState<string | null>(null);
+  // `?question=<id>` opens that question (the Report links its open questions here)
+  const [params] = useSearchParams();
+  const [chosen, setChosen] = useState<string | null>(() => params.get("question"));
   const panelRef = useRef<HTMLDivElement>(null);
   const current = sorted.find((q) => q.id === chosen) ?? sorted.find((q) => q.status === "open") ?? (sorted[0] as Question);
   const count = (s: Question["status"]) => questions.filter((q) => q.status === s).length;

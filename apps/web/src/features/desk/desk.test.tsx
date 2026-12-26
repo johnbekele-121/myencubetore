@@ -5,8 +5,15 @@ import type { RunEvent } from "@mye/contracts";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { FIXTURE_IDEA_ID, FIXTURE_RUN_ID, makePersonaCards, makeRunEvents, makeRunStatus } from "../../test/fixtures";
 import { mockFetch, sseResponse } from "../../test/mockFetch";
+import { SCENARIOS, scoredReport, storedFor } from "../../test/scoring";
 import { useQuery } from "../../state/useQuery";
 import Desk from "./index";
+
+// The browser engine loader needs a real browser; only used when a summary has no assessment.
+vi.mock("../../lib/engine", async () => {
+  const { assess } = await import("@mye/engine");
+  return { assessReport: async (r: Parameters<typeof assess>[0]) => assess(r) };
+});
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -154,5 +161,67 @@ describe("desk", () => {
     setup({ "GET /v1/runs": [] }, `/ideas/${FIXTURE_IDEA_ID}/desk`);
     expect(await screen.findByText("No run yet")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Go to Workspace" })).toHaveAttribute("href", "/");
+  });
+
+  describe("scores of an owner persona", () => {
+    const latest = `GET /v1/reports/${FIXTURE_IDEA_ID}/versions/latest`;
+    const stored = () =>
+      storedFor(
+        scoredReport(
+          { market: { score: 8, sources: 3, rationale: "Example rationale: dense city, many couriers.", wouldChange: "Example change: new bike lane rules." }, customer: { score: 5, sources: 1 } },
+          { fallback: { score: 7, sources: 3 } },
+        ),
+      );
+
+    it("shows its dimension, score, confidence and rationale once the report has them", async () => {
+      const s = stored();
+      setup({ [eventsPath]: () => sseResponse(makeRunEvents()), [latest]: s });
+      await waitFor(() => expect(within(card("market")).getByText("Market size")).toBeInTheDocument());
+      const row = card("market");
+      expect(within(row).getByText("8")).toBeInTheDocument();
+      expect(within(row).getByText("High confidence")).toBeInTheDocument();
+      expect(within(row).getByText("Example rationale: dense city, many couriers.")).toBeInTheDocument();
+      // two owned dimensions for one persona, each with its own confidence from the assessment
+      const customer = card("customer");
+      expect(within(customer).getByText("Problem severity")).toBeInTheDocument();
+      expect(within(customer).getByText("Customer pull")).toBeInTheDocument();
+      expect(within(customer).getByText("High confidence")).toBeInTheDocument(); // problem severity: three sources
+      expect(within(customer).getByText("Medium confidence")).toBeInTheDocument(); // customer pull: one source
+      // a persona that owns nothing shows no score block
+      expect(within(card("ic")).queryByLabelText(/scores/)).toBeNull();
+    });
+
+    it("shows the full rationale and 'what would change this' in the persona panel", async () => {
+      const user = userEvent.setup();
+      setup({ [eventsPath]: () => sseResponse(makeRunEvents()), [latest]: stored() });
+      await waitFor(() => expect(within(card("market")).getByText("Market size")).toBeInTheDocument());
+      await user.click(within(card("market")).getByRole("button"));
+      const panel = await screen.findByRole("region", { name: "Market Analyst live output" });
+      expect(within(panel).getByRole("heading", { name: "Scores" })).toBeInTheDocument();
+      expect(within(panel).getByText("Example change: new bike lane rules.")).toBeInTheDocument();
+    });
+
+    it("hides the previous scores while that persona is queued or running again", async () => {
+      setup({ [eventsPath]: () => openSse(makeRunEvents().slice(0, 2)), [latest]: stored() });
+      await waitFor(() => expect(within(card("market")).getByText("Running")).toBeInTheDocument());
+      expect(within(card("market")).queryByText("Market size")).toBeNull();
+      expect(within(card("compliance")).getByText("Queued")).toBeInTheDocument();
+      expect(within(card("compliance")).queryByText("Regulatory risk")).toBeNull(); // queued: about to be replaced
+      // a persona that is not part of this run keeps its scores from the last report
+      await waitFor(() => expect(within(card("customer")).getByText("Problem severity")).toBeInTheDocument());
+    });
+
+    it("shows nothing for a dimension that has no score yet, and survives a missing report", async () => {
+      setup({ [eventsPath]: () => sseResponse(makeRunEvents()), [latest]: storedFor(SCENARIOS.incomplete()) });
+      await waitFor(() => expect(within(card("market")).getByText("Done")).toBeInTheDocument());
+      await waitFor(() => expect(within(card("market")).getByText("Market size")).toBeInTheDocument());
+      expect(within(card("compliance")).queryByText("Regulatory risk")).toBeNull(); // not assessed
+    });
+
+    it("shows no scores when there is no report yet", async () => {
+      setup({ [eventsPath]: () => sseResponse(makeRunEvents()) }); // the latest-report route is a 404
+      await waitFor(() => expect(within(card("market")).getByText("Done")).toBeInTheDocument());
+      expect(within(card("market")).queryByLabelText(/scores/)).toBeNull();
+    });
   });
 });

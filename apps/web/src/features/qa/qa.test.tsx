@@ -46,11 +46,11 @@ const makeVerdict = (over: Partial<AnswerVerdict> = {}): AnswerVerdict => ({
 
 const list = (questions: Question[]) => ({ ideaId: FIXTURE_IDEA_ID, questions });
 
-function setup(routes: Record<string, object | (() => unknown)>, extra?: React.ReactNode) {
+function setup(routes: Record<string, object | (() => unknown)>, extra?: React.ReactNode, search = "") {
   const f = mockFetch({ [`GET /v1/personas`]: makePersonaCards(), ...routes } as never);
   fetchRef.current = f;
   render(
-    <MemoryRouter initialEntries={[`/ideas/${FIXTURE_IDEA_ID}/qa`]}>
+    <MemoryRouter initialEntries={[`/ideas/${FIXTURE_IDEA_ID}/qa${search}`]}>
       {extra}
       <Routes>
         <Route path="ideas/:ideaId/qa" element={<QaPage />} />
@@ -227,5 +227,19 @@ describe("Q&A", () => {
     const anchors = [...document.querySelectorAll("[data-anchor]")].map((e) => e.getAttribute("data-anchor") as string);
     expect(anchors).toEqual(expect.arrayContaining(["qa:run-1_q_0", "qa-input:run-1_q_0", "qa-submit:run-1_q_0"]));
     for (const a of anchors) expect(a).toMatch(ANCHOR_RE);
+  });
+
+  it("opens the question named by ?question= (the Report links its open questions here)", async () => {
+    setup(
+      { [`GET ${base}/questions`]: list([makeQuestion(), makeQuestion({ id: "q-2", question: "Example second question: how many couriers?" })]) },
+      undefined,
+      "?question=q-2",
+    );
+    expect(await screen.findByRole("heading", { level: 2, name: "Example second question: how many couriers?" })).toBeInTheDocument();
+  });
+
+  it("ignores an unknown ?question= and opens the first open question", async () => {
+    setup({ [`GET ${base}/questions`]: list([makeQuestion()]) }, undefined, "?question=nope");
+    expect(await screen.findByRole("heading", { level: 2, name: "Example question: who pays first?" })).toBeInTheDocument();
   });
 });

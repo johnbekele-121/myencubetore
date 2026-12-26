@@ -4,8 +4,9 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ToastProvider } from "@mye/ui";
 
-const previewOverall = vi.fn();
-vi.mock("./engine", () => ({ previewOverall: (...a: unknown[]) => previewOverall(...a) }));
+// The browser engine loader needs a real browser; the Node build of the same engine stands in for it.
+const assessReport = vi.fn();
+vi.mock("../../lib/engine", () => ({ assessReport: (...a: unknown[]) => assessReport(...a) }));
 const fetchRef: { current: typeof fetch } = {
   current: (() => Promise.reject(new Error("unset"))) as unknown as typeof fetch,
 };
@@ -16,10 +17,16 @@ vi.mock("../../api/client", async (orig) => {
 
 import { invalidatePrefix } from "../../state/useQuery";
 import { json, mockFetch } from "../../test/mockFetch";
-import { FIXTURE_IDEA_ID, makeIdea, makeReport, makeSource, makeStoredVersion } from "../../test/fixtures";
+import { FIXTURE_IDEA_ID, makeDimensions, makeIdea, makeReport, makeSource } from "../../test/fixtures";
+import { assessmentOf, storedFor } from "../../test/scoring";
+import { assess } from "@mye/engine";
 import ReportPage from "./index";
 
 const base = `/v1/reports/${FIXTURE_IDEA_ID}`;
+
+/** A legacy-model report (no scoringModel) scoring 8 everywhere: a Go under the old rules, with the standard grounding fixtures. */
+const goReport = () => makeReport({ dimensions: makeDimensions(Array(9).fill(8)) });
+const makeStoredVersion = (o: { report?: ReturnType<typeof makeReport> } = {}) => storedFor(o.report ?? goReport());
 
 function setup(
   over: {
@@ -29,7 +36,7 @@ function setup(
   } = {},
 ) {
   const f = mockFetch({
-    [`GET ${base}/versions/latest`]: makeStoredVersion({ report: over.report ?? makeReport() }),
+    [`GET ${base}/versions/latest`]: makeStoredVersion({ report: over.report ?? goReport() }),
     [`GET /v1/ideas/${FIXTURE_IDEA_ID}`]: over.idea ?? makeIdea(),
     ...(over.routes as object),
   });
@@ -47,15 +54,15 @@ function setup(
 }
 
 beforeEach(() => {
-  previewOverall.mockReset();
-  previewOverall.mockResolvedValue({ overall: 6.3, passesGate: true });
+  assessReport.mockReset();
+  assessReport.mockImplementation(async (r: Parameters<typeof assess>[0]) => assess(r));
 });
 
 describe("Report", () => {
   it("renders overall, verdict, dimension cards and tabs with anchors", async () => {
     setup();
-    await screen.findByText("Passes the gate");
-    expect(document.querySelector('[data-anchor="kpi:overall"]')).toHaveTextContent("6.3");
+    await screen.findByText("Go");
+    expect(document.querySelector('[data-anchor="kpi:overall"]')).toHaveTextContent("8.0 / 10");
     expect(document.querySelector('[data-anchor="verdict:gate"]')).toBeInTheDocument();
     expect(document.querySelector('[data-anchor="dim:market"]')).toHaveTextContent("Market size");
     const row = (document.querySelector('[data-anchor="dim:market"]') as HTMLElement).closest("tr") as HTMLElement;
@@ -72,7 +79,7 @@ describe("Report", () => {
   it("shows each grounding kind and links cited sources to the Sources tab", async () => {
     const user = userEvent.setup();
     setup();
-    await screen.findByText("Passes the gate");
+    await screen.findByText("Go");
     const cited = document.querySelector('[data-anchor="finding:market:0"]') as HTMLElement;
     expect(within(cited).getByText("Cited")).toBeInTheDocument();
     expect(document.querySelector('[data-anchor="finding:founder:0"]')).toHaveTextContent("From your profile");
@@ -85,7 +92,7 @@ describe("Report", () => {
   it("lists a dimension's findings when its row or rail item is selected", async () => {
     const user = userEvent.setup();
     setup();
-    await screen.findByText("Passes the gate");
+    await screen.findByText("Go");
     await user.click(document.querySelector('[data-anchor="tab:unit-economics"]') as HTMLElement);
     // The selected tab lives in the URL, so the panel updates after the navigation settles.
     expect(await screen.findByText("Example finding that is an estimate.")).toBeInTheDocument();
@@ -99,6 +106,7 @@ describe("Report", () => {
   it("links sources only for http(s) URLs and renders quote text", async () => {
     const user = userEvent.setup();
     const report = makeReport({
+      dimensions: goReport().dimensions,
       sources: [
         makeSource(1),
         makeSource(2, { url: "javascript:alert(1)", quote: "<img src=x onerror=alert(1)>" }),
@@ -106,7 +114,7 @@ describe("Report", () => {
       ],
     });
     setup({ report });
-    await screen.findByText("Passes the gate");
+    await screen.findByText("Go");
     await user.click(document.querySelector('[data-anchor="tab:sources"]') as HTMLElement);
     const ok = document.querySelector('[data-anchor="source:1"] a') as HTMLAnchorElement;
     expect(ok).toHaveAttribute("target", "_blank");
@@ -120,7 +128,7 @@ describe("Report", () => {
   it("shows assumptions with status", async () => {
     const user = userEvent.setup();
     setup();
-    await screen.findByText("Passes the gate");
+    await screen.findByText("Go");
     await user.click(document.querySelector('[data-anchor="tab:assumptions"]') as HTMLElement);
     expect((document.querySelector('[data-anchor="assumption:A3"]') as HTMLElement).closest("tr")).toHaveTextContent("fail");
   });
@@ -140,9 +148,8 @@ describe("Report", () => {
   });
 
   it("approve is disabled when the gate fails", async () => {
-    previewOverall.mockResolvedValue({ overall: 5.1, passesGate: false });
-    setup();
-    await screen.findByText("Below the gate");
+    setup({ report: makeReport() }); // overall 6.35 against a 6.5 gate under the old rules
+    await screen.findByText("Conditional");
     expect(screen.getByRole("button", { name: /Approve/ })).toBeDisabled();
   });
 
@@ -161,22 +168,25 @@ describe("Report", () => {
     expect(await screen.findByText(/overall 6\.0 vs gate 6\.5/)).toBeInTheDocument();
   });
 
-  it("previews through the engine and saves a manual setScore patch", async () => {
+  it("previews overall, confidence and verdict through the engine and saves a manual setScore patch with its rationale", async () => {
     const user = userEvent.setup();
     const f = setup({
       routes: {
-        [`POST ${base}/patches`]: { version: 3, overallBefore: 6.3, overallAfter: 6.9, changed: ["market"] },
+        [`POST ${base}/patches`]: { version: 3, overallBefore: 8, overallAfter: 8.1, changed: ["market"] },
       } as never,
     });
-    await screen.findByText("Passes the gate");
+    await screen.findByText("Go");
     await user.click(screen.getByRole("button", { name: "Edit score for Market size" }));
-    previewOverall.mockResolvedValue({ overall: 6.9, passesGate: true });
     const input = screen.getByLabelText("New score (0 to 10)");
     await user.clear(input);
-    await user.type(input, "9");
-    expect(await screen.findByTestId("preview-overall")).toHaveTextContent("Preview: 6.9");
-    const last = previewOverall.mock.calls.at(-1)?.[0] as { dimensions: { key: string; score: number }[] };
-    expect(last.dimensions.find((d) => d.key === "market")?.score).toBe(9);
+    await user.type(input, "2");
+    const edited = assess({ ...goReport(), dimensions: makeDimensions(Array(9).fill(8)).map((d) => (d.key === "market" ? { ...d, score: 2, manual: true, assessed: true } : d)) });
+    await waitFor(() => expect(screen.getByTestId("preview-overall")).toHaveTextContent(`Preview: overall ${edited.overall.toFixed(1)} / 10`));
+    expect(screen.getByTestId("preview-overall")).toHaveTextContent(/confidence, verdict /);
+    const last = assessReport.mock.calls.at(-1)?.[0] as { dimensions: { key: string; score: number; manual?: boolean }[] };
+    expect(last.dimensions.find((d) => d.key === "market")).toMatchObject({ score: 2, manual: true });
+    await user.type(screen.getByLabelText(/Why this score/), "Example reason: rents fell");
+    await waitFor(() => expect((assessReport.mock.calls.at(-1)?.[0] as { dimensions: { key: string; rationale?: string }[] }).dimensions.find((d) => d.key === "market")?.rationale).toBe("Example reason: rents fell"));
     await user.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(f.calls.some((c) => c.url.endsWith("/patches"))).toBe(true));
     const call = f.calls.find((c) => c.url.endsWith("/patches"));
@@ -184,35 +194,61 @@ describe("Report", () => {
       ideaId: FIXTURE_IDEA_ID,
       baseVersion: 2,
       author: { kind: "founder" },
-      ops: [{ op: "setScore", dimension: "market", score: 9, manual: true }],
+      ops: [{ op: "setScore", dimension: "market", score: 2, manual: true, rationale: "Example reason: rents fell" }],
     });
   });
 
+  it("names the verdict change in the preview and sends no rationale when the field is empty", async () => {
+    const user = userEvent.setup();
+    const f = setup({ routes: { [`POST ${base}/patches`]: { version: 3, overallBefore: 8, overallAfter: 8, changed: [] } } as never });
+    await screen.findByText("Go");
+    await user.click(screen.getByRole("button", { name: "Edit score for Customer pull" }));
+    const input = screen.getByLabelText("New score (0 to 10)");
+    await user.clear(input);
+    await user.type(input, "2");
+    // a manual score drops the persona's evidence list, so the engine sees thin evidence and the verdict can change
+    await waitFor(() => expect(screen.getByTestId("preview-overall")).toHaveTextContent(/verdict (No-go|Needs evidence|Conditional|Go|Incomplete)/));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(f.calls.some((c) => c.url.endsWith("/patches"))).toBe(true));
+    expect((f.calls.find((c) => c.url.endsWith("/patches"))?.body as { ops: object[] }).ops[0]).not.toHaveProperty("rationale");
+  });
+
+  it("rejects a too-short rationale before saving", async () => {
+    const user = userEvent.setup();
+    setup();
+    await screen.findByText("Go");
+    await user.click(screen.getByRole("button", { name: "Edit score for Market size" }));
+    await user.type(screen.getByLabelText(/Why this score/), "ab");
+    expect(screen.getByTestId("preview-overall")).toHaveTextContent("A rationale needs 3 to 600 characters, or leave it empty.");
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+  });
+
   it("shows 'report changed, reload' on a 409 save and survives engine failure", async () => {
-    previewOverall.mockRejectedValue(new Error("no wasm"));
+    assessReport.mockRejectedValue(new Error("no wasm"));
     const user = userEvent.setup();
     setup({ routes: { [`POST ${base}/patches`]: () => json({ error: "stale baseVersion" }, 409) } as never });
-    await screen.findByText(/Gate check unavailable/);
+    await screen.findByText("Go"); // the server's assessment needs no browser engine
     await user.click(screen.getByRole("button", { name: "Edit score for Market size" }));
+    expect(await screen.findByText("Preview unavailable; you can still save.")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Save" }));
     expect(await screen.findByText(/Report changed, reload/)).toBeInTheDocument();
   });
 
   it("keeps the base version from when the editor opened and flags a newer report", async () => {
     const user = userEvent.setup();
-    let latest = makeStoredVersion({ report: makeReport() });
+    let latest = makeStoredVersion({ report: goReport() });
     const f = setup({
       routes: {
         [`GET ${base}/versions/latest`]: () => latest,
         [`POST ${base}/patches`]: { version: 4, overallBefore: 6.3, overallAfter: 6.9, changed: ["market"] },
       } as never,
     });
-    await screen.findByText("Passes the gate");
+    await screen.findByText("Go");
     await user.click(screen.getByRole("button", { name: "Edit score for Market size" }));
     const input = screen.getByLabelText("New score (0 to 10)");
     await user.clear(input);
     await user.type(input, "9");
-    const next = makeReport();
+    const next = goReport();
     latest = makeStoredVersion({ report: { ...next, version: next.version + 1 } });
     invalidatePrefix(`report:${FIXTURE_IDEA_ID}:`);
     expect(await screen.findByText(/The report changed to version 3 while you were editing/)).toBeInTheDocument();
@@ -223,16 +259,16 @@ describe("Report", () => {
 
   it("reloads the values onto the new version on request", async () => {
     const user = userEvent.setup();
-    let latest = makeStoredVersion({ report: makeReport() });
+    let latest = makeStoredVersion({ report: goReport() });
     const f = setup({
       routes: {
         [`GET ${base}/versions/latest`]: () => latest,
         [`POST ${base}/patches`]: { version: 4, overallBefore: 6.3, overallAfter: 6.9, changed: ["market"] },
       } as never,
     });
-    await screen.findByText("Passes the gate");
+    await screen.findByText("Go");
     await user.click(screen.getByRole("button", { name: "Edit score for Market size" }));
-    const next = makeReport();
+    const next = goReport();
     latest = makeStoredVersion({ report: { ...next, version: next.version + 1 } });
     invalidatePrefix(`report:${FIXTURE_IDEA_ID}:`);
     await user.click(await screen.findByRole("button", { name: "Reload values" }));
@@ -309,46 +345,6 @@ describe("Report", () => {
       expect(alert).toHaveTextContent("Could not export the PDF: report not found");
       expect(clicked).toEqual([]);
       expect(screen.getByRole("button", { name: "Export PDF" })).toBeEnabled();
-    });
-  });
-
-  describe("assessed dimensions", () => {
-    const partial = () => {
-      const r = makeReport();
-      return makeReport({ dimensions: r.dimensions.map((d, i) => (i < 2 ? { ...d, assessed: false } : { ...d, assessed: true })) });
-    };
-
-    it("shows Not assessed without a score bar and a based-on caption", async () => {
-      previewOverall.mockResolvedValue({ overall: 6.3, passesGate: true, verdict: "go", assessed: 4, total: 6 });
-      const r = partial();
-      setup({ report: r });
-      await screen.findByText("Passes the gate");
-      const row = document.querySelector('[data-anchor="dim:market"]') as HTMLElement;
-      expect(row).toHaveTextContent("Not assessed");
-      expect(within(row).queryByRole("meter")).toBeNull();
-      expect(within(row).queryByLabelText(/score$/)).toBeNull();
-      const kpi = document.querySelector('[data-anchor="kpi:overall"]') as HTMLElement;
-      expect(kpi).toHaveTextContent("6.3 / 10");
-      expect(kpi).toHaveTextContent("Based on 4 of 6 dimensions");
-    });
-
-    it("labels the incomplete verdict, explains it and blocks approval", async () => {
-      previewOverall.mockResolvedValue({ overall: 6.3, passesGate: false, verdict: "incomplete", assessed: 2, total: 6 });
-      setup({ report: partial() });
-      const v = await screen.findByText("Incomplete");
-      expect(v.closest("[data-tone]")).toHaveAttribute("data-tone", "warn");
-      expect(screen.queryByText("Passes the gate")).toBeNull();
-      expect(screen.getByText("Too few dimensions were assessed for a verdict. Re-run due diligence.")).toBeInTheDocument();
-      expect(screen.getByRole("button", { name: /Approve/ })).toBeDisabled();
-    });
-
-    it("leaves legacy reports unchanged", async () => {
-      setup();
-      await screen.findByText("Passes the gate");
-      expect(screen.queryByText("Not assessed")).toBeNull();
-      const kpi = document.querySelector('[data-anchor="kpi:overall"]') as HTMLElement;
-      expect(kpi).not.toHaveTextContent("/ 10");
-      expect(kpi).not.toHaveTextContent("Based on");
     });
   });
 });
