@@ -1,6 +1,6 @@
 // Plain-language sentences for the decision block. Every number comes from the assessment; this only words it.
 import type { Assessment, AssessmentReason } from "@mye/contracts";
-import { CONFIDENCE_LABEL, fmtScore, lensText, VERDICT_LABEL } from "../../lib/verdict";
+import { CONFIDENCE_LABEL, coverageText, fmtScore, lensText, provisionalText, VERDICT_LABEL } from "../../lib/verdict";
 import { fmt } from "./parts";
 
 export type LabelOf = (dimensionKey: string) => string;
@@ -38,6 +38,7 @@ export function reasonText(r: AssessmentReason, a: Assessment, label: LabelOf): 
 
 /** The one sentence a screen reader gets for the whole decision block. */
 export function decisionSummary(a: Assessment): string {
+  if (a.verdict === "incomplete") return `${VERDICT_LABEL.incomplete}. ${coverageText(a.assessed, a.total)}. ${provisionalText(fmt(a.overall), a.assessed, false)}.`;
   const parts = [
     `${VERDICT_LABEL[a.verdict]}.`,
     `Overall ${fmt(a.overall)} out of 10, ${CONFIDENCE_LABEL[a.confidence].toLowerCase()} confidence.`,

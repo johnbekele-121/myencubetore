@@ -4,7 +4,7 @@ import type { Stage, StageState } from "@mye/contracts";
 import { Banner, Button, ErrorState, Icon, Input, PageHeader, Skeleton, StatusDot } from "@mye/ui";
 import { ApiError, api } from "../../api/client";
 import { anchorProps } from "../../anchors";
-import { VERDICT_LABEL, VERDICT_TONE } from "../../lib/verdict";
+import { coverageText, VERDICT_LABEL, VERDICT_TONE } from "../../lib/verdict";
 import { onStageChanged } from "../../state/invalidate";
 import { useQuery } from "../../state/useQuery";
 import "./stages.css";
@@ -239,7 +239,9 @@ export function StageHeader({ ideaId, title, description, actions, moveIsPrimary
             <span className="st-status">
               <StatusDot tone="accent">{`Stage: ${STAGE_LABEL[state.stage]}`}</StatusDot>
               {gate.overall !== undefined ? (
-                <StatusDot tone={gate.verdict ? VERDICT_TONE[gate.verdict] : gate.passed ? "good" : "warn"}>{`Gate: ${gate.verdict ? `${VERDICT_LABEL[gate.verdict]}, ` : ""}overall ${gate.overall}${gate.threshold !== undefined ? ` of ${gate.threshold} needed` : ""}`}</StatusDot>
+                <StatusDot tone={gate.verdict ? VERDICT_TONE[gate.verdict] : gate.passed ? "good" : "warn"}>{gate.verdict === "incomplete" && gate.assessed !== undefined && gate.total !== undefined
+                  ? `Gate: Incomplete, ${coverageText(gate.assessed, gate.total)} (provisional overall ${gate.overall})`
+                  : `Gate: ${gate.verdict ? `${VERDICT_LABEL[gate.verdict]}, ` : ""}overall ${gate.overall}${gate.threshold !== undefined ? ` of ${gate.threshold} needed` : ""}`}</StatusDot>
               ) : null}
               {description}
             </span>

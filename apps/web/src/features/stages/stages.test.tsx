@@ -104,6 +104,14 @@ describe("stage bar", () => {
     expect(gate.closest("[data-tone]")).toHaveAttribute("data-tone", tone);
   });
 
+  it("shows coverage, not a decided score, for an incomplete gate", async () => {
+    setup("prototype", {
+      [`GET ${base}/stage`]: state({}, { verdict: "incomplete", passed: false, overall: 7, assessed: 1, total: 9, reasons: ["Example reason"] }),
+      [`GET ${base}/prototype`]: () => err(404, "no prototype yet"),
+    });
+    expect(await screen.findByText("Gate: Incomplete, 1 of 9 dimensions assessed (provisional overall 7)")).toBeInTheDocument();
+  });
+
   it("shows blocking reasons and 409 reasons inline", async () => {
     const user = userEvent.setup();
     setup("prototype", {

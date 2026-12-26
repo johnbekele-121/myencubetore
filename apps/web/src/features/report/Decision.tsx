@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import type { Assessment, Question } from "@mye/contracts";
 import { Badge, StatusDot } from "@mye/ui";
 import { anchorProps } from "../../anchors";
-import { CONFIDENCE_HELP, CONFIDENCE_LABEL, CONFIDENCE_TONE, lensText, nextLevelText, VERDICT_LABEL, VERDICT_MEANING, VERDICT_TONE } from "../../lib/verdict";
+import { CONFIDENCE_HELP, CONFIDENCE_LABEL, CONFIDENCE_TONE, coverageText, lensText, nextLevelText, provisionalText, VERDICT_LABEL, VERDICT_MEANING, VERDICT_TONE } from "../../lib/verdict";
 import { dealbreakerText, decisionSummary, isModel2, reasonText, type LabelOf } from "./decisionText";
 import { fmt } from "./parts";
 
@@ -41,18 +41,28 @@ export function DecisionBlock({
           </b>
           <span className="rp-note">{VERDICT_MEANING[a.verdict]}</span>
         </div>
-        <div className="rp-decision-fig" {...anchorProps("kpi", "overall")}>
-          <span className="rp-kicker">Overall score</span>
-          <b className="rp-fig">{`${fmt(a.overall)} / 10`}</b>
-          <span className="rp-note">{[a.assessed < a.total ? `Based on ${a.assessed} of ${a.total} dimensions` : "", `Gate ${fmt(a.gate)}`].filter(Boolean).join(". ")}</span>
-        </div>
-        <div className="rp-decision-fig">
-          <span className="rp-kicker">Confidence</span>
-          <b className="rp-fig">
-            <Badge tone={CONFIDENCE_TONE[a.confidence]}>{CONFIDENCE_LABEL[a.confidence]}</Badge>
-          </b>
-          <span className="rp-note">{model2 ? CONFIDENCE_HELP : `${CONFIDENCE_HELP} For information only: it does not change this verdict.`}</span>
-        </div>
+        {a.verdict === "incomplete" ? (
+          <div className="rp-decision-fig rp-decision-wide" {...anchorProps("kpi", "overall")}>
+            <span className="rp-kicker">Coverage</span>
+            <b className="rp-fig">{coverageText(a.assessed, a.total)}</b>
+            <span className="rp-note rp-provisional">{provisionalText(fmt(a.overall), a.assessed)}</span>
+          </div>
+        ) : (
+          <>
+            <div className="rp-decision-fig" {...anchorProps("kpi", "overall")}>
+              <span className="rp-kicker">Overall score</span>
+              <b className="rp-fig">{`${fmt(a.overall)} / 10`}</b>
+              <span className="rp-note">{[a.assessed < a.total ? `Based on ${a.assessed} of ${a.total} dimensions` : "", `Gate ${fmt(a.gate)}`].filter(Boolean).join(". ")}</span>
+            </div>
+            <div className="rp-decision-fig">
+              <span className="rp-kicker">Confidence</span>
+              <b className="rp-fig">
+                <Badge tone={CONFIDENCE_TONE[a.confidence]}>{CONFIDENCE_LABEL[a.confidence]}</Badge>
+              </b>
+              <span className="rp-note">{model2 ? CONFIDENCE_HELP : `${CONFIDENCE_HELP} For information only: it does not change this verdict.`}</span>
+            </div>
+          </>
+        )}
       </div>
       {model2 ? <p className="rp-note rp-lens">{lensText(a.lens)}.</p> : null}
 

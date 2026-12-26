@@ -151,7 +151,13 @@ describe("decision block", () => {
     await screen.findByText("Incomplete");
     expect(verdictEl()).toHaveTextContent(INCOMPLETE_NOTE);
     expect(screen.getByText("Only 2 of 9 dimensions have a score.")).toBeInTheDocument();
-    expect(document.querySelector('[data-anchor="kpi:overall"]')).toHaveTextContent("Based on 2 of 9 dimensions");
+    // coverage is the headline; the overall and confidence are small provisional text, not big figures
+    const kpi = document.querySelector('[data-anchor="kpi:overall"]') as HTMLElement;
+    expect(kpi.querySelector(".rp-fig")).toHaveTextContent("2 of 9 dimensions assessed");
+    expect(kpi).toHaveTextContent("Provisional score 7.0 from 2 dimensions · confidence not meaningful yet");
+    expect(block()).not.toHaveTextContent("/ 10");
+    expect(within(block()).queryByText("Confidence")).toBeNull();
+    expect(screen.getByTestId("decision-summary")).toHaveTextContent("Incomplete. 2 of 9 dimensions assessed. Provisional score 7.0 from 2 dimensions.");
     expect(approve()).toBeDisabled();
   });
 });
