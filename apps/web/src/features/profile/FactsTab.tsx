@@ -23,6 +23,11 @@ export function FactsTab({ api }: { api: Api }) {
     if (qid) next.set("question", qid);
     return `?${next.toString()}`;
   };
+  const questionLink = (f: ProfileFact) => (
+    <Link className="pf-qlink" to={questionHref(f.openQuestionIds?.[0])} aria-label={`Question open: ${f.text}`}>
+      Question open
+    </Link>
+  );
   const facts = useQuery<ProfileFacts>(KEYS.facts, (signal) => api.profile.facts(undefined, { signal }));
   const all = useMemo(() => facts.data?.facts ?? [], [facts.data]);
 
@@ -153,18 +158,14 @@ export function FactsTab({ api }: { api: Api }) {
     { id: "type", header: "Type", cell: (f) => f.nodeType },
     { id: "tier", header: "Tier", cell: (f) => <TierBadge tier={f.tier} /> },
     { id: "conf", header: "Confidence", cell: (f) => f.confidence },
-    { id: "source", header: "Source", cell: (f) => f.source },
+    { id: "source", header: "Source", cell: (f) => <span className="pf-cell">{f.source}</span> },
     {
       id: "status",
       header: "Status",
       cell: (f) => (
-        <span className="pf-text">
+        <span className="pf-cell">
           <StatusDot tone={f.status === "confirmed" ? "good" : "warn"}>{f.status === "confirmed" ? "Confirmed" : "Pending"}</StatusDot>
-          {hasOpenQuestion(f) ? (
-            <Link className="pf-qlink" to={questionHref(f.openQuestionIds?.[0])} aria-label={`Question open: ${f.text}`}>
-              Question open
-            </Link>
-          ) : null}
+          {hasOpenQuestion(f) && f.status !== "pending" ? questionLink(f) : null}
         </span>
       ),
     },
@@ -174,9 +175,9 @@ export function FactsTab({ api }: { api: Api }) {
       cell: (f) => {
         const id = seg(f.id);
         return (
-          <span className="pf-actions">
+          <span className="pf-actions pf-row-actions">
             {f.status === "pending" ? (
-              <span className="pf-text">
+              <span className="pf-cell">
                 <Button size="sm" variant="primary" disabled={busy || hasOpenQuestion(f)} aria-label={`Confirm: ${f.text}`} {...(hasOpenQuestion(f) ? { "aria-describedby": `pf-why-${id}` } : {})} onClick={() => void run([f.id], (x) => api.profile.confirm(x), "Fact confirmed")} {...anchorProps("btn", "confirm-fact", id)}>
                   Confirm
                 </Button>
@@ -185,6 +186,7 @@ export function FactsTab({ api }: { api: Api }) {
                     Answer the open question first.
                   </span>
                 ) : null}
+                {hasOpenQuestion(f) ? questionLink(f) : null}
               </span>
             ) : null}
             <Button size="sm" variant="ghost" disabled={busy} aria-label={`Remove: ${f.text}`} onClick={() => setRemoving([f.id])} {...anchorProps("btn", "remove-fact", id)}>
@@ -271,6 +273,7 @@ export function FactsTab({ api }: { api: Api }) {
             rows={visible}
             rowKey={(f) => f.id}
             label="Facts"
+            stack
             selection={{
               selected,
               onChange: (keys) => setSelected(new Set(keys)),

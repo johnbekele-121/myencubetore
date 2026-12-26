@@ -8,7 +8,7 @@
 .profile .row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); min-width: 0; }
 .profile .row.between { justify-content: space-between; }
 .profile ul.plain { margin: 0; padding: 0; list-style: none; display: grid; gap: var(--space-2); }
-.profile .pf-text { overflow-wrap: anywhere; min-width: 12rem; display: grid; gap: 2px; }
+.profile .pf-text { overflow-wrap: anywhere; min-width: 9rem; display: grid; gap: 2px; }
 .profile .pf-filters { display: grid; grid-template-columns: minmax(0, 2fr) repeat(2, minmax(0, 1fr)); gap: var(--space-2); align-items: end; }
 .profile .pf-picker { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: var(--space-2); }
 .profile .pf-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
@@ -58,3 +58,6 @@
 .profile .pf-qlink { color: var(--accent); display: inline-flex; align-items: center; min-height: 24px; border-radius: var(--radius-sm); }
 .profile .pf-qlink:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .profile .pf-why { display: block; color: var(--text-muted); font-size: var(--text-xs); }
+.profile .pf-cell { display: grid; gap: 2px; justify-items: start; min-width: 0; overflow-wrap: anywhere; }
+.profile .pf-row-actions { align-items: flex-start; }
+.profile .pf-cell .pf-why { max-width: 12rem; }
