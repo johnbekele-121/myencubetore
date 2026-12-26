@@ -5,9 +5,10 @@
   "type": "module",
   "exports": {
     ".": { "types": "./src/index.ts", "source": "./src/index.ts", "default": "./dist/src/index.js" },
+    "./rubrics": { "types": "./src/rubrics.ts", "source": "./src/rubrics.ts", "default": "./dist/src/rubrics.js" },
     "./schemas/*": "./schemas/*"
   },
-  "files": ["dist", "schemas", "src", "gen"],
+  "files": ["dist", "schemas", "rubrics", "src", "gen"],
   "scripts": {
     "gen": "node scripts/gen.mjs",
     "build": "tsc -p tsconfig.json",

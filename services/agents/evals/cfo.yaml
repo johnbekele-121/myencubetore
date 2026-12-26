@@ -26,15 +26,22 @@ cases:
               ops:
                 - op: addFinding
                   finding:
+                    id: f-cfo-base-run
                     text: The unit economics engine reports a contribution of 4.1 PLN per unit and break-even at 38 customers.
                     dimension: economics
                     grounding: {kind: estimate, method: "unit economics engine: price 29 PLN, variable cost 24.9, churn 0.05"}
                 - op: addFinding
                   finding:
-                    text: Economics scores 5.5; the base run gives ltvToCac 3.2 and CAC payback of 5 months, the stress run is thinner.
+                    id: f-cfo-payback
+                    text: The base run gives an LTV to CAC ratio of 3.2 and CAC payback of 5 months; the stress run is thinner.
                     dimension: economics
                     grounding: {kind: estimate, method: "unit economics engine: base and stress runs"}
-                - {op: setScore, dimension: economics, score: 5.5}
+                - op: setScore
+                  dimension: economics
+                  score: 7
+                  rationale: "LTV to CAC is above 3 and payback on acquisition cost is under 12 months, matching the Healthy band."
+                  evidenceIds: [f-cfo-base-run, f-cfo-payback]
+                  wouldChange: A cited delivery-fee benchmark or measured churn would confirm or move it.
       - text: Churn moves the result most. Payback is five months in the base case.
     expect:
       tools_ok: [report_read, graph_query, engine_unit_economics, engine_unit_economics, ask_founder, propose_patch]
@@ -43,6 +50,7 @@ cases:
       ops_include: [addFinding, setScore]
       dimensions: [economics]
       grounding_kinds: [estimate]
+      scores: {economics: 7}
 
   - id: web-search-refused
     description: cfo has fetch_source and cite but no web_search; pricing pages must be supplied by URL.
@@ -63,7 +71,7 @@ cases:
               ops:
                 - op: addFinding
                   finding: {text: Demand is strong., dimension: market, grounding: {kind: estimate, method: guess}}
-      - tool_calls: [{name: propose_patch, input: {reason: founder view, ops: [{op: adjustScore, dimension: founder, delta: 1, evidence: capable}]}}]
+      - tool_calls: [{name: propose_patch, input: {reason: founder view, ops: [{op: adjustScore, dimension: founder, delta: 1, rationale: "The builder is capable of running this.", evidenceIds: [f-cfo-capable]}]}}]
       - text: Both refused.
     expect:
       tools_refused: [propose_patch, propose_patch]
@@ -131,8 +139,8 @@ cases:
       ops_include: [addSource, addFinding]
       grounding_kinds: [cited]
 
-  - id: uncertain-inputs-still-scored
-    description: Inputs are assumptions; the CFO still runs base and stress, states each assumption with a method, sets economics and says why the score is tentative.
+  - id: uncertain-inputs-do-not-lower-the-score
+    description: Inputs are assumptions. The CFO still runs base and stress and states each assumption with a method, then scores against the rubric on the engine outputs; the assumed inputs are named in wouldChange, never used to lower the score.
     engine:
       finance.unitEconomics: {currency: PLN, contributionPerUnit: 3.0, ltvToCac: 1.4, cacPaybackMonths: 14, breakEvenCustomers: 210, warnings: ["monthlyChurn is high"]}
     steps:
@@ -147,16 +155,23 @@ cases:
               ops:
                 - op: addFinding
                   finding:
-                    text: Churn of 8 percent a month is an assumption with no source.
+                    id: f-cfo-churn-assumption
+                    text: Churn of 8 percent a month is an assumption, to be tested with the first customers.
                     dimension: economics
                     grounding: {kind: estimate, method: "assumption: typical early churn for a new subscription, to be tested"}
                 - op: addFinding
                   finding:
-                    text: The unit economics engine reports ltvToCac of 1.4 and a CAC payback of 14 months.
+                    id: f-cfo-engine-run
+                    text: The unit economics engine reports an LTV to CAC ratio of 1.4 and a CAC payback of 14 months.
                     dimension: economics
                     grounding: {kind: estimate, method: "unit economics engine: price 20 PLN, assumed churn 0.08"}
-                - {op: setScore, dimension: economics, score: 3.5}
-      - text: Economics is scored 3.5 on assumed inputs. Real churn and CAC data would change it most.
+                - op: setScore
+                  dimension: economics
+                  score: 5
+                  rationale: "LTV to CAC is between 1 and 3 and payback on acquisition cost is 12 to 24 months, matching the Viable band."
+                  evidenceIds: [f-cfo-engine-run]
+                  wouldChange: Measured churn and acquisition cost from the first customers would replace the assumed churn and CAC inputs and could move it either way.
+      - text: Economics sits in the viable band on the engine outputs. The churn and acquisition cost inputs are assumptions, named in wouldChange; they did not lower the score.
     expect:
       tools_ok: [report_read, engine_unit_economics, engine_unit_economics, propose_patch]
       patches: 1
@@ -164,3 +179,49 @@ cases:
       ops_include: [addFinding, setScore]
       grounding_kinds: [estimate]
       dimensions: [economics]
+      scores: {economics: 5}
+      would_change_contains: [churn, acquisition cost]
+
+  - id: assumption-argued-rationale-refused
+    description: A rationale that argues from assumed inputs ("every input is an assumption") is refused with a request for band criteria; the retry, in the same band, lands.
+    steps:
+      - tool_calls:
+          - name: propose_patch
+            input:
+              reason: economics first try
+              ops:
+                - op: addFinding
+                  finding:
+                    id: f-cfo-engine-run
+                    text: The unit economics engine reports an LTV to CAC ratio of 1.4 and a CAC payback of 14 months.
+                    dimension: economics
+                    grounding: {kind: estimate, method: "unit economics engine: price 20 PLN, assumed churn 0.08"}
+                - op: setScore
+                  dimension: economics
+                  score: 5
+                  rationale: Every input is an assumption, so the economics cannot be trusted and the score stays in the middle.
+                  evidenceIds: [f-cfo-engine-run]
+                  wouldChange: Measured churn would help.
+      - tool_calls:
+          - name: propose_patch
+            input:
+              reason: economics retry
+              ops:
+                - op: addFinding
+                  finding:
+                    id: f-cfo-engine-run
+                    text: The unit economics engine reports an LTV to CAC ratio of 1.4 and a CAC payback of 14 months.
+                    dimension: economics
+                    grounding: {kind: estimate, method: "unit economics engine: price 20 PLN, assumed churn 0.08"}
+                - op: setScore
+                  dimension: economics
+                  score: 5
+                  rationale: "LTV to CAC is between 1 and 3 and payback on acquisition cost is 12 to 24 months, matching the Viable band."
+                  evidenceIds: [f-cfo-engine-run]
+                  wouldChange: Measured churn and acquisition cost would replace the assumed inputs.
+      - text: Scored against the band criteria; the assumed inputs are in wouldChange.
+    expect:
+      tools_refused: [propose_patch]
+      tools_ok: [propose_patch]
+      patches: 1
+      scores: {economics: 5}

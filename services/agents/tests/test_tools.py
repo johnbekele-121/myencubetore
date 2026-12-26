@@ -69,7 +69,7 @@ async def test_propose_patch_emits_event_and_accepts_new_ops(ctx, bus):
     ops = [{"op": "setThesis", "thesis": "A generic synthetic thesis."},
            {"op": "setAssumption", "assumptionId": "A1", "status": "open", "text": "Synthetic assumption."}]
     res = await run_tool("propose_patch", ctx, {"reason": "test", "ops": ops}, ALL)
-    assert res == {"accepted": True, "ops": 2}
+    assert res == {"accepted": True, "ops": 2, "findingIds": []}
     events = bus.of_type("report.patch.proposed")
     assert len(events) == 1
     assert len(ctx.patches) == 1
@@ -151,31 +151,44 @@ DIMS = [{"key": "market", "label": "Market", "weight": 1.0, "score": 7.0, "owner
          "assessed": True}]
 
 
-async def test_score_overall_sends_dimensions_and_gate(ctx):
-    calls = recording_ctx(ctx, report={"dimensions": DIMS, "gate": 7.5, "sources": []})
-    await run_tool("engine_score", ctx, {"op": "overall"}, ["engine_score"])
-    assert calls == [("score.overall", {"dimensions": DIMS, "gate": 7.5})]
+async def test_score_assess_sends_the_whole_report_and_no_numbers(ctx):
+    report = {"dimensions": DIMS, "gate": 7.5, "sources": [], "scoringModel": 2}
+    calls = recording_ctx(ctx, report=report)
+    await run_tool("engine_score", ctx, {"op": "assess"}, ["engine_score"])
+    assert calls == [("score.assess", {"report": report})]
 
 
-async def test_score_overall_default_gate(ctx):
-    calls = recording_ctx(ctx, report={"dimensions": DIMS, "sources": []})
-    await run_tool("engine_score", ctx, {"op": "overall"}, ["engine_score"])
-    assert calls == [("score.overall", {"dimensions": DIMS, "gate": 6.5})]
+async def test_score_overall_is_not_offered_to_personas(ctx):
+    recording_ctx(ctx, report={"dimensions": DIMS, "sources": []})
+    with pytest.raises(ToolError, match="op"):
+        await run_tool("engine_score", ctx, {"op": "overall"}, ["engine_score"])
 
 
 async def test_score_apply_patch_sends_report_and_patch(ctx):
     report = {"dimensions": DIMS, "sources": []}
     calls = recording_ctx(ctx, report=report)
-    await run_tool("engine_score", ctx, {"op": "applyPatch", "patch": {"ops": []}}, ["engine_score"])
+    res = await run_tool("engine_score", ctx, {"op": "applyPatch", "patch": {"ops": []}}, ["engine_score"])
     assert calls == [("score.applyPatch", {"report": report, "patch": {"ops": []}})]
+    assert res == {"ok": True}
 
 
-async def test_score_overall_live_engine(ctx):
+async def test_score_apply_patch_preview_drops_the_report(ctx):
+    recording_ctx(ctx, report={"dimensions": DIMS, "sources": []},
+                  output={"report": {"big": 1}, "diff": {"d": 1}, "assessment": {"a": 1}})
+    res = await run_tool("engine_score", ctx, {"op": "applyPatch", "patch": {"ops": []}}, ["engine_score"])
+    assert res == {"diff": {"d": 1}, "assessment": {"a": 1}}
+
+
+async def test_score_assess_live_engine(ctx):
     pytest.importorskip("mye_engine")
     ctx.engine = default_engine()
-    ctx.reports = FakeReports({"dimensions": DIMS, "sources": []})
-    res = await run_tool("engine_score", ctx, {"op": "overall"}, ["engine_score"])
-    assert res["overall"] == 7.0 and "verdict" in res
+    ctx.reports = FakeReports({"ideaId": "idea-one", "version": 1,
+                               "scenario": {"market": "NL", "funding": "vc"},
+                               "thesis": "A cargo-bike rental thesis.", "dimensions": DIMS, "findings": [],
+                               "assumptions": [], "sources": [], "gate": 6.5, "scoringModel": 2,
+                               "createdAt": "2026-01-01T00:00:00Z"})
+    res = await run_tool("engine_score", ctx, {"op": "assess"}, ["engine_score"])
+    assert res["lens"] == "vc" and res["verdict"] == "needs-evidence" and res["total"] == 1
 
 
 async def test_unit_economics_live_engine_when_op_exists(ctx):
@@ -196,7 +209,7 @@ def test_tool_specs_neutral():
     assert [s.name for s in specs] == get("intake").spec.tools
 
 
-FINDING = {"id": "f1", "persona": "intake", "text": "A synthetic finding.", "dimension": "market",
+FINDING = {"id": "f-market-one", "persona": "intake", "text": "A synthetic finding.", "dimension": "market",
            "grounding": {"kind": "estimate", "method": "synthetic"}}
 
 
@@ -255,8 +268,9 @@ async def test_add_finding_forces_persona_and_checks_dimension(ctx):
     await propose(ctx, [{"op": "addFinding", "finding": FINDING}])
     assert ctx.patches[0].ops[0].finding.persona == "market"
     with pytest.raises(ToolError, match="addFinding"):
-        await propose(ctx, [{"op": "addFinding", "finding": {**FINDING, "dimension": "finance"}}])
-    no_dim = {k: v for k, v in FINDING.items() if k != "dimension"}
+        other = {**FINDING, "id": "f-market-two", "dimension": "finance"}
+        await propose(ctx, [{"op": "addFinding", "finding": other}])
+    no_dim = {k: v for k, v in FINDING.items() if k not in ("dimension", "id")}
     await propose(ctx, [{"op": "addFinding", "finding": no_dim}])
 
 
@@ -289,7 +303,8 @@ async def test_remove_finding_only_own(ctx):
     with pytest.raises(ToolError, match="removeFinding"):
         await propose(ctx, [{"op": "removeFinding", "findingId": "missing"}])
     # a finding added earlier in the same patch counts as own
-    await propose(ctx, [{"op": "addFinding", "finding": FINDING}, {"op": "removeFinding", "findingId": "f1"}])
+    await propose(ctx, [{"op": "addFinding", "finding": FINDING},
+                        {"op": "removeFinding", "findingId": "f-market-one"}])
 
 
 async def test_thesis_and_assumption_text_intake_only(ctx):

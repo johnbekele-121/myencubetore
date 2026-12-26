@@ -55,6 +55,10 @@ export interface Report {
   assumptions: Assumption[];
   sources: Source[];
   gate?: number;
+  /**
+   * Absent = legacy flat model. The API sets 2 on version 1; it never changes.
+   */
+  scoringModel?: 2;
   createdAt: string;
 }
 /**
@@ -75,6 +79,9 @@ export interface Scenario {
 export interface Dimension {
   key: string;
   label: string;
+  /**
+   * Legacy relative weight. Ignored when scoringModel is 2: the engine's lens table applies.
+   */
   weight: number;
   score: number;
   manual?: boolean;
@@ -83,6 +90,12 @@ export interface Dimension {
    * True once a persona or the founder set a score for this dimension. New reports start every dimension at false. Absent on reports written before this field existed; treat absent as assessed.
    */
   assessed?: boolean;
+  rationale?: string;
+  /**
+   * @maxItems 12
+   */
+  evidenceIds?: string[];
+  wouldChange?: string;
 }
 /**
  * This interface was referenced by `Report`'s JSON-Schema
@@ -102,6 +115,13 @@ export interface Finding {
    */
   markets?: string[];
   founderInput?: boolean;
+  /**
+   * Set only by services/api when it applies a founder-answer patch (qa-rules.ts). Rejected on POST /reports/:id/patches.
+   */
+  answer?: {
+    questionId: string;
+    verdict: "accepted" | "partial";
+  };
 }
 /**
  * This interface was referenced by `Report`'s JSON-Schema
@@ -178,4 +198,99 @@ export interface ReportDiff {
   }[];
   sourcesAdded: Source[];
   thesisChanged: boolean;
+}
+/**
+ * Derived summary stored per report version (summary_json). assessment is written by services/api from the engine output; absent on versions stored before the scoring model.
+ *
+ * This interface was referenced by `Report`'s JSON-Schema
+ * via the `definition` "VersionSummary".
+ */
+export interface VersionSummary {
+  version: number;
+  author: string;
+  reason: string;
+  overall: number;
+  /**
+   * Overall verdict. "incomplete" when too few dimensions were assessed to judge; "needs-evidence" when overall confidence is low (score.assess, scoring model 2 only; score.overall never emits it).
+   */
+  verdict?: "go" | "conditional" | "no-go" | "needs-evidence" | "incomplete";
+  confidence?: "low" | "medium" | "high";
+  assessment?: Assessment;
+  createdAt: string;
+}
+export interface Assessment {
+  model: 1 | 2;
+  lens: "bootstrapped" | "angel" | "vc" | "grant";
+  gate: number;
+  overall: number;
+  /**
+   * Overall verdict. "incomplete" when too few dimensions were assessed to judge; "needs-evidence" when overall confidence is low (score.assess, scoring model 2 only; score.overall never emits it).
+   */
+  verdict: "go" | "conditional" | "no-go" | "needs-evidence" | "incomplete";
+  confidence: "low" | "medium" | "high";
+  assessed: number;
+  total: number;
+  dimensions: DimensionAssessment[];
+  dealbreakers: Dealbreaker[];
+  reasons: Reason[];
+  /**
+   * Keys of assessed dimensions at low confidence, by weight points descending then canonical order
+   */
+  missingEvidence: string[];
+}
+export interface DimensionAssessment {
+  key: string;
+  assessed: boolean;
+  score: number;
+  /**
+   * Rubric band index; absent when not assessed
+   */
+  band?: number;
+  weightPoints: number;
+  /**
+   * points / sum of all points; 0..1
+   */
+  weightShare: number;
+  core: boolean;
+  confidence: "low" | "medium" | "high";
+  evidence: EvidenceCounts;
+  nextLevel?: NextLevel;
+}
+export interface EvidenceCounts {
+  citedSources: number;
+  graphFindings: number;
+  estimates: number;
+  acceptedAnswers: number;
+}
+export interface NextLevel {
+  level: "medium" | "high";
+  /**
+   * @minItems 1
+   */
+  alternatives: [EvidenceDelta, ...EvidenceDelta[]];
+}
+/**
+ * Extra evidence that, on its own, reaches the next level.
+ */
+export interface EvidenceDelta {
+  citedSources?: number;
+  graphFindings?: number;
+  acceptedAnswers?: number;
+}
+export interface Dealbreaker {
+  dimension: string;
+  score: number;
+  confidence: "low" | "medium" | "high";
+}
+export interface Reason {
+  code:
+    | "incomplete"
+    | "dealbreaker"
+    | "low-confidence"
+    | "below-no-go-floor"
+    | "core-low-confidence"
+    | "core-unassessed"
+    | "unconfirmed-low-score"
+    | "below-gate";
+  dimension?: string;
 }

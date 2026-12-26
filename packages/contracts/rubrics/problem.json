@@ -1,0 +1,77 @@
+{
+  "key": "problem",
+  "label": "Problem severity",
+  "measures": "How painful, frequent and costly the problem is for the people who have it, whether or not anyone has reached them yet.",
+  "bands": [
+    {
+      "range": [
+        1,
+        2
+      ],
+      "name": "Not a problem",
+      "summary": "People describe it as a preference at most, and nothing is lost if it stays unsolved.",
+      "criteria": [
+        "Affected people do not name it as a problem or rank it as a wish rather than a need.",
+        "No recurring cost in time, money, risk or compliance results from leaving it unsolved.",
+        "Nobody has paid for, switched to or built a workaround."
+      ]
+    },
+    {
+      "range": [
+        3,
+        4
+      ],
+      "name": "Minor irritant",
+      "summary": "A real but occasional annoyance that people live with.",
+      "criteria": [
+        "It occurs a few times a year or less, or costs only a few minutes each time.",
+        "Where a workaround exists it is free and takes little effort.",
+        "No one spends budget or staff time on it today."
+      ]
+    },
+    {
+      "range": [
+        5,
+        6
+      ],
+      "name": "Tolerable pain",
+      "summary": "A regular cost that people accept because the workaround is good enough.",
+      "criteria": [
+        "It occurs at least monthly and the cost can be stated in time, money or risk.",
+        "Some affected people use a manual workaround (spreadsheet, phone calls, a part-time helper).",
+        "It is not among the affected people's top few concerns."
+      ]
+    },
+    {
+      "range": [
+        7,
+        8
+      ],
+      "name": "Costly and recurring",
+      "summary": "A frequent problem with a stated cost that people already spend money or staff time to reduce.",
+      "criteria": [
+        "It occurs weekly or more, or every time the person does core work.",
+        "Affected people pay for a partial solution or assign staff time to it.",
+        "The cost per occurrence is named by affected people in time, money or risk."
+      ]
+    },
+    {
+      "range": [
+        9,
+        10
+      ],
+      "name": "Acute",
+      "summary": "It blocks core work, revenue or a legal duty, and people pay for poor solutions today.",
+      "criteria": [
+        "It occurs daily or stops the person from completing core work.",
+        "Affected people pay for an inferior product, run an internal tool or employ someone for this.",
+        "Leaving it unsolved causes recurring losses or penalties the affected people can quantify."
+      ]
+    }
+  ],
+  "evidenceHints": [
+    "Interview or survey answers on frequency and cost per occurrence",
+    "Prices and reviews of current workarounds",
+    "Complaint, ticket or forum volumes from the affected group"
+  ]
+}

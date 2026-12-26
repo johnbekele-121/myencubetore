@@ -1,4 +1,5 @@
 import type { Report, ReportPatch } from "@mye/contracts";
+import { assess } from "@mye/engine";
 import { EngineError, type EngineClient } from "../src/engine.js";
 import type { Repo } from "../src/repo.js";
 
@@ -26,14 +27,10 @@ export const patch = (ops: ReportPatch["ops"], baseVersion = 1): ReportPatch => 
   ops,
 });
 
-/** Stand-in for score-engine: applies the ops the tests use and computes a weighted mean. */
+/** Stand-in for score-engine: lenient patch application for plumbing tests; every assessment comes from the real engine. */
 export const fakeEngine: EngineClient = {
-  async overall(r) {
-    const o = mean(r);
-    const total = r.dimensions.length;
-    const assessed = r.dimensions.filter((d) => d.assessed !== false).length;
-    const verdict = assessed < Math.ceil((total * 3) / 4) ? "incomplete" : o >= (r.gate ?? 6.5) ? "go" : "conditional";
-    return { overall: o, verdict, assessed, total };
+  async assess(r) {
+    return assess(r);
   },
   async applyPatch(r, p) {
     const next: Report = structuredClone(r);
@@ -59,16 +56,11 @@ export const fakeEngine: EngineClient = {
         });
     }
     const changed = next.dimensions.filter((d, i) => d.score !== r.dimensions[i]?.score).map((d) => d.key);
-    return { report: next, overallBefore: mean(r), overallAfter: mean(next), changed };
+    const before = assess(r);
+    const after = assess(next);
+    return { report: next, overallBefore: before.overall, overallAfter: after.overall, changed, assessment: after, verdictBefore: before.verdict, confidenceBefore: before.confidence };
   },
 };
-
-/** Weighted mean over assessed dimensions only (absent flag = assessed); 0 when none. */
-function mean(r: Report) {
-  const ds = r.dimensions.filter((d) => d.assessed !== false);
-  const w = ds.reduce((a, d) => a + d.weight, 0);
-  return w === 0 ? 0 : ds.reduce((a, d) => a + d.score * d.weight, 0) / w;
-}
 
 /** Store `r` as version 1 exactly as given (the HTTP route forces every dimension to unassessed). */
 export async function seedReport(repo: Repo, userId: string, r: Report, overall = 0): Promise<void> {

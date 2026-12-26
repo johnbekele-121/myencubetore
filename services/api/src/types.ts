@@ -1,4 +1,4 @@
-import type { Idea, IdeaBrief, IntakeExchange, IntakeStatus, PartialScenario, Report, ReportPatch } from "@mye/contracts";
+import type { Idea, IdeaBrief, IntakeExchange, IntakeStatus, PartialScenario, Report, ReportPatch, VersionSummary } from "@mye/contracts";
 
 export const STAGES = ["dd", "prototype", "plan", "launch"] as const;
 export type Stage = (typeof STAGES)[number];
@@ -24,13 +24,8 @@ export interface IntakeSnapshot {
   record: IntakeRecord | null;
 }
 
-export interface VersionSummary {
-  version: number;
-  author: string;
-  reason: string;
-  overall: number;
-  createdAt: string;
-}
+/** The stored summary of a version (contract). Versions stored before the scoring model 2 lack verdict, confidence and assessment. */
+export type { VersionSummary };
 
 export interface StoredVersion {
   report: Report;

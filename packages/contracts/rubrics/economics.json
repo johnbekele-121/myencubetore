@@ -1,0 +1,77 @@
+{
+  "key": "economics",
+  "label": "Unit economics",
+  "measures": "Whether each unit sold earns more than it costs to serve and to win, and whether upfront costs and acquisition costs are recovered at a realistic share of the market.",
+  "bands": [
+    {
+      "range": [
+        1,
+        2
+      ],
+      "name": "Loses money per unit",
+      "summary": "Each unit loses money, or acquisition and upfront costs can never be recovered.",
+      "criteria": [
+        "Variable cost per unit is at or above the price, so contribution per unit is zero or negative.",
+        "Acquisition cost is never recovered: customers leave before payback, or payback exceeds 48 months.",
+        "Break-even needs more than a quarter of the reachable buyers, or upfront costs are never recovered at any volume the market allows."
+      ]
+    },
+    {
+      "range": [
+        3,
+        4
+      ],
+      "name": "Marginal",
+      "summary": "Positive contribution, but acquisition cost or break-even is out of reach for a normal business.",
+      "criteria": [
+        "LTV to CAC is below 1, or payback on acquisition cost is 24 to 48 months.",
+        "Break-even needs 10% to 25% of the reachable buyers.",
+        "Contribution margin is clearly below what businesses of this type normally earn (name the norm used)."
+      ]
+    },
+    {
+      "range": [
+        5,
+        6
+      ],
+      "name": "Viable",
+      "summary": "Contribution covers costs at realistic volume; payback is slow but finite.",
+      "criteria": [
+        "LTV to CAC is 1 to under 3, and payback on acquisition cost is 12 to 24 months.",
+        "Break-even needs under 10% of the reachable buyers, and upfront costs are recovered within 36 months.",
+        "Contribution margin is in line with what businesses of this type normally earn (name the norm used)."
+      ]
+    },
+    {
+      "range": [
+        7,
+        8
+      ],
+      "name": "Healthy",
+      "summary": "Healthy ratios and a payback that lets growth be funded from revenue.",
+      "criteria": [
+        "LTV to CAC is 3 to under 5, and payback on acquisition cost is 6 to 12 months.",
+        "Break-even needs under 2% of the reachable buyers, and upfront costs are recovered within 12 months of break-even volume.",
+        "Contribution margin is above what businesses of this type normally earn (name the norm used)."
+      ]
+    },
+    {
+      "range": [
+        9,
+        10
+      ],
+      "name": "Excellent",
+      "summary": "Fast payback, and customers or the business model fund growth.",
+      "criteria": [
+        "LTV to CAC is 5 or more, and payback on acquisition cost is under 6 months.",
+        "Customers pay before costs are incurred, or the marginal cost of an extra unit is close to zero.",
+        "Contribution margin is clearly above what businesses of this type normally earn (name the norm used)."
+      ]
+    }
+  ],
+  "evidenceHints": [
+    "Engine outputs from the unit-economics run",
+    "Cited prices of paid alternatives and third-party fees",
+    "Churn or retention figures from comparable products"
+  ]
+}

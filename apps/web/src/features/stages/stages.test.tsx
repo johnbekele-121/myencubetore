@@ -82,11 +82,42 @@ describe("stage bar", () => {
       },
     });
     expect(await screen.findByText("Stage: Prototype")).toBeInTheDocument();
-    expect(screen.getByText("Gate: overall 72 of 65 needed")).toBeInTheDocument();
+    expect(screen.getByText("Gate: overall 72.0 of 65.0 needed")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Move to Build plan" }));
     expect(await screen.findByText("Stage: Build plan")).toBeInTheDocument();
     expect(f.calls.find((c) => c.method === "POST")?.body).toEqual({ to: "plan" });
     expect(screen.getByText("no saved build plan")).toBeInTheDocument();
+  });
+
+  it.each([
+    ["go", "Go", "good"],
+    ["conditional", "Conditional", "warn"],
+    ["no-go", "No-go", "crit"],
+    ["needs-evidence", "Needs evidence", "warn"],
+    ["incomplete", "Incomplete", "warn"],
+  ] as const)("names the %s verdict in the gate status", async (verdict, label, tone) => {
+    setup("prototype", {
+      [`GET ${base}/stage`]: state({}, { verdict, passed: verdict === "go", overall: 6.1, threshold: 6.5, reasons: verdict === "go" ? [] : ["Example reason"] }),
+      [`GET ${base}/prototype`]: () => err(404, "no prototype yet"),
+    });
+    const gate = await screen.findByText(`Gate: ${label}, overall 6.1 of 6.5 needed`);
+    expect(gate.closest("[data-tone]")).toHaveAttribute("data-tone", tone);
+  });
+
+  it("shows coverage, not a decided score, for an incomplete gate", async () => {
+    setup("prototype", {
+      [`GET ${base}/stage`]: state({}, { verdict: "incomplete", passed: false, overall: 7, assessed: 1, total: 9, reasons: ["Example reason"] }),
+      [`GET ${base}/prototype`]: () => err(404, "no prototype yet"),
+    });
+    expect(await screen.findByText("Gate: Incomplete, 1 of 9 dimensions assessed (provisional overall 7.0)")).toBeInTheDocument();
+  });
+
+  it("formats the gate overall and threshold, never a raw float", async () => {
+    setup("prototype", {
+      [`GET ${base}/stage`]: state({}, { verdict: "conditional", passed: false, overall: 6.333333333333333, threshold: 6.5, reasons: ["Example reason"] }),
+      [`GET ${base}/prototype`]: () => err(404, "no prototype yet"),
+    });
+    expect(await screen.findByText("Gate: Conditional, overall 6.3 of 6.5 needed")).toBeInTheDocument();
   });
 
   it("shows blocking reasons and 409 reasons inline", async () => {

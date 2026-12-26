@@ -1,0 +1,77 @@
+{
+  "key": "founder",
+  "label": "Founder fit",
+  "measures": "How well what this idea needs matches the capability, experience, network and resources the builder has shown.",
+  "bands": [
+    {
+      "range": [
+        1,
+        2
+      ],
+      "name": "No match",
+      "summary": "The builder has shown almost none of what the idea critically needs.",
+      "criteria": [
+        "Most critical capabilities have no matching skill or experience in the builder profile.",
+        "The builder has no route to the buyers, suppliers or partners the idea depends on.",
+        "Available time and cash are far below what the first milestone requires."
+      ]
+    },
+    {
+      "range": [
+        3,
+        4
+      ],
+      "name": "Large gaps",
+      "summary": "One or more critical capabilities are missing and cannot be bought in before the first customer.",
+      "criteria": [
+        "At least one critical capability is uncovered and cannot be outsourced before the first paying customer.",
+        "The builder has no direct experience of this sector or customer type, and no contact with likely first buyers.",
+        "Available time and cash cover only part of the first milestone."
+      ]
+    },
+    {
+      "range": [
+        5,
+        6
+      ],
+      "name": "Partial match",
+      "summary": "Most critical capabilities are covered or nearly so; the gaps can be closed in months.",
+      "criteria": [
+        "Most critical capabilities are covered or partly covered, and each gap can be learned, hired or outsourced within six months.",
+        "The builder has adjacent experience but not in this sector, and contacts near the buyer but not decision-makers.",
+        "Available time and cash fund the first milestone with no buffer."
+      ]
+    },
+    {
+      "range": [
+        7,
+        8
+      ],
+      "name": "Good match",
+      "summary": "All critical capabilities are covered; remaining gaps are non-critical and can be outsourced.",
+      "criteria": [
+        "Every critical capability is covered by shown experience; open gaps are non-critical.",
+        "The builder has worked in this sector or with this customer type, or has shipped a comparable product.",
+        "The builder can reach some buyers or partners by direct introduction, and resources fund the first milestone with a buffer."
+      ]
+    },
+    {
+      "range": [
+        9,
+        10
+      ],
+      "name": "Strong match",
+      "summary": "Everything critical is covered by delivered work, with buyer access and funded runway.",
+      "criteria": [
+        "Every critical capability is covered by delivered work, including a comparable product taken to paying users.",
+        "The builder already has relationships with buyers or channel partners who could be first customers.",
+        "Available time and cash fund the plan past the first revenue."
+      ]
+    }
+  ],
+  "evidenceHints": [
+    "Coverage results from the builder graph",
+    "Graph nodes for relevant experience and network",
+    "Derived resource figures against the first milestone"
+  ]
+}

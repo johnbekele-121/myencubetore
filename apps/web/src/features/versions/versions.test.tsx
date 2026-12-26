@@ -1,4 +1,4 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
@@ -120,5 +120,44 @@ describe("Versions as cards on a phone", () => {
     expect(screen.getAllByText("Example reason: marked an assumption as passed")).toHaveLength(1);
     expect(table.querySelector('td[data-label="What changed"]')).not.toBeNull();
     expect(screen.getByLabelText("Select version 2 to compare")).toBeChecked();
+  });
+
+  it("shows the verdict and the confidence of each version, in words", async () => {
+    setup({ [`GET ${base}/versions`]: makeVersions() });
+    const table = await screen.findByRole("region", { name: "Versions" });
+    const rows = within(table).getAllByRole("row").slice(1);
+    // newest first
+    expect(rows[0]).toHaveTextContent("Conditional");
+    expect(rows[0]).toHaveTextContent("Medium");
+    expect(rows[0]?.querySelector("[data-tone]")).toHaveAttribute("data-tone", "warn");
+    expect(rows[1]).toHaveTextContent("Needs evidence");
+    expect(rows[1]).toHaveTextContent("Low");
+    expect(within(table).getByRole("columnheader", { name: "Verdict" })).toBeInTheDocument();
+    expect(within(table).getByRole("columnheader", { name: "Confidence" })).toBeInTheDocument();
+  });
+
+  it("covers every verdict and says 'Not recorded' for a version stored without one", async () => {
+    const v = makeVersions();
+    const first = v[0] as (typeof v)[number];
+    const { verdict: _v, confidence: _c, ...bare } = first;
+    const all = (["go", "no-go", "incomplete"] as const).map((verdict, i) => ({ ...first, version: i + 3, verdict, confidence: "high" as const }));
+    setup({ [`GET ${base}/versions`]: [bare, ...all] });
+    const table = await screen.findByRole("region", { name: "Versions" });
+    for (const label of ["Go", "No-go", "Incomplete"]) expect(within(table).getByText(label)).toBeInTheDocument();
+    expect(within(table).getByText("Not recorded")).toBeInTheDocument();
+    expect(within(table).getByText("No-go").closest("[data-tone]")).toHaveAttribute("data-tone", "crit");
+    expect(within(table).getByText("Go").closest("[data-tone]")).toHaveAttribute("data-tone", "good");
+  });
+
+  it("shows an Incomplete version as provisional, not as a decided score", async () => {
+    const v = makeVersions();
+    const first = v[0] as (typeof v)[number];
+    setup({ [`GET ${base}/versions`]: [{ ...first, version: 3, verdict: "incomplete", confidence: "high", overall: 7 }] });
+    const table = await screen.findByRole("region", { name: "Versions" });
+    const row = within(table).getAllByRole("row")[1] as HTMLElement;
+    expect(row).toHaveTextContent("Incomplete");
+    expect(row).toHaveTextContent("Provisional 7.0");
+    expect(row).toHaveTextContent("Not meaningful yet");
+    expect(row).not.toHaveTextContent("High");
   });
 });

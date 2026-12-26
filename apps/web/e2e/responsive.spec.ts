@@ -6,16 +6,20 @@ const TEST_KEY = "sk-test-0000000000000000";
 test.skip(!process.env.MYE_E2E, "set MYE_E2E=1 to run the browser end-to-end tests");
 test.use({ baseURL: process.env.MYE_E2E_BASE_URL });
 
-/** The seeded ideas: `main` has a report, `pending` waits on its first questions, `ready` has a ready brief and no run. */
+/**
+ * The seeded ideas: `main` has a full report (verdict Go), `partial` a run limited to two personas (verdict Incomplete),
+ * `pending` waits on its first questions, `ready` has a ready brief and no run.
+ */
 interface Ids {
   main: string;
+  partial: string;
   pending: string;
   ready: string;
 }
 interface Route {
   name: string;
   path: (ids: Ids) => string;
-  tab?: string; // profile tab anchor to click after load
+  tab?: string; // anchor to click after load (a profile tab, the rubric toggle)
 }
 const idea = (p: string) => (ids: Ids) => `/ideas/${ids.main}/${p}`;
 const ROUTES: Route[] = [
@@ -25,6 +29,9 @@ const ROUTES: Route[] = [
   { name: "brief-rerun", path: idea("brief") },
   { name: "desk", path: idea("desk") },
   { name: "report", path: idea("report") },
+  { name: "report-rubric", path: idea("report?tab=market-size"), tab: "btn:show-rubric:market" }, // a dimension page with its rubric open
+  { name: "report-incomplete", path: (ids) => `/ideas/${ids.partial}/report` },
+  { name: "versions-incomplete", path: (ids) => `/ideas/${ids.partial}/versions` },
   { name: "versions", path: idea("versions") },
   { name: "qa", path: idea("qa") },
   ...["questions", "facts", "import", "graph", "coverage", "context"].map((t) => ({ name: `profile-${t}`, path: () => "/profile", tab: `tab:profile-${t}` })),
@@ -40,7 +47,7 @@ const VIEWPORTS = [
 ];
 const THEMES = ["light", "dark"] as const;
 
-const ids: Ids = { main: "", pending: "", ready: "" };
+const ids: Ids = { main: "", partial: "", pending: "", ready: "" };
 
 /** Seeds once for the whole spec (the single test below), so a failing run does not re-seed per combination. */
 async function seed(playwright: PlaywrightTestArgs["playwright"], baseURL: string | undefined): Promise<void> {
@@ -77,6 +84,12 @@ async function seed(playwright: PlaywrightTestArgs["playwright"], baseURL: strin
   const run = await ok(await api.post("/v1/runs", { data: { ideaId: ids.main } }), "run");
   await expect
     .poll(async () => (await (await api.get(`/v1/runs/${run.runId}`)).json()).state, { timeout: 120_000, intervals: [1000] })
+    .not.toBe("running");
+  // Two personas only: most dimensions stay unassessed, so the verdict is Incomplete and the decision block shows a non-Go state.
+  ids.partial = await readyIdea("A generic example tool that books shared workshop space by the hour.");
+  const part = await ok(await api.post("/v1/runs", { data: { ideaId: ids.partial, personas: ["intake", "market"] } }), "partial run");
+  await expect
+    .poll(async () => (await (await api.get(`/v1/runs/${part.runId}`)).json()).state, { timeout: 120_000, intervals: [1000] })
     .not.toBe("running");
   ids.ready = await readyIdea("A generic example marketplace for spare studio time.");
   const pending = await ok(await api.post("/v1/ideas", { data: { raw: "A generic example tool for tracking shared bicycle repairs." } }), "idea");

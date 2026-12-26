@@ -2,13 +2,14 @@ import { Ajv2020, type ValidateFunction } from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";
 import type { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
-import { schemas, type BuildPlan, type LaunchBundle, type PrototypeSpec, type Report, type StageState } from "@mye/contracts";
-import { incompleteMessage, passesGate, type OverallOutput, type EngineClient } from "./engine.js";
+import { schemas, type Assessment, type BuildPlan, type LaunchBundle, type PrototypeSpec, type Report, type StageState } from "@mye/contracts";
+import { incompleteMessage, passesGate } from "./engine.js";
 import { buildBundleFiles, concatMarkdown, manifest } from "./export.js";
 import type { QaRepo } from "./qa-repo.js";
 import type { Repo } from "./repo.js";
 import type { ArtifactKind, StageRepo } from "./stage-repo.js";
-import { DEFAULT_GATE, STAGES, type Idea, type Stage } from "./types.js";
+import { DEFAULT_GATE, STAGES, type Idea, type Stage, type StoredVersion } from "./types.js";
+import { conditionTexts, dealbreakerTexts, evidenceNeeded, fmtPair } from "./verdict-text.js";
 import type { ArtifactBasis } from "./stage-repo.js";
 import { zip } from "./zip.js";
 
@@ -115,7 +116,8 @@ export interface StageEnv {
 
 export interface StageCtx {
   repo: Repo;
-  engine: EngineClient;
+  /** Assessment of a stored version (the stored one, or computed for versions that predate it). */
+  assessmentOf: (v: StoredVersion) => Promise<Assessment>;
   stages?: StageRepo | undefined;
   generator?: StageGenerator | undefined;
   qa?: QaRepo | undefined;
@@ -123,7 +125,22 @@ export interface StageCtx {
   ideaOr404: (userId: string, ideaId: string) => Promise<Idea>;
   readBody: (c: { req: { json: () => Promise<unknown> } }) => Promise<Record<string, unknown>>;
   fail: (status: 400 | 403 | 409 | 422 | 502, message: string, violations?: string[]) => never;
-  engineOr502: <T>(fn: () => Promise<T>, storedInput?: boolean) => Promise<T>;
+}
+
+/** Why the gate is closed, by verdict. Only `go` opens it (empty list). Model 1 (legacy) keeps its original wording. */
+export function gateReasons(a: Assessment, report: Pick<Report, "dimensions">): string[] {
+  if (a.verdict === "go") return [];
+  if (a.verdict === "incomplete") return [incompleteMessage(a)];
+  const [o2, g2] = fmtPair(a.overall, a.gate);
+  const below = `overall ${a.model === 1 ? a.overall : o2} is below the gate ${a.model === 1 ? a.gate : g2}`;
+  if (a.model === 1) return [below];
+  if (a.verdict === "needs-evidence") {
+    const labels = evidenceNeeded(a, report).map((e) => e.label);
+    return [`Evidence is too thin for a decision: ${labels.length ? labels.join(", ") : "overall confidence is low"}`];
+  }
+  const found = a.verdict === "no-go" ? [...dealbreakerTexts(a, report), ...conditionTexts(a, report)] : conditionTexts(a, report);
+  // Never state "below the gate" unless it is true.
+  return found.length ? found : [a.overall < a.gate ? below : "the conditions for Go are not met; see the report"];
 }
 
 export { DEFAULT_GATE };
@@ -137,22 +154,21 @@ function canonical(x: unknown): string {
 const atLeast = (stage: Stage, min: Stage) => STAGES.indexOf(stage) >= STAGES.indexOf(min);
 
 export function registerStageRoutes(app: Hono<StageEnv, any, any>, ctx: StageCtx): void {
-  const { repo, engine, fail } = ctx;
+  const { repo, fail } = ctx;
   const inFlight = new Set<string>();
 
-  const latestReport = async (idea: Idea): Promise<Report | null> => (idea.currentVersion ? ((await repo.getVersion(idea.id, idea.currentVersion))?.report ?? null) : null);
+  const latestVersion = async (idea: Idea): Promise<StoredVersion | null> => (idea.currentVersion ? await repo.getVersion(idea.id, idea.currentVersion) : null);
+  const latestReport = async (idea: Idea): Promise<Report | null> => (await latestVersion(idea))?.report ?? null;
   const saved = (idea: Idea, kind: ArtifactKind) => ctx.stages?.latest(idea.id, kind) ?? null;
 
   /** Reasons the idea cannot move to `to` (empty = allowed), plus the score numbers when a report exists. */
-  async function blockers(idea: Idea, to: Stage): Promise<{ reasons: string[]; overall?: number; threshold?: number; passes?: boolean; counts?: Pick<OverallOutput, "verdict" | "assessed" | "total"> }> {
+  async function blockers(idea: Idea, to: Stage): Promise<{ reasons: string[]; overall?: number; threshold?: number; passes?: boolean; counts?: Pick<Assessment, "verdict" | "assessed" | "total"> }> {
     if (to === "prototype") {
-      const report = await latestReport(idea);
-      if (!report) return { reasons: ["no report yet"] };
-      const o: OverallOutput = await ctx.engineOr502(() => engine.overall(report), true);
-      const threshold = report.gate ?? DEFAULT_GATE;
+      const stored = await latestVersion(idea);
+      if (!stored) return { reasons: ["no report yet"] };
+      const o = await ctx.assessmentOf(stored);
       const counts = { verdict: o.verdict, assessed: o.assessed, total: o.total };
-      const reasons = o.verdict === "incomplete" ? [incompleteMessage(o)] : passesGate(o) ? [] : [`overall ${o.overall} is below the gate ${threshold}`];
-      return { reasons, overall: o.overall, threshold, passes: passesGate(o), counts };
+      return { reasons: gateReasons(o, stored.report), overall: o.overall, threshold: o.gate, passes: passesGate(o), counts };
     }
     if (to === "plan") return { reasons: saved(idea, "prototype") ? [] : ["no saved prototype spec"] };
     if (to === "launch") return { reasons: saved(idea, "plan") ? [] : ["no saved build plan"] };
@@ -165,12 +181,12 @@ export function registerStageRoutes(app: Hono<StageEnv, any, any>, ctx: StageCtx
     const b = next ? await blockers(idea, next) : { reasons: ["final stage"] };
     let { overall, threshold, counts } = b;
     if (overall === undefined) {
-      const report = await latestReport(idea);
-      if (report) {
-        const o = await ctx.engineOr502(() => engine.overall(report), true);
+      const stored = await latestVersion(idea);
+      if (stored) {
+        const o = await ctx.assessmentOf(stored);
         overall = o.overall;
         counts = { verdict: o.verdict, assessed: o.assessed, total: o.total };
-        threshold = report.gate ?? DEFAULT_GATE;
+        threshold = o.gate;
       }
     }
     const artifacts = artifactInfo(idea);
@@ -215,7 +231,7 @@ export function registerStageRoutes(app: Hono<StageEnv, any, any>, ctx: StageCtx
     const b = await blockers(idea, to);
     if (b.reasons.length) {
       // gate refusals keep the fields the web app reads (overall, gate as a number, reason)
-      const gateFields = to === "prototype" && b.overall !== undefined ? { ok: false, overall: b.overall, gate: b.threshold, reason: b.counts?.verdict === "incomplete" ? "incomplete" : "below gate", ...(b.counts ?? {}) } : {};
+      const gateFields = to === "prototype" && b.overall !== undefined ? { ok: false, overall: b.overall, gate: b.threshold, reason: b.counts?.verdict === "incomplete" ? "incomplete" : b.counts?.verdict === "needs-evidence" ? "needs evidence" : "below gate", ...(b.counts ?? {}) } : {};
       return c.json({ error: b.reasons[0], violations: b.reasons, ...gateFields }, 409);
     }
     if (!(await repo.setStage(idea.userId, idea.id, to, idea.stage))) throw new HTTPException(409, { message: "the stage changed concurrently; reload and retry" });
@@ -358,21 +374,18 @@ export function registerStageRoutes(app: Hono<StageEnv, any, any>, ctx: StageCtx
 
   async function bundle(idea: Idea) {
     requireStage(idea, "plan");
-    const report = await latestReport(idea);
+    const stored = await latestVersion(idea);
+    const report = stored?.report ?? null;
     const proto = saved(idea, "prototype");
     const plan = saved(idea, "plan");
     const missing = [!report && "no report yet", !proto && "no saved prototype spec", !plan && "no saved build plan"].filter((x): x is string => !!x);
     if (missing.length) fail(409, "launch bundle is not ready", missing);
-    const o = await ctx.engineOr502(() => engine.overall(report!), true);
+    const assessment = await ctx.assessmentOf(stored!);
     const files = buildBundleFiles({
       ideaId: idea.id,
       raw: idea.raw,
       report: report!,
-      overall: o.overall,
-      passesGate: passesGate(o),
-      verdict: o.verdict,
-      assessed: o.assessed,
-      total: o.total,
+      assessment,
       prototype: proto!.json as unknown as PrototypeSpec,
       plan: plan!.json as unknown as BuildPlan,
       prototypeBasis: proto!.basis,

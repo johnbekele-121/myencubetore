@@ -1,6 +1,8 @@
 """Where proposed patches go. The orchestrator calls a sink; only services/api ever writes a report.
 
-- BundleSink: offline/CLI. Keeps a ReportView, records every rebased patch, writes a run bundle (JSON).
+- BundleSink: offline/CLI. Keeps a ReportView, records every rebased patch, writes a run bundle (JSON). It
+  behaves like the API for scoring: version 1 gets `scoringModel: 2` with every dimension unassessed, and each
+  patch goes through the engine's `score.applyPatch`, whose assessment it keeps.
 - HttpApiSink: services/api over HTTP (`POST /v1/reports/:ideaId/versions` for v1,
   `POST /v1/reports/:ideaId/patches` for patches). On 409 it refreshes the base version and retries once.
 """
@@ -10,13 +12,14 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 from urllib.parse import urlparse
 
 import httpx
 from mye_kit.contracts import CitedGrounding, ReportPatch
+from mye_kit.engine import EngineClient, EngineError, InProcessTransport
 
 from mye_agents.report_view import ReportView
 
@@ -26,7 +29,7 @@ class Applied:
     ok: bool
     version: int  # report version after the apply (unchanged when ok is False)
     error: str | None = None
-    pending_score_ops: list[dict[str, Any]] = field(default_factory=list)
+    assessment: dict[str, Any] | None = None  # engine Assessment after the apply (BundleSink only)
 
 
 class PatchSink(Protocol):
@@ -47,11 +50,17 @@ class PatchSink(Protocol):
 
 
 class BundleSink:
-    def __init__(self, out: Path | None = None) -> None:
+    def __init__(self, out: Path | None = None, engine: EngineClient | None = None) -> None:
         self.out = out
         self.view: ReportView | None = None
+        self.assessment: dict[str, Any] | None = None
+        self._engine = engine
         self._patches: list[dict[str, Any]] = []
-        self._pending: list[dict[str, Any]] = []
+
+    def _engine_client(self) -> EngineClient:
+        if self._engine is None:
+            self._engine = EngineClient(InProcessTransport())
+        return self._engine
 
     def _need_view(self) -> ReportView:
         if self.view is None:
@@ -59,7 +68,14 @@ class BundleSink:
         return self.view
 
     async def init_report(self, report: dict[str, Any]) -> int:
-        self.view = ReportView(report)
+        """Version 1 exactly as the API stores it: scoringModel 2, every dimension unassessed."""
+        stamped = {**report, "scoringModel": 2,
+                   "dimensions": [{**d, "assessed": False} for d in report.get("dimensions", [])]}
+        self.view = ReportView(stamped)
+        try:
+            self.assessment = self._engine_client().call("score.assess", {"report": stamped})
+        except EngineError as e:
+            raise RuntimeError(f"score.assess failed: {str(e)[:200]}") from None
         return 1
 
     async def ensure_idea(self, idea_id: str, raw: str) -> None:
@@ -105,25 +121,27 @@ class BundleSink:
         view = self._need_view()
         if patch.base_version != view.version:
             return Applied(ok=False, version=view.version, error="stale baseVersion")
-        problems = self._violations(view.snapshot(), patch)
+        report = view.snapshot()
+        problems = self._violations(report, patch)
         if problems:
             return Applied(ok=False, version=view.version, error="; ".join(problems)[:300])
-        new = view.version + 1
-        pending = view.apply_data_ops(patch, new)
+        try:
+            out = self._engine_client().call("score.applyPatch", {"report": report, "patch": patch.dump()})
+        except EngineError as e:
+            return Applied(ok=False, version=view.version, error=str(e)[:300])
+        view.replace(out["report"])
+        self.assessment = out["assessment"]
         self._patches.append(patch.dump())
-        self._pending.extend(pending)
-        return Applied(ok=True, version=new, pending_score_ops=pending)
+        return Applied(ok=True, version=view.version, assessment=self.assessment)
 
     def bundle(self) -> dict[str, Any]:
-        """{report, patches: [...], pendingScoreOps: [...], warnings: [...]} (CLI --out)."""
+        """{report, patches: [...], assessment, warnings: [...]} (CLI --out)."""
         view = self._need_view()
         return {
             "report": view.snapshot(),
             "patches": list(self._patches),
-            "pendingScoreOps": list(self._pending),
+            "assessment": self.assessment,
             "warnings": list(view.warnings),
-            "preview": True,
-            "note": "offline preview: scores are not evaluated (pendingScoreOps were not applied)",
         }
 
     def write(self) -> Path | None:

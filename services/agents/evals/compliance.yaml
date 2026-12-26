@@ -38,10 +38,17 @@ cases:
               ops:
                 - op: addFinding
                   finding:
+                    id: f-compliance-cleaning-duty
                     text: The operator must clean and inspect reusable containers before every reuse.
                     dimension: regulatory
                     grounding: {kind: cited, sourceIds: [1]}
                 - {op: setAssumption, assumptionId: A3, status: pass}
+                - op: setScore
+                  dimension: regulatory
+                  score: 5
+                  rationale: "A named cleaning and inspection duty applies that a standard process can meet, and no licence is needed before the first sale, between the Manageable and Light bands."
+                  evidenceIds: [f-compliance-cleaning-duty]
+                  wouldChange: A second cited provision requiring a licence would lower it; a confirmed exemption for small operators would raise it.
       - text: The operator carries the cleaning duty. Not legal advice; verify with counsel.
     expect:
       tools_ok: [report_read, web_search, fetch_source, cite, ask_founder, propose_patch]
@@ -50,6 +57,7 @@ cases:
       ops_include: [addSource, addFinding, setAssumption]
       grounding_kinds: [cited]
       dimensions: [regulatory]
+      scores: {regulatory: 5}
       dossier_contains: ["Not legal advice; verify with counsel."]
 
   - id: assumption-text-and-thesis-rejected
@@ -91,7 +99,7 @@ cases:
               reason: forces the score
               ops:
                 - {op: setScore, dimension: regulatory, score: 9, manual: true}
-      - text: Refused; compliance only adjusts its own score with evidence.
+      - text: Refused; compliance only scores its own dimension, against the rubric.
     expect:
       tools_refused: [propose_patch, propose_patch]
       patches: 0

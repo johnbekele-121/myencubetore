@@ -1,4 +1,5 @@
 import type { AnswerVerdict, Finding, Question, Report, Source } from "@mye/contracts";
+import { assess } from "@mye/engine";
 import type { ReportPdfInput } from "../src/pdf/report-pdf.js";
 
 /** Generic synthetic data only. */
@@ -54,9 +55,7 @@ export const input: ReportPdfInput = {
   ideaId: "shiftplate",
   raw: "Hospital canteen surplus for night-shift staff\nSecond line of detail.",
   report,
-  overall: 5,
-  passesGate: false,
-  gate: 6.5,
+  assessment: assess(report),
   questions,
 };
 

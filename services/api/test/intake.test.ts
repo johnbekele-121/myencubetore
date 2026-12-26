@@ -371,7 +371,7 @@ describe("intake storage", () => {
     migrate(old);
     expect(cols(old)).toEqual(expect.arrayContaining(["intake_status", "brief_json", "scenario_json", "intake_json"]));
     expect(old.prepare("SELECT id, intake_status FROM ideas").all()).toEqual([{ id: "old-idea", intake_status: null }]);
-    expect(MIGRATIONS).toHaveLength(7);
+    expect(MIGRATIONS).toHaveLength(8); // 8 adds questions.dimension_key
   });
 
   it.each(repos)("round-trips the intake fields (%s)", async (_n, mkRepo) => {

@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import type { AnswerVerdict, Question } from "@mye/contracts";
 import { Avatar, Button, EmptyState, ErrorState, Field, PageHeader, Skeleton, StatusDot, Table, Textarea, type TableColumn } from "@mye/ui";
 import { ApiError, api, type AnswerResult, type PersonaCard } from "../../api/client";
@@ -157,9 +157,16 @@ function QaView({ ideaId, questions, cards }: { ideaId: string; questions: Quest
     const order = new Map(cards.map((c, i) => [c.id as string, i]));
     return [...questions].sort((a, b) => (order.get(a.by) ?? 999) - (order.get(b.by) ?? 999) || a.by.localeCompare(b.by));
   }, [questions, cards]);
-  const [chosen, setChosen] = useState<string | null>(null);
+  // `?question=<id>` opens that question (the Report links its open questions here)
+  const [params] = useSearchParams();
+  // a click picks a question; a new `?question=` value (Report links, back/forward) takes over from the click
+  const asked = params.get("question");
+  const [picked, setPicked] = useState<{ id: string; forParam: string | null } | null>(null);
+  const chosen = picked && picked.forParam === asked ? picked.id : asked;
   const panelRef = useRef<HTMLDivElement>(null);
-  const current = sorted.find((q) => q.id === chosen) ?? sorted.find((q) => q.status === "open") ?? (sorted[0] as Question);
+  // an id that matches no question leaves the list unselected (nothing is silently opened instead)
+  const unknownAsked = chosen !== null && !sorted.some((q) => q.id === chosen);
+  const current: Question | undefined = unknownAsked ? undefined : (sorted.find((q) => q.id === chosen) ?? sorted.find((q) => q.status === "open") ?? sorted[0]);
   const count = (s: Question["status"]) => questions.filter((q) => q.status === s).length;
   const rejected = count("rejected");
   const persona = (id: string) => cards.find((c) => c.id === id);
@@ -185,9 +192,9 @@ function QaView({ ideaId, questions, cards }: { ideaId: string; questions: Quest
         <button
           type="button"
           className="qa-pick"
-          aria-pressed={q.id === current.id}
+          aria-pressed={q.id === current?.id}
           onClick={() => {
-            setChosen(q.id);
+            setPicked({ id: q.id, forParam: asked });
             panelRef.current?.scrollIntoView?.({ block: "nearest" });
           }}
           {...anchorProps("qa", anchorId(q.id))}
@@ -201,9 +208,15 @@ function QaView({ ideaId, questions, cards }: { ideaId: string; questions: Quest
     <>
       <PageHeader title="Q&A" description={`${count("open")} open, ${count("answered")} answered, ${count("accepted")} accepted${rejected ? `, ${rejected} rejected` : ""}. Pick a question to answer it.`} />
       <div className="qa-split">
-        <Table columns={columns} rows={sorted} rowKey={(q) => q.id} label="Questions" isSelected={(q) => q.id === current.id} />
+        <Table columns={columns} rows={sorted} rowKey={(q) => q.id} label="Questions" isSelected={(q) => q.id === current?.id} />
         <div ref={panelRef}>
-          <AnswerPanel key={current.id} ideaId={ideaId} question={current} card={persona(current.by)} />
+          {current ? (
+            <AnswerPanel key={current.id} ideaId={ideaId} question={current} card={persona(current.by)} />
+          ) : (
+            <p className="qa-muted" role="status">
+              That question was not found. Pick one from the list.
+            </p>
+          )}
         </div>
       </div>
     </>

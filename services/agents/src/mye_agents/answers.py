@@ -45,6 +45,7 @@ class QuestionIn(KitModel):
     idea_id: str
     by: str
     dimension: str
+    dimension_key: str | None = None
     question: str
     why: str
     rubric: Annotated[list[str], Field(min_length=4, max_length=4)]

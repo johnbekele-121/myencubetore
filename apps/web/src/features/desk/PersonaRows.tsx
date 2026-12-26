@@ -1,8 +1,10 @@
 // Persona rows and the live stream panel of the Agent desk (file name kept from the card layout).
-import { Avatar, StatusDot, type Tone } from "@mye/ui";
+import { Avatar, Badge, StatusDot, type Tone } from "@mye/ui";
 import { useAnchor } from "../../anchors";
 import type { PersonaRun, PersonaStatus } from "../../state/runStore";
+import { CONFIDENCE_LABEL, CONFIDENCE_TONE, fmtScore } from "../../lib/verdict";
 import { formatDuration, lastLine } from "./format";
+import type { OwnedScore } from "./scores";
 import { StreamPane } from "./StreamPane";
 
 export interface ViewCard {
@@ -48,6 +50,7 @@ export function PersonaRow({
   selected,
   panelId,
   onSelect,
+  scores = [],
 }: {
   card: ViewCard;
   run: PersonaRun | undefined;
@@ -55,6 +58,8 @@ export function PersonaRow({
   selected: boolean;
   panelId: string;
   onSelect: () => void;
+  /** Scores this persona set in the latest report; shown once there are any. */
+  scores?: OwnedScore[];
 }) {
   const anchor = useAnchor("persona", card.id);
   return (
@@ -80,11 +85,25 @@ export function PersonaRow({
           {activity(status, run)}
         </span>
       </button>
+      {scores.length > 0 ? (
+        <ul className="desk-scores" aria-label={`${card.name} scores`}>
+          {scores.map((sc) => (
+            <li key={sc.key} className="desk-score">
+              <span className="desk-score-head">
+                <span className="desk-score-dim">{sc.label}</span>
+                <b className="desk-score-num">{fmtScore(sc.score)}</b>
+                {sc.confidence ? <Badge tone={CONFIDENCE_TONE[sc.confidence]}>{`${CONFIDENCE_LABEL[sc.confidence]} confidence`}</Badge> : null}
+              </span>
+              {sc.rationale ? <span className="desk-score-why">{sc.rationale}</span> : null}
+            </li>
+          ))}
+        </ul>
+      ) : null}
     </li>
   );
 }
 
-export function PersonaPanel({ card, run, status, panelId }: { card: ViewCard; run: PersonaRun | undefined; status: ShownStatus; panelId: string }) {
+export function PersonaPanel({ card, run, status, panelId, scores = [] }: { card: ViewCard; run: PersonaRun | undefined; status: ShownStatus; panelId: string; scores?: OwnedScore[] }) {
   return (
     <section id={panelId} className="desk-panel" aria-label={`${card.name} live output`}>
       <header className="desk-panel-head">
@@ -95,6 +114,29 @@ export function PersonaPanel({ card, run, status, panelId }: { card: ViewCard; r
         </StatusDot>
       </header>
       {run?.durationMs !== undefined ? <p className="desk-muted">Took {formatDuration(run.durationMs)}</p> : null}
+      {scores.length > 0 ? (
+        <>
+          <h3>Scores</h3>
+          <ul className="desk-scores desk-scores-full" aria-label={`${card.name} scores in the report`}>
+            {scores.map((sc) => (
+              <li key={sc.key} className="desk-score">
+                <span className="desk-score-head">
+                  <span className="desk-score-dim">{sc.label}</span>
+                  <b className="desk-score-num">{fmtScore(sc.score)}</b>
+                  {sc.confidence ? <Badge tone={CONFIDENCE_TONE[sc.confidence]}>{`${CONFIDENCE_LABEL[sc.confidence]} confidence`}</Badge> : null}
+                </span>
+                {sc.rationale ? <span className="desk-score-why">{sc.rationale}</span> : null}
+                {sc.wouldChange ? (
+                  <span className="desk-score-why">
+                    <b>What would change this: </b>
+                    {sc.wouldChange}
+                  </span>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        </>
+      ) : null}
       <h3>Tool calls</h3>
       <div className="desk-pane" role="region" aria-label={`${card.name} tool calls`} tabIndex={0}>
         {run && run.tools.length > 0 ? (

@@ -11,7 +11,7 @@ from functools import cache
 from pathlib import Path
 
 import yaml
-from mye_kit import schemas
+from mye_kit import rubrics, schemas
 from mye_kit.contracts import PERSONA_IDS, PersonaSpec
 
 from . import SERVICE_ROOT
@@ -45,6 +45,25 @@ def parse(text: str, source: str = "<string>") -> tuple[dict, str]:
     return meta, body.strip()
 
 
+def rubric_section(owns: list[str], source: str) -> str:
+    """"## Scoring rubric" for the dimensions a persona owns; fails if one has no rubric."""
+    if not owns:
+        return ""
+    parts = []
+    for key in owns:
+        try:
+            parts.append(rubrics.render(key))
+        except rubrics.RubricError as e:
+            raise PersonaError(f"{source}: owned dimension {key!r} has no valid rubric ({e})") from None
+    return "## Scoring rubric\n\n" + "\n\n".join(parts)
+
+
+def finding_id_section(pid: str) -> str:
+    """The literal finding-id prefix of this persona, so it is never read as a free label."""
+    return (f"## Finding ids\n\nYour finding ids start with `f-{pid}-`, for example `f-{pid}-key-point`; "
+            f"every finding gets its own slug after it. Use no other prefix.")
+
+
 @cache
 def load_all() -> dict[str, Persona]:
     root = personas_dir()
@@ -56,7 +75,10 @@ def load_all() -> dict[str, Persona]:
         meta, body = parse(path.read_text(), path.name)
         if meta["id"] != path.stem:
             raise PersonaError(f"{path.name}: id {meta['id']!r} must match filename")
-        out[meta["id"]] = Persona(PersonaSpec.model_validate(meta), f"{body}\n\n{shared}")
+        spec = PersonaSpec.model_validate(meta)
+        section = rubric_section(list(spec.owns), path.name)
+        parts = (body, finding_id_section(meta["id"]), section, shared)
+        out[meta["id"]] = Persona(spec, "\n\n".join(x for x in parts if x))
     missing = set(PERSONA_IDS) - set(out)
     if missing:
         raise PersonaError(f"missing persona specs: {sorted(missing)}")

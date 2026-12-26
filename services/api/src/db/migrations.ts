@@ -113,6 +113,8 @@ export const MIGRATIONS: readonly string[] = [
    ALTER TABLE ideas ADD COLUMN brief_json TEXT;
    ALTER TABLE ideas ADD COLUMN scenario_json TEXT;
    ALTER TABLE ideas ADD COLUMN intake_json TEXT;`,
+  // 8: scoring model 2: the dimension key a question is about (nullable; old questions fall back to the owning persona's single dimension on read)
+  `ALTER TABLE questions ADD COLUMN dimension_key TEXT;`,
 ];
 
 export function migrate(db: Database.Database, migrations: readonly string[] = MIGRATIONS): void {

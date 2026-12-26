@@ -38,6 +38,17 @@ class Scenario(Model):
     funding: Literal["bootstrapped", "angel", "vc", "grant"]
 
 
+EvidenceIds = Annotated[list[str], Field(max_length=12)]
+ScoreRationale = Annotated[str, Field(min_length=3, max_length=600)]
+ScoreWouldChange = Annotated[str, Field(min_length=3, max_length=240)]
+
+
+def _unique_ids(v: list[str] | None) -> list[str] | None:
+    if v is not None and len(set(v)) != len(v):
+        raise ValueError("evidenceIds must be unique")
+    return v
+
+
 class Dimension(Model):
     key: Annotated[str, Field(pattern=r"^[a-z_]+$")]
     label: str
@@ -46,6 +57,9 @@ class Dimension(Model):
     manual: bool = False
     owner: PersonaId
     assessed: bool | None = None
+    rationale: Annotated[str, Field(max_length=600)] | None = None
+    evidence_ids: EvidenceIds | None = None
+    would_change: Annotated[str, Field(max_length=240)] | None = None
 
 
 class CitedGrounding(Model):
@@ -66,6 +80,13 @@ class EstimateGrounding(Model):
 Grounding = Annotated[CitedGrounding | GraphGrounding | EstimateGrounding, Field(discriminator="kind")]
 
 
+class FindingAnswer(Model):
+    """Set only by services/api when it applies a founder-answer patch."""
+
+    question_id: Annotated[str, Field(pattern=r"^[A-Za-z0-9_.:-]{1,64}$")]
+    verdict: Literal["accepted", "partial"]
+
+
 class Finding(Model):
     id: str
     persona: PersonaId
@@ -74,6 +95,7 @@ class Finding(Model):
     grounding: Grounding
     markets: list[Annotated[str, Field(pattern=r"^[A-Z]{2}$")]] | None = None
     founder_input: bool = False
+    answer: FindingAnswer | None = None
 
 
 class Assumption(Model):
@@ -110,6 +132,7 @@ class Report(Model):
     assumptions: list[Assumption]
     sources: list[Source]
     gate: Annotated[float, Field(ge=0, le=10)] = 6.5
+    scoring_model: Literal[2] | None = None  # absent = legacy flat model; the API sets 2 on version 1
     created_at: str = Field(default_factory=utcnow)
 
 
@@ -147,13 +170,23 @@ class SetScore(Model):
     dimension: str
     score: Annotated[float, Field(ge=0, le=10)]
     manual: bool = False
+    rationale: ScoreRationale | None = None
+    evidence_ids: EvidenceIds | None = None
+    would_change: ScoreWouldChange | None = None
+
+    _unique = field_validator("evidence_ids")(_unique_ids)
 
 
 class AdjustScore(Model):
     op: Literal["adjustScore"] = "adjustScore"
     dimension: str
     delta: Annotated[float, Field(ge=-2, le=2)]
-    evidence: str
+    evidence: str | None = None  # deprecated free text; prefer evidence_ids
+    rationale: ScoreRationale | None = None
+    evidence_ids: EvidenceIds | None = None
+    would_change: ScoreWouldChange | None = None
+
+    _unique = field_validator("evidence_ids")(_unique_ids)
 
 
 class SetScenario(Model):
@@ -349,13 +382,20 @@ class PersonaSpec(Model):
 
 # ---------- engine ----------
 EngineOp = Literal[
-    "score.overall", "score.applyPatch", "graph.coverage", "graph.founderFit", "graph.capabilities",
+    "score.overall", "score.assess", "score.applyPatch", "graph.coverage", "graph.founderFit",
+    "graph.capabilities",
     "finance.plan", "finance.unitEconomics", "search.query", "sensitivity.filter",
 ]
 ENGINE_OPS: tuple[str, ...] = EngineOp.__args__  # type: ignore[attr-defined]
 
 
-Verdict = Literal["go", "conditional", "no-go", "incomplete"]
+Verdict = Literal["go", "conditional", "no-go", "needs-evidence", "incomplete"]
+ConfidenceLevel = Literal["low", "medium", "high"]
+Lens = Literal["bootstrapped", "angel", "vc", "grant"]
+ReasonCode = Literal[
+    "incomplete", "dealbreaker", "low-confidence", "below-no-go-floor", "core-low-confidence",
+    "core-unassessed", "unconfirmed-low-score", "below-gate",
+]
 UnitEconomicsWarning = Literal[
     "negative_contribution", "ltv_below_cac", "ltv_below_3x_cac", "high_churn", "below_break_even",
 ]
@@ -367,6 +407,82 @@ class OverallOutput(Model):
     verdict: Verdict
     assessed: Annotated[int, Field(ge=0)]
     total: Annotated[int, Field(ge=0)]
+
+
+class AssessInput(Model):
+    report: Report
+
+
+class EvidenceCounts(Model):
+    cited_sources: Annotated[int, Field(ge=0)]
+    graph_findings: Annotated[int, Field(ge=0)]
+    estimates: Annotated[int, Field(ge=0)]
+    accepted_answers: Annotated[int, Field(ge=0)]
+
+
+class EvidenceDelta(Model):
+    """Extra evidence that, on its own, reaches the next level."""
+
+    cited_sources: Annotated[int, Field(ge=0)] | None = None
+    graph_findings: Annotated[int, Field(ge=0)] | None = None
+    accepted_answers: Annotated[int, Field(ge=0)] | None = None
+
+
+class NextLevel(Model):
+    level: Literal["medium", "high"]
+    alternatives: Annotated[list[EvidenceDelta], Field(min_length=1)]
+
+
+class DimensionAssessment(Model):
+    key: str
+    assessed: bool
+    score: float
+    band: Annotated[int, Field(ge=1, le=5)] | None = None
+    weight_points: float
+    weight_share: float
+    core: bool
+    confidence: ConfidenceLevel
+    evidence: EvidenceCounts
+    next_level: NextLevel | None = None
+
+
+class Dealbreaker(Model):
+    dimension: str
+    score: float
+    confidence: ConfidenceLevel
+
+
+class Reason(Model):
+    code: ReasonCode
+    dimension: str | None = None
+
+
+class Assessment(Model):
+    """Output of score.assess; stored as VersionSummary.assessment."""
+
+    model: Literal[1, 2]
+    lens: Lens
+    gate: float
+    overall: float
+    verdict: Verdict
+    confidence: ConfidenceLevel
+    assessed: int
+    total: int
+    dimensions: list[DimensionAssessment]
+    dealbreakers: list[Dealbreaker]
+    reasons: list[Reason]
+    missing_evidence: list[str]
+
+
+class VersionSummary(Model):
+    version: Annotated[int, Field(ge=1)]
+    author: str
+    reason: str
+    overall: float
+    verdict: Verdict | None = None
+    confidence: ConfidenceLevel | None = None
+    assessment: Assessment | None = None
+    created_at: str
 
 
 class UnitEconomicsInput(Model):

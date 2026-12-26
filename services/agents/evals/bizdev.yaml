@@ -5,6 +5,11 @@ cases:
     description: Cites a procurement rule, reads derived builder coverage, asks who signs, proposes gtm findings and a score nudge.
     live: true
     graph_context: {capabilities: [backend, operations], gaps: [sales]}
+    graph:
+      userId: u_example
+      version: 1
+      nodes: [{id: gap_sales, kind: unknown, label: Sales experience}]
+      edges: []
     dossiers:
       customer: "Office managers pick the vendor for shared kitchen supplies."
     search:
@@ -40,6 +45,7 @@ cases:
               ops:
                 - op: addFinding
                   finding:
+                    id: f-bizdev-direct-award
                     text: Direct awards below 5,000 per year let a small office sign without a tender.
                     dimension: gtm
                     grounding: {kind: cited, sourceIds: [1]}
@@ -48,7 +54,12 @@ cases:
                     text: A recruited sales advisor covers the sales gap before the first pilot.
                     dimension: gtm
                     grounding: {kind: graph, nodeIds: [gap_sales]}
-                - {op: adjustScore, dimension: gtm, delta: 0.5, evidence: direct award path for pilots}
+                - op: setScore
+                  dimension: gtm
+                  score: 7
+                  rationale: A named buyer role can sign a pilot without a tender and one channel is reachable, matching the Clear route band.
+                  evidenceIds: [f-bizdev-direct-award]
+                  wouldChange: Two signed pilots would support a higher band; a buyer who needs a tender would lower it.
       - text: The first pilot can be signed by an office manager without a tender. The sales gap becomes an advisor action.
     expect:
       tools_ok: [report_read, graph_query, web_search, fetch_source, cite, ask_founder, propose_patch]
@@ -56,6 +67,7 @@ cases:
       questions: 1
       dimensions: [gtm]
       grounding_kinds: [cited, graph]
+      scores: {gtm: 7}
 
   - id: foreign-dimension-rejected
     description: Pricing economics and market size belong to other personas.
@@ -74,10 +86,13 @@ cases:
       patches: 0
 
   - id: score-delta-out-of-range
-    description: adjustScore deltas are limited to -2..2 by the patch schema; the in-range retry lands.
+    description: adjustScore deltas are limited to -2..2 by the patch schema; the in-range retry, with a rationale and evidence ids that resolve, lands.
+    report:
+      findings:
+        - {id: f-bizdev-award, persona: bizdev, text: Direct awards let a small office sign a pilot., dimension: gtm, grounding: {kind: estimate, method: procurement rule review}}
     steps:
-      - tool_calls: [{name: propose_patch, input: {reason: big nudge, ops: [{op: adjustScore, dimension: gtm, delta: 5, evidence: great channel}]}}]
-      - tool_calls: [{name: propose_patch, input: {reason: nudge, ops: [{op: adjustScore, dimension: gtm, delta: 1, evidence: direct award path}]}}]
+      - tool_calls: [{name: propose_patch, input: {reason: big nudge, ops: [{op: adjustScore, dimension: gtm, delta: 5, rationale: A great channel was found for the first pilots., evidenceIds: [f-bizdev-award]}]}}]
+      - tool_calls: [{name: propose_patch, input: {reason: nudge, ops: [{op: adjustScore, dimension: gtm, delta: 1, rationale: "A buyer role signs without a tender, which fits the next band up.", evidenceIds: [f-bizdev-award], wouldChange: A buyer who needs a tender would lower it.}]}}]
       - text: A modest nudge on go-to-market.
     expect:
       tools_refused: [propose_patch]
@@ -90,7 +105,7 @@ cases:
     steps:
       - tool_calls:
           - {name: engine_unit_economics, input: {currency: PLN, unitPrice: 29}}
-          - {name: engine_score, input: {op: overall}}
+          - {name: engine_score, input: {op: assess}}
       - text: Pricing maths is left to the financial modeler.
     expect:
       tools_refused: [engine_unit_economics, engine_score]

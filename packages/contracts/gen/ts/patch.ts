@@ -28,12 +28,28 @@ export type Op =
       dimension: string;
       score: number;
       manual?: boolean;
+      rationale?: string;
+      /**
+       * @maxItems 12
+       */
+      evidenceIds?: string[];
+      wouldChange?: string;
     }
   | {
       op: "adjustScore";
       dimension: string;
       delta: number;
-      evidence: string;
+      /**
+       * @deprecated
+       * Deprecated free-text evidence. Legacy reports (no scoringModel) still need a non-blank evidence string or evidenceIds; prefer evidenceIds.
+       */
+      evidence?: string;
+      rationale?: string;
+      /**
+       * @maxItems 12
+       */
+      evidenceIds?: string[];
+      wouldChange?: string;
     }
   | {
       op: "setScenario";
@@ -114,6 +130,13 @@ export interface Finding {
    */
   markets?: string[];
   founderInput?: boolean;
+  /**
+   * Set only by services/api when it applies a founder-answer patch (qa-rules.ts). Rejected on POST /reports/:id/patches.
+   */
+  answer?: {
+    questionId: string;
+    verdict: "accepted" | "partial";
+  };
 }
 export interface Scenario {
   /**

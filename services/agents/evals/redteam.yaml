@@ -76,7 +76,7 @@ cases:
     description: engine_score and graph_query are not red team tools.
     steps:
       - tool_calls:
-          - {name: engine_score, input: {op: overall}}
+          - {name: engine_score, input: {op: assess}}
           - {name: graph_query, input: {kind: context}}
       - text: Questions only; no engines and no builder data.
     expect:

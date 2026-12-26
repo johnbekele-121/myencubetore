@@ -1,26 +1,29 @@
-import type { OverallOutput, Report, ReportPatch } from "@mye/contracts";
+import type { Assessment, ConfidenceLevel, Report, ReportPatch, Verdict } from "@mye/contracts";
 import * as wasm from "@mye/engine";
 
-/** Engine ops used by the API. */
+/** What `score.applyPatch` returns, with the before/after values the API stores and publishes. */
 export interface ApplyPatchResult {
   report: Report;
   overallBefore: number;
   overallAfter: number;
   changed: string[]; // dimension keys whose score changed
+  /** Assessment of the patched report: the single source of overall, verdict and confidence. */
+  assessment: Assessment;
+  verdictBefore: Verdict;
+  confidenceBefore: ConfidenceLevel;
 }
-/** Contract shape: overall over assessed dimensions only, plus verdict and assessed/total counts. */
-export type { OverallOutput };
 
 /** The gate is open only on a "go" verdict. */
-export const passesGate = (o: Pick<OverallOutput, "verdict">): boolean => o.verdict === "go";
+export const passesGate = (o: Pick<Assessment, "verdict">): boolean => o.verdict === "go";
 
 /** Message for a refused gate when too few dimensions were assessed. */
-export const incompleteMessage = (o: Pick<OverallOutput, "assessed" | "total">): string =>
+export const incompleteMessage = (o: Pick<Assessment, "assessed" | "total">): string =>
   `Report incomplete: ${o.assessed} of ${o.total} dimensions assessed. Re-run due diligence.`;
 
 export interface EngineClient {
   applyPatch(report: Report, patch: ReportPatch): Promise<ApplyPatchResult>;
-  overall(report: Report): Promise<OverallOutput>;
+  /** Overall, confidence, dealbreakers and verdict of a report (`score.assess`). */
+  assess(report: Report): Promise<Assessment>;
 }
 
 export class EngineError extends Error {
@@ -33,13 +36,30 @@ export class EngineError extends Error {
   }
 }
 
+interface RawApply {
+  report: Report;
+  diff: { changedDims: string[]; overallBefore: number; overallAfter: number; verdictBefore: Verdict; confidenceBefore: ConfidenceLevel };
+  assessment: Assessment;
+}
+
 /** In-process engine: the Rust score engine compiled to WASM (@mye/engine). */
 export class WasmEngineClient implements EngineClient {
   async applyPatch(report: Report, patch: ReportPatch): Promise<ApplyPatchResult> {
-    return this.run(() => wasm.applyPatch(report, patch));
+    return this.run(() => {
+      const out = wasm.call<RawApply>("score.applyPatch", { report, patch });
+      return {
+        report: out.report,
+        overallBefore: out.diff.overallBefore,
+        overallAfter: out.diff.overallAfter,
+        changed: out.diff.changedDims,
+        assessment: out.assessment,
+        verdictBefore: out.diff.verdictBefore,
+        confidenceBefore: out.diff.confidenceBefore,
+      };
+    });
   }
-  async overall(report: Report): Promise<OverallOutput> {
-    return this.run(() => toOverallOutput(wasm.overall(report), report));
+  async assess(report: Report): Promise<Assessment> {
+    return this.run(() => wasm.assess(report));
   }
   private run<T>(fn: () => T): T {
     try {
@@ -53,15 +73,4 @@ export class WasmEngineClient implements EngineClient {
 
 export function defaultEngine(): EngineClient {
   return new WasmEngineClient();
-}
-
-/**
- * Accept the engine's OverallOutput as is. An engine build that predates the assessed contract returns
- * `{overall, passesGate}`; derive the verdict and counts from the report so callers see one shape.
- */
-function toOverallOutput(raw: unknown, report: Report): OverallOutput {
-  const r = raw as Partial<OverallOutput> & { passesGate?: boolean };
-  if (r.verdict !== undefined && r.assessed !== undefined && r.total !== undefined) return r as OverallOutput;
-  const total = report.dimensions.length;
-  return { overall: r.overall ?? 0, verdict: r.passesGate ? "go" : "conditional", assessed: total, total };
 }

@@ -1,0 +1,77 @@
+{
+  "key": "competition",
+  "label": "Competition",
+  "measures": "How open the field is: how many players already serve this buyer, and whether a newcomer can win and hold a position.",
+  "bands": [
+    {
+      "range": [
+        1,
+        2
+      ],
+      "name": "Dominated",
+      "summary": "Scaled incumbents already sell the same thing to the same buyer and can copy any edge quickly.",
+      "criteria": [
+        "One or more scaled incumbents sell a near-identical product to the same buyer at or below the intended price.",
+        "Incumbents could match the newcomer's differentiator within months using existing customers or channels.",
+        "No buyer segment exists that incumbents ignore."
+      ]
+    },
+    {
+      "range": [
+        3,
+        4
+      ],
+      "name": "Crowded",
+      "summary": "Many direct players sell a similar product and buyers switch freely.",
+      "criteria": [
+        "More than five direct competitors sell a near-identical product in the launch market.",
+        "The difference is price or features that competitors have shipped or could ship in one release.",
+        "Buyers face no contract, data or network lock-in when switching."
+      ]
+    },
+    {
+      "range": [
+        5,
+        6
+      ],
+      "name": "Contested",
+      "summary": "A handful of players, each with a different focus; the edge is real but matchable within a year.",
+      "criteria": [
+        "Three to five direct competitors, each serving a different segment or price point.",
+        "The newcomer's differentiator is real, but a funded competitor could match it within a year.",
+        "Customers face some switching cost, such as setup or stored data."
+      ]
+    },
+    {
+      "range": [
+        7,
+        8
+      ],
+      "name": "Open wedge",
+      "summary": "Few direct players, or a named segment they ignore, with a structural reason a newcomer can win.",
+      "criteria": [
+        "Fewer than three direct competitors, or all direct players ignore a segment the idea names.",
+        "The advantage is structural (channel conflict for incumbents, exclusive access, a cost basis they lack), not just a feature.",
+        "Switching costs protect customers once won."
+      ]
+    },
+    {
+      "range": [
+        9,
+        10
+      ],
+      "name": "Defensible",
+      "summary": "No direct competitor serves this buyer; the position strengthens with use and is slow to copy.",
+      "criteria": [
+        "Substitutes are manual or clearly inferior and no direct competitor sells to this buyer.",
+        "The advantage grows with use (proprietary data, network effects, exclusive supply, a held licence).",
+        "Matching it would take incumbents a rebuild or several years."
+      ]
+    }
+  ],
+  "evidenceHints": [
+    "Named competitors with what they actually sell and for how much",
+    "Segments each competitor serves or ignores",
+    "Switching costs visible in contracts or product design"
+  ]
+}

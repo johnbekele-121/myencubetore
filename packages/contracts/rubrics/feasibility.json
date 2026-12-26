@@ -1,0 +1,77 @@
+{
+  "key": "feasibility",
+  "label": "Feasibility",
+  "measures": "Whether the product can be built and run at the needed quality, on the timeline and with the technology the plan assumes.",
+  "bands": [
+    {
+      "range": [
+        1,
+        2
+      ],
+      "name": "Not buildable",
+      "summary": "The core promise needs something that does not exist or cannot be obtained.",
+      "criteria": [
+        "The core function needs a capability nobody has shown at the required accuracy, scale or cost.",
+        "The product depends on data, access or hardware that no one will supply.",
+        "Physical, legal or economic limits contradict the core promise."
+      ]
+    },
+    {
+      "range": [
+        3,
+        4
+      ],
+      "name": "Major unknowns",
+      "summary": "The core function works only in demos, or depends on a third party that can refuse.",
+      "criteria": [
+        "The core function has been shown in a lab or demo but is not in production anywhere.",
+        "It needs an approval, data licence or integration that the third party has not agreed to and can refuse.",
+        "A first usable version needs more than 12 months from a small team."
+      ]
+    },
+    {
+      "range": [
+        5,
+        6
+      ],
+      "name": "Buildable with risk",
+      "summary": "Every component exists in production, but one hard problem remains.",
+      "criteria": [
+        "Every core component is in production elsewhere, but the combination is new.",
+        "One named hard problem (an integration, a supply-side or operational constraint) has no proven solution at this scale.",
+        "A first usable version takes 6 to 12 months from a small team."
+      ]
+    },
+    {
+      "range": [
+        7,
+        8
+      ],
+      "name": "Straightforward",
+      "summary": "Off-the-shelf components, known failure modes and a first version within about six months.",
+      "criteria": [
+        "All components are used in production by comparable products.",
+        "A first usable version takes 3 to 6 months from a small team.",
+        "Operations need no scarce asset, and the failure modes have standard mitigations."
+      ]
+    },
+    {
+      "range": [
+        9,
+        10
+      ],
+      "name": "Trivial",
+      "summary": "A working version can run within about three months and scales without redesign.",
+      "criteria": [
+        "A first version can be built in under three months from existing components, with no third-party approval.",
+        "Ten times the starting volume needs no redesign.",
+        "Any automation can be replaced by manual steps while the first customers are served."
+      ]
+    }
+  ],
+  "evidenceHints": [
+    "Production examples of each core component",
+    "Vendor pricing and published limits",
+    "Partner or integration terms"
+  ]
+}

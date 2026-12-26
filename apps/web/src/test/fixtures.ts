@@ -108,8 +108,8 @@ export const makeReport = (over: Partial<Report> = {}): Report => ({
 });
 
 export const makeVersions = (): VersionSummary[] => [
-  { version: 1, author: "system:pipeline", reason: "Initial report", overall: 6.1, createdAt: "2026-01-01T00:00:00.000Z" },
-  { version: 2, author: "founder:local", reason: "Example reason: marked an assumption as passed", overall: 6.3, createdAt: "2026-01-02T00:00:00.000Z" },
+  { version: 1, author: "system:pipeline", reason: "Initial report", overall: 6.1, verdict: "needs-evidence", confidence: "low", createdAt: "2026-01-01T00:00:00.000Z" },
+  { version: 2, author: "founder:local", reason: "Example reason: marked an assumption as passed", overall: 6.3, verdict: "conditional", confidence: "medium", createdAt: "2026-01-02T00:00:00.000Z" },
 ];
 
 export const makeStoredVersion = (over: Partial<StoredVersion> = {}): StoredVersion => ({

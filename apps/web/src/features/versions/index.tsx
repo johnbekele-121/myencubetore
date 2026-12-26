@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Finding } from "@mye/contracts";
-import { Button, EmptyState, ErrorState, PageHeader, Skeleton, StatusDot, Table, type TableColumn } from "@mye/ui";
+import { Badge, Button, EmptyState, ErrorState, PageHeader, Skeleton, StatusDot, Table, type TableColumn } from "@mye/ui";
 import { api, type PersonaCard, type ReportDiff, type VersionSummary } from "../../api/client";
 import { anchorProps } from "../../anchors";
 import { useIdeaId } from "../../app/useIdeaId";
 import { useSetUrlParams, useUrlParam } from "../../state/useUrlState";
 import { useQuery } from "../../state/useQuery";
 import { fmt } from "../report/parts";
+import { coverageText, CONFIDENCE_LABEL, CONFIDENCE_TONE, VERDICT_LABEL, VERDICT_TONE } from "../../lib/verdict";
 import { exactTime, relativeTime } from "../../lib/time";
 import "./versions.css";
 
@@ -132,7 +133,18 @@ function VersionsView({ ideaId, versions, cards }: { ideaId: string; versions: V
     { id: "when", header: "When", cell: (v) => <span title={exactTime(v.createdAt)}>{relativeTime(v.createdAt)}</span> },
     { id: "author", header: "Author", cell: (v) => authorName(v.author, cards) },
     { id: "what", header: "What changed", cell: (v) => <span className="vs-text">{v.reason}</span> },
-    { id: "overall", header: "Overall", numeric: true, cell: (v) => fmt(v.overall) },
+    {
+      id: "overall",
+      header: "Overall",
+      numeric: true,
+      cell: (v) => (v.verdict === "incomplete" ? <span className="vs-sub">{v.assessment ? `${coverageText(v.assessment.assessed, v.assessment.total)}; provisional ${fmt(v.overall)}` : `Provisional ${fmt(v.overall)}`}</span> : fmt(v.overall)),
+    },
+    { id: "verdict", header: "Verdict", cell: (v) => (v.verdict ? <StatusDot tone={VERDICT_TONE[v.verdict]}>{VERDICT_LABEL[v.verdict]}</StatusDot> : <span className="vs-sub">Not recorded</span>) },
+    {
+      id: "confidence",
+      header: "Confidence",
+      cell: (v) => (v.verdict === "incomplete" ? <span className="vs-sub">Not meaningful yet</span> : v.confidence ? <Badge tone={CONFIDENCE_TONE[v.confidence]} title="How much evidence backs the scores">{CONFIDENCE_LABEL[v.confidence]}</Badge> : <span className="vs-sub">-</span>),
+    },
   ];
 
   return (

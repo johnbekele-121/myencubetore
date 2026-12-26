@@ -16,7 +16,17 @@ from typing import Any
 
 from mye_kit.redact import redact
 
-from .fakes import FakeFetcher, FakeGraph, FakeProvider, FakeSearch, fake_engine, offline_scripts
+from .fakes import (
+    FakeFetcher,
+    FakeGraph,
+    FakeProvider,
+    FakeSearch,
+    OfflineFetcher,
+    OfflineSearch,
+    fake_engine,
+    offline_graph,
+    offline_scripts,
+)
 from .llm.config import ProviderConfig
 from .llm.http import aclose_shared
 from .router import NO_PROVIDER_HINT, Router
@@ -107,6 +117,25 @@ def format_event(ev: dict[str, Any], elapsed: float, *, stream_text: bool = Fals
     return None
 
 
+def format_assessment(a: dict[str, Any]) -> list[str]:
+    """Printable lines of an engine Assessment: every number and the verdict come from the engine."""
+    deal = ", ".join(f"{d['dimension']} (score {d['score']:g}, {d['confidence']} confidence)"
+                     for d in a.get("dealbreakers", [])) or "none"
+    lines = [
+        f"verdict: {a['verdict']}",
+        f"overall: {a['overall']:.1f} (gate {a['gate']:g}, {a['lens']} lens, model {a['model']})",
+        f"confidence: {a['confidence']}",
+        f"assessed: {a['assessed']} of {a['total']} dimensions",
+        f"dealbreakers: {deal}",
+        f"missing evidence: {', '.join(a.get('missingEvidence', [])) or 'none'}",
+    ]
+    reasons = [r["code"] + (f"({r['dimension']})" if r.get("dimension") else "")
+               for r in a.get("reasons", [])]
+    if reasons:
+        lines.append(f"reasons: {', '.join(reasons)}")
+    return lines
+
+
 def build_router(fake: bool) -> Router:
     if fake:
         cfg = ProviderConfig(id="fake", protocol="openai", base_url="http://fake", api_key=None,
@@ -142,7 +171,8 @@ async def _run(a: argparse.Namespace) -> int:
 
     note("web search is offline in phase 1")
     engine = EngineClient(LocalTransport(fake_engine())) if a.fake else default_engine()
-    tools = ToolDeps(engine=engine, search=FakeSearch(), fetcher=FakeFetcher(), graph=FakeGraph())
+    search, fetcher = (OfflineSearch(), OfflineFetcher()) if a.fake else (FakeSearch(), FakeFetcher())
+    tools = ToolDeps(engine=engine, search=search, fetcher=fetcher, graph=FakeGraph(graph=offline_graph()))
 
     bundle: BundleSink | None = None
     if a.api:
@@ -174,7 +204,14 @@ async def _run(a: argparse.Namespace) -> int:
     pipe = Pipeline(router=router, publisher=bus, sink=sink, tools=tools, max_concurrency=a.concurrency)
     req = RunRequest(run_id=run_id, idea_id=a.idea_id, user_id="local", raw_idea=a.idea,
                      scenario={"market": a.market, "funding": a.funding}, personas=a.personas)
-    result = await pipe.run(req)
+    try:
+        result = await pipe.run(req)
+    except RuntimeError as e:
+        if "engine_unavailable" not in str(e):
+            raise
+        _err("the score engine module (mye_engine) is not installed: build it with "
+             "`uv sync --all-packages` (needs the Rust toolchain), then run again")
+        return 2
 
     path = bundle.write() if bundle is not None else None
     landed = len(bundle.bundle()["patches"]) if bundle is not None and bundle.view is not None else proposed
@@ -191,6 +228,8 @@ async def _run(a: argparse.Namespace) -> int:
             f"cost: {cost}",
             f"output: {path or (a.api or 'none')}",
         ]
+        if bundle is not None and bundle.assessment is not None:
+            lines[1:1] = ["assessment:", *(f"  {x}" for x in format_assessment(bundle.assessment))]
         if result.error:
             lines.insert(1, f"error: {redact(result.error)}")
         if result.rejected:

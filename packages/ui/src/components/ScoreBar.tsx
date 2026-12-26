@@ -9,10 +9,12 @@ export interface ScoreBarProps {
   gate?: number;
   label: string;
   showValue?: boolean;
+  /** Text for the number beside the bar, already formatted (default: one decimal). */
+  valueText?: string;
 }
 
 /** Bar width is computed in CSS from --v/--max: the client does no score arithmetic. */
-export function ScoreBar({ value, max = 10, gate, label, showValue = true }: ScoreBarProps) {
+export function ScoreBar({ value, max = 10, gate, label, showValue = true, valueText }: ScoreBarProps) {
   const style = { "--v": value, "--max": max, ...(gate !== undefined ? { "--gate": gate } : {}) } as CSSProperties;
   return (
     <div className="mye-score" data-tone={toneFor(value)} style={style}>
@@ -20,7 +22,7 @@ export function ScoreBar({ value, max = 10, gate, label, showValue = true }: Sco
         <span className="mye-score-fill" />
         {gate !== undefined ? <span className="mye-score-gate" title={`Gate ${gate}`} /> : null}
       </div>
-      {showValue ? <b className="mye-score-num">{value.toFixed(1)}</b> : null}
+      {showValue ? <b className="mye-score-num">{valueText ?? value.toFixed(1)}</b> : null}
     </div>
   );
 }

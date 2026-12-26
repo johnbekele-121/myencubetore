@@ -1,30 +1,34 @@
-//! Weighted scorecard, verdict and validated report patching.
+//! Weighted scorecard, verdict, assessment and validated report patching.
 //!
-//! `services/api` is the only writer of reports; it calls [`apply_patch`] and
-//! persists the returned report as version N+1. Everything here is pure.
+//! `services/api` is the only writer of reports; it calls [`apply_patch_full`]
+//! and persists the returned report as version N+1. Everything here is pure.
+//! The scoring model itself lives in [`model`], [`confidence`] and [`assess`].
+
+pub mod assess;
+pub mod confidence;
+pub mod model;
 
 use std::collections::BTreeSet;
 
-use contracts_types::{Assumption, Dimension, Grounding, Op, Report, ReportPatch};
+use contracts_types::{
+    Assessment, Assumption, AuthorKind, ConfidenceLevel, Dimension, Grounding, Op, Report,
+    ReportPatch, Verdict,
+};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-/// Score at or above which a verdict is "Conditional" rather than "No-go".
+pub use assess::{assess, ModelError};
+
+/// Score at or above which a verdict is "Conditional" rather than "No-go" (model 1).
 pub const CONDITIONAL_FLOOR: f64 = 5.5;
 /// Largest absolute change an `adjustScore` op may make.
 pub const MAX_ADJUST: f64 = 2.0;
+/// Shortest persona rationale, after trim, under model 2.
+pub const MIN_RATIONALE: usize = 20;
+/// Most evidence ids a score op may carry.
+pub const MAX_EVIDENCE_IDS: usize = 12;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum Verdict {
-    Go,
-    Conditional,
-    NoGo,
-    /// Too few dimensions were assessed to judge.
-    Incomplete,
-}
-
-/// Result of `score.overall`.
+/// Result of `score.overall`. The legacy op never emits `needs-evidence`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OverallOutput {
@@ -61,7 +65,7 @@ pub fn min_assessed(total: usize) -> usize {
     (total * 3).div_ceil(4)
 }
 
-/// Go at or above the gate, Conditional from 5.5, otherwise No-go.
+/// Legacy verdict: Go at or above the gate, Conditional from 5.5, otherwise No-go.
 pub fn verdict(overall: f64, gate: f64) -> Verdict {
     if overall >= gate {
         Verdict::Go
@@ -72,7 +76,7 @@ pub fn verdict(overall: f64, gate: f64) -> Verdict {
     }
 }
 
-/// Overall, verdict and assessed counts in one pass.
+/// Overall, legacy verdict and assessed counts in one pass.
 pub fn summarize(dims: &[Dimension], gate: f64) -> OverallOutput {
     let total = dims.len();
     let assessed = dims.iter().filter(|d| is_assessed(d)).count();
@@ -96,7 +100,10 @@ pub struct Diff {
     pub changed_dims: Vec<String>,
     pub overall_before: f64,
     pub overall_after: f64,
+    pub verdict_before: Verdict,
     pub verdict_after: Verdict,
+    pub confidence_before: ConfidenceLevel,
+    pub confidence_after: ConfidenceLevel,
     pub added_findings: Vec<String>,
     pub removed_findings: Vec<String>,
 }
@@ -113,14 +120,30 @@ pub enum PatchError {
     UnknownDimension(String),
     #[error("score {0} outside 0..=10")]
     ScoreOutOfBounds(f64),
+    #[error("persona score {0} must be an integer 1..=10")]
+    ScoreNotInteger(f64),
     #[error("adjustScore delta {0} outside ±{MAX_ADJUST}")]
     DeltaOutOfBounds(f64),
-    #[error("adjustScore needs evidence")]
+    #[error("adjustScore delta {0} must be a non-zero integer")]
+    DeltaNotInteger(f64),
+    #[error("score op needs evidence (evidence ids; text only for legacy adjustScore)")]
     MissingEvidence,
+    #[error("{op} {dimension}: {reason}")]
+    InvalidScoreOp {
+        op: &'static str,
+        dimension: String,
+        reason: &'static str,
+    },
+    #[error("{dimension}: evidence id {id} is not a finding")]
+    UnknownEvidenceId { dimension: String, id: String },
+    #[error("{dimension}: evidence id {id} is a finding on another dimension")]
+    EvidenceOnOtherDimension { dimension: String, id: String },
     #[error("finding {0}: {1}")]
     Ungrounded(String, &'static str),
     #[error("finding {0} cites unknown source {1}")]
     UnknownSource(String, u32),
+    #[error(transparent)]
+    Model(#[from] ModelError),
     #[error("duplicate id {0}")]
     Duplicate(String),
     #[error("unknown finding {0}")]
@@ -138,11 +161,19 @@ impl PatchError {
             Self::WrongIdea { .. } => "wrong_idea",
             Self::Stale { .. } => "stale",
             Self::UnknownDimension(_) => "unknown_dimension",
-            Self::ScoreOutOfBounds(_) | Self::DeltaOutOfBounds(_) => "out_of_bounds",
-            Self::MissingEvidence | Self::Ungrounded(..) | Self::UnknownSource(..) => "ungrounded",
+            Self::ScoreOutOfBounds(_)
+            | Self::ScoreNotInteger(_)
+            | Self::DeltaOutOfBounds(_)
+            | Self::DeltaNotInteger(_) => "out_of_bounds",
+            Self::MissingEvidence
+            | Self::Ungrounded(..)
+            | Self::UnknownSource(..)
+            | Self::EvidenceOnOtherDimension { .. } => "ungrounded",
             Self::Duplicate(_) => "duplicate",
-            Self::UnknownFinding(_) | Self::UnknownAssumption(_) => "unknown_target",
-            Self::ThesisTooShort => "invalid",
+            Self::UnknownFinding(_)
+            | Self::UnknownAssumption(_)
+            | Self::UnknownEvidenceId { .. } => "unknown_target",
+            Self::ThesisTooShort | Self::InvalidScoreOp { .. } | Self::Model(_) => "invalid",
         }
     }
 }
@@ -180,10 +211,96 @@ fn dim_mut<'a>(r: &'a mut Report, key: &str) -> Result<&'a mut Dimension, PatchE
         .ok_or_else(|| PatchError::UnknownDimension(key.into()))
 }
 
+fn is_whole(x: f64) -> bool {
+    x.is_finite() && x.fract() == 0.0
+}
+
+/// Score-op fields shared by `setScore` and `adjustScore`.
+struct ScoreMeta<'a> {
+    op: &'static str,
+    dimension: &'a str,
+    rationale: &'a Option<String>,
+    evidence_ids: &'a Option<Vec<String>>,
+    would_change: &'a Option<String>,
+}
+
+fn invalid(m: &ScoreMeta, reason: &'static str) -> PatchError {
+    PatchError::InvalidScoreOp {
+        op: m.op,
+        dimension: m.dimension.to_string(),
+        reason,
+    }
+}
+
+/// Rules that depend on author and model but not on the final report.
+/// `strict` is true for persona authors under model 2.
+fn check_meta(m: &ScoreMeta, strict: bool) -> Result<(), PatchError> {
+    if let Some(ids) = m.evidence_ids {
+        if ids.len() > MAX_EVIDENCE_IDS {
+            return Err(invalid(m, "more than 12 evidence ids"));
+        }
+        let distinct: BTreeSet<&String> = ids.iter().collect();
+        if distinct.len() != ids.len() {
+            return Err(invalid(m, "duplicate evidence ids"));
+        }
+    }
+    if strict {
+        let long_enough = m
+            .rationale
+            .as_deref()
+            .is_some_and(|r| r.trim().chars().count() >= MIN_RATIONALE);
+        if !long_enough {
+            return Err(invalid(m, "rationale needs at least 20 characters"));
+        }
+        if m.evidence_ids.as_ref().is_none_or(Vec::is_empty) {
+            return Err(PatchError::MissingEvidence);
+        }
+    }
+    Ok(())
+}
+
+/// Evidence ids must name findings on the scored dimension, in the report
+/// after every op ran (a finding added later in the same patch counts).
+fn check_evidence_ids(r: &Report, dimension: &str, ids: &[String]) -> Result<(), PatchError> {
+    for id in ids {
+        match r.findings.iter().find(|f| &f.id == id) {
+            None => {
+                return Err(PatchError::UnknownEvidenceId {
+                    dimension: dimension.into(),
+                    id: id.clone(),
+                })
+            }
+            Some(f) if f.dimension.as_deref() != Some(dimension) => {
+                return Err(PatchError::EvidenceOnOtherDimension {
+                    dimension: dimension.into(),
+                    id: id.clone(),
+                })
+            }
+            Some(_) => {}
+        }
+    }
+    Ok(())
+}
+
+/// Replace rationale, evidence ids and would-change; absent values clear them.
+fn set_meta(d: &mut Dimension, m: &ScoreMeta) {
+    d.rationale = m.rationale.clone();
+    d.evidence_ids = m.evidence_ids.clone();
+    d.would_change = m.would_change.clone();
+}
+
 /// Validate and apply a patch. Ops run in order, so an `addSource` can be
 /// cited by a later `addFinding` in the same patch. All-or-nothing: on error
 /// the input report is untouched. `createdAt` is copied; the API stamps it.
 pub fn apply_patch(report: &Report, patch: &ReportPatch) -> Result<(Report, Diff), PatchError> {
+    apply_patch_full(report, patch).map(|(r, d, _)| (r, d))
+}
+
+/// [`apply_patch`] plus the assessment of the patched report.
+pub fn apply_patch_full(
+    report: &Report,
+    patch: &ReportPatch,
+) -> Result<(Report, Diff, Assessment), PatchError> {
     if patch.idea_id != report.idea_id {
         return Err(PatchError::WrongIdea {
             expected: report.idea_id.clone(),
@@ -196,9 +313,14 @@ pub fn apply_patch(report: &Report, patch: &ReportPatch) -> Result<(Report, Diff
             current: report.version,
         });
     }
+    assess(report)?;
+    let strict = report.scoring_model == Some(2) && patch.author.kind == AuthorKind::Persona;
+    let model2 = report.scoring_model == Some(2);
     let mut r = report.clone();
     let mut changed = BTreeSet::new();
     let (mut added, mut removed) = (Vec::new(), Vec::new());
+    // Evidence ids to resolve once every op has run.
+    let mut pending: Vec<(String, Vec<String>)> = Vec::new();
 
     for op in &patch.ops {
         match op {
@@ -256,29 +378,84 @@ pub fn apply_patch(report: &Report, patch: &ReportPatch) -> Result<(Report, Diff
                 dimension,
                 score,
                 manual,
+                rationale,
+                evidence_ids,
+                would_change,
             } => {
                 if !(0.0..=10.0).contains(score) {
                     return Err(PatchError::ScoreOutOfBounds(*score));
                 }
+                let m = ScoreMeta {
+                    op: "setScore",
+                    dimension,
+                    rationale,
+                    evidence_ids,
+                    would_change,
+                };
+                if strict {
+                    if !is_whole(*score) || *score < 1.0 {
+                        return Err(PatchError::ScoreNotInteger(*score));
+                    }
+                    if *manual {
+                        return Err(invalid(&m, "personas cannot set manual scores"));
+                    }
+                }
+                check_meta(&m, strict)?;
                 let d = dim_mut(&mut r, dimension)?;
                 d.score = *score;
                 d.manual = *manual;
                 d.assessed = Some(true);
+                set_meta(d, &m);
+                if let Some(ids) = evidence_ids.as_ref().filter(|i| !i.is_empty()) {
+                    pending.push((dimension.clone(), ids.clone()));
+                }
             }
             Op::AdjustScore {
                 dimension,
                 delta,
                 evidence,
+                rationale,
+                evidence_ids,
+                would_change,
             } => {
                 if delta.abs() > MAX_ADJUST {
                     return Err(PatchError::DeltaOutOfBounds(*delta));
                 }
-                if evidence.trim().is_empty() {
+                let m = ScoreMeta {
+                    op: "adjustScore",
+                    dimension,
+                    rationale,
+                    evidence_ids,
+                    would_change,
+                };
+                if strict && (!is_whole(*delta) || *delta == 0.0) {
+                    return Err(PatchError::DeltaNotInteger(*delta));
+                }
+                check_meta(&m, strict)?;
+                let has_ids = evidence_ids.as_ref().is_some_and(|i| !i.is_empty());
+                let has_text = evidence.as_deref().is_some_and(|e| !e.trim().is_empty());
+                if !model2 && !has_text && !has_ids {
                     return Err(PatchError::MissingEvidence);
                 }
                 let d = dim_mut(&mut r, dimension)?;
-                d.score = (d.score + delta).clamp(0.0, 10.0);
+                if strict && !is_assessed(d) {
+                    return Err(invalid(&m, "dimension has no score to adjust"));
+                }
+                if strict && (d.manual || !is_whole(d.score)) {
+                    return Err(invalid(
+                        &m,
+                        "the score was set by the founder and stands; it cannot be adjusted",
+                    ));
+                }
+                let floor = if strict { 1.0 } else { 0.0 };
+                d.score = (d.score + delta).clamp(floor, 10.0);
                 d.assessed = Some(true);
+                set_meta(d, &m);
+                if has_ids {
+                    if let Some(ids) = evidence_ids {
+                        pending.push((dimension.clone(), ids.clone()));
+                    }
+                }
             }
             Op::SetScenario { scenario } => r.scenario = scenario.clone(),
             Op::AddSource { source } => {
@@ -289,6 +466,9 @@ pub fn apply_patch(report: &Report, patch: &ReportPatch) -> Result<(Report, Diff
             }
         }
     }
+    for (dimension, ids) in &pending {
+        check_evidence_ids(&r, dimension, ids)?;
+    }
 
     for (a, b) in report.dimensions.iter().zip(&r.dimensions) {
         if (a.score - b.score).abs() > f64::EPSILON || is_assessed(a) != is_assessed(b) {
@@ -296,17 +476,19 @@ pub fn apply_patch(report: &Report, patch: &ReportPatch) -> Result<(Report, Diff
         }
     }
     r.version = report.version + 1;
-    let after_sum = summarize(&r.dimensions, r.gate);
-    let after = after_sum.overall;
+    let (before, after) = (assess(report)?, assess(&r)?);
     let diff = Diff {
         changed_dims: changed.into_iter().collect(),
-        overall_before: overall(&report.dimensions),
-        overall_after: after,
-        verdict_after: after_sum.verdict,
+        overall_before: before.overall,
+        overall_after: after.overall,
+        verdict_before: before.verdict,
+        verdict_after: after.verdict,
+        confidence_before: before.confidence,
+        confidence_after: after.confidence,
         added_findings: added,
         removed_findings: removed,
     };
-    Ok((r, diff))
+    Ok((r, diff, after))
 }
 
 #[cfg(test)]

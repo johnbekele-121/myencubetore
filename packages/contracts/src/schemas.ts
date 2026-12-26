@@ -13,5 +13,6 @@ import chat from "../schemas/chat.schema.json" with { type: "json" };
 import profile from "../schemas/profile.schema.json" with { type: "json" };
 import stages from "../schemas/stages.schema.json" with { type: "json" };
 import ideas from "../schemas/ideas.schema.json" with { type: "json" };
+import rubric from "../schemas/rubric.schema.json" with { type: "json" };
 
-export const schemas = { qa, chat, profile, stages, ideas, runs, settings, report, patch, events, uiAction, graph, persona, engine } as const;
+export const schemas = { qa, chat, profile, stages, ideas, runs, settings, report, patch, events, uiAction, graph, persona, engine, rubric } as const;

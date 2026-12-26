@@ -137,6 +137,16 @@ Pure Rust crates (no I/O, clock or randomness), one dispatch envelope `{op, inpu
 
 No arithmetic outside `engines/*`: not in prompts, agents, the API or the web app. Cost display arithmetic from token prices is the one display-only exception and never touches report data.
 
+## Scoring model
+
+Decision record: `docs/adr/0002-scoring-model.md`. New reports carry `scoringModel: 2`; a report without it is model 1 and keeps its stored overall and verdict.
+
+- **Rubrics.** One JSON file per dimension in `packages/contracts/rubrics`, five bands from 1–2 to 9–10 with observable criteria. `pnpm gen` bundles them; the persona loader appends the rubric of each owned dimension to that persona's prompt, and the web shows the same text.
+- **Persona scores.** An integer 1–10 through `setScore` with a rationale, the ids of findings on that dimension that justify it, and what would change it. Thin evidence lowers confidence, never the score. The agents tool checks these rules before proposing; the engine enforces them when the API applies the patch.
+- **Assessment.** The engine op `score.assess` returns the overall (weighted by the funding lens), a confidence level per dimension and overall (distinct cited sources, accepted founder answers, profile findings), dealbreakers (a core dimension at 3 or lower with at least medium confidence) and the verdict: `go`, `conditional`, `no-go`, `needs-evidence` or `incomplete`. Weights, thresholds and the verdict table live in `engines/score-engine` only.
+- **Storage and display.** The API stores the assessment in each version's summary, computes it on read for older versions, and renders it in the PDF and markdown. The web shows it as the decision block on the Report and recomputes a preview in the browser (same WASM) when the founder edits a score.
+- **Founder answers.** The API stamps `finding.answer` on findings that come from an accepted or partial answer, always on the question's own dimension; a patch that carries the stamp is refused.
+
 ## Model providers
 
 Two wire protocols, both thin adapters over one shared async `httpx` client, no vendor SDKs: Anthropic Messages and OpenAI-compatible Chat Completions. Bedrock and other hosts are reached through a proxy given a base URL and key.
@@ -202,7 +212,7 @@ Pasted text (CV, notes) goes through the sensitivity filter before any model see
 
 ## Stages
 
-`dd → prototype → plan → launch`, moved with a compare-and-set on the idea's stage. Leaving due diligence needs the gate: the overall score from the engine at or above the threshold (default 6.5). Python generates the prototype spec and the build plan (staffing and finance from the builder profile, numbers through the engine); the API validates and stores them as versioned artefacts with their basis, and marks them stale when a newer prototype or report exists. Launch exports a zip or markdown bundle built by the API.
+`dd → prototype → plan → launch`, moved with a compare-and-set on the idea's stage. Leaving due diligence needs the gate: the engine's verdict must be `go` (see Scoring model; for reports from before model 2 that is an overall at or above the threshold, default 6.5). Python generates the prototype spec and the build plan (staffing and finance from the builder profile, numbers through the engine); the API validates and stores them as versioned artefacts with their basis, and marks them stale when a newer prototype or report exists. Launch exports a zip or markdown bundle built by the API.
 
 ## Local trust model
 

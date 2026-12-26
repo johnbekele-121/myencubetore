@@ -86,7 +86,12 @@ describe("patch authorisation over HTTP", () => {
     expect((await send("/reports/shiftplate/versions", report1, internal)).status).toBe(201);
   });
 
-  const adjust = (id: string, dim: string) => as(id, [{ op: "adjustScore", dimension: dim, delta: 0.5, evidence: "supplier terms drafted" }]);
+  // New reports use scoring model 2: a persona score needs a rationale and evidence ids (findings on that dimension).
+  const adjust = (id: string, dim: string) =>
+    as(id, [
+      { op: "addFinding", finding: { id: `f-${id}-terms`, persona: id as never, dimension: dim, text: "Supplier terms drafted", grounding: { kind: "estimate", method: "Drafted terms reviewed against the donation act" } } },
+      { op: "setScore", dimension: dim, score: 6, rationale: "Terms are drafted and liability sits with the operator.", evidenceIds: [`f-${id}-terms`] },
+    ]);
 
   it("persona patch without the token is 403; with it, applied", async () => {
     expect((await send("/reports/shiftplate/patches", adjust("compliance", "regulatory"), json)).status).toBe(403);
@@ -124,7 +129,7 @@ describe("patch authorisation over HTTP", () => {
     expect((await send("/reports/shiftplate/versions", { ...report1, version: 1 }, json)).status).toBe(403);
   });
   it("rejects a persona outside its dimensions with violations in the body", async () => {
-    const res = await send("/reports/shiftplate/patches", adjust("compliance", "competition"), internal);
+    const res = await send("/reports/shiftplate/patches", as("compliance", [{ op: "setScore", dimension: "competition", score: 6 }]), internal);
     expect(res.status).toBe(403);
     const body = (await res.json()) as { error: string; violations: string[] };
     expect(body.violations).toHaveLength(1);

@@ -141,7 +141,8 @@ class Pipeline:
             if not r.ok:
                 continue
             for q in r.questions:
-                out.append({"by": pid, **{k: q[k] for k in ("dimension", "question", "why", "rubric")}})
+                keys = ("dimension", "dimensionKey", "question", "why", "rubric")
+                out.append({"by": pid, **{k: q[k] for k in keys if k in q}})
         return out[:MAX_QUESTIONS]
 
     def _fill_usage(self, run_id: str, result: RunResult) -> None:

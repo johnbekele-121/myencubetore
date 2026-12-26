@@ -1,22 +1,20 @@
-import { useEffect, useMemo, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useMemo, useState, type KeyboardEvent } from "react";
 import { Link } from "react-router-dom";
-import type { Dimension, Report } from "@mye/contracts";
+import type { Dimension, Question } from "@mye/contracts";
 import {
   Badge,
+  Banner,
   Button,
   ConfirmDialog,
   EmptyState,
   ErrorState,
   Icon,
   PageHeader,
-  ScoreBar,
   Select,
   Skeleton,
   Stat,
   StatGroup,
   StatusDot,
-  Table,
-  type TableColumn,
   useToast,
 } from "@mye/ui";
 import { api, ApiError, type Idea, type ReportDiff, type StageRefusal, type StoredVersion } from "../../api/client";
@@ -29,45 +27,16 @@ import { useUrlParam } from "../../state/useUrlState";
 import { ideaTitle } from "../../lib/idea";
 import { countGrounding } from "./format";
 import { relativeTime } from "../../lib/time";
-import { previewOverall } from "./engine";
 import { fmt, indexFindings, slug } from "./parts";
-import { basedOn, INCOMPLETE_NOTE, isAssessed, VERDICT_LABEL } from "../../lib/verdict";
-import { ScoreEditor, type Engine } from "./ScoreEditor";
+import { CONFIDENCE_LABEL, CONFIDENCE_TONE, fmtScore, INCOMPLETE_NOTE, isAssessed, VERDICT_LABEL, VERDICT_TONE, type Assessment, type Verdict } from "../../lib/verdict";
+import { useAssessment } from "../../state/useAssessment";
+import { DecisionBlock } from "./Decision";
+import { isModel2 } from "./decisionText";
+import { DimensionTable, type DimRow } from "./Dimensions";
+import { bandName, hasRubric, RubricPanel } from "./Rubric";
+import { ScoreEditor } from "./ScoreEditor";
 import { AssumptionsTable, FindingsList, SourcesTable } from "./sections";
 import "./report.css";
-
-type EngineState = Engine;
-
-/** Engine verdict/preview for the report's dimensions with optional draft scores swapped in (no arithmetic here). */
-function useEngine(report: Report, drafts: Record<string, number>): EngineState {
-  const [res, setRes] = useState<EngineState>({ state: "loading" });
-  const dims = useMemo<Dimension[]>(
-    () => report.dimensions.map((d) => (d.key in drafts ? { ...d, score: drafts[d.key] as number } : d)),
-    [report.dimensions, drafts],
-  );
-  useEffect(() => {
-    let live = true;
-    previewOverall({ dimensions: dims, ...(report.gate !== undefined ? { gate: report.gate } : {}) }).then(
-      (r) => live && setRes({ state: "ready", ...r }),
-      () => live && setRes({ state: "unavailable" }),
-    );
-    return () => {
-      live = false;
-    };
-  }, [dims, report.gate]);
-  return res;
-}
-
-const verdictText = (e: Engine): string =>
-  e.state === "loading"
-    ? "Checking gate"
-    : e.state === "unavailable"
-      ? "Gate check unavailable (the API decides)"
-      : e.verdict === "incomplete"
-        ? VERDICT_LABEL.incomplete
-        : e.passesGate
-          ? VERDICT_LABEL.go
-          : VERDICT_LABEL["no-go"];
 
 function errorLines(e: unknown): string[] {
   if (e instanceof ApiError) {
@@ -78,26 +47,77 @@ function errorLines(e: unknown): string[] {
   return [e instanceof Error ? e.message : "unknown error"];
 }
 
-/** True under 640px (stacked dimension rows instead of the table). */
-function useNarrow(): boolean {
-  const q = "(max-width: 639px)";
-  const [n, setN] = useState(() => typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia(q).matches);
-  useEffect(() => {
-    if (typeof window.matchMedia !== "function") return;
-    const m = window.matchMedia(q);
-    const on = () => setN(m.matches);
-    on();
-    m.addEventListener("change", on);
-    return () => m.removeEventListener("change", on);
-  }, []);
-  return n;
+/** The open question ids by dimension key (the Q&A link opens the first). */
+function openByDimension(questions: Question[] | undefined): Map<string, Question[]> {
+  const m = new Map<string, Question[]>();
+  for (const q of questions ?? []) {
+    if (q.status !== "open" || !q.dimensionKey) continue;
+    m.set(q.dimensionKey, [...(m.get(q.dimensionKey) ?? []), q]);
+  }
+  return m;
 }
 
-type DimRow = { dim: Dimension; findings: number; before: number | null | undefined };
+/** Why Approve is off, in one sentence. Undefined only when it is on. */
+function approveHint(past: boolean, stage: string | undefined, verdict: Verdict | undefined, state: "loading" | "ready" | "unavailable"): string | undefined {
+  if (past) return `Already past due diligence (stage: ${stage}).`;
+  if (verdict === undefined) return state === "loading" ? "Checking the verdict before Approve can be used." : undefined;
+  switch (verdict) {
+    case "go":
+      return undefined;
+    case "incomplete":
+      return INCOMPLETE_NOTE;
+    case "needs-evidence":
+      return "Approve unlocks with a Go verdict. Add the evidence listed in the decision block.";
+    case "conditional":
+      return "Approve unlocks with a Go verdict. Meet the conditions listed in the decision block.";
+    default:
+      return "Approve is blocked while the verdict is No-go.";
+  }
+}
+
+/** The dimension's own page: how it scored, why, and the rubric on demand. */
+function DimensionDetail({ dim, assessment, owner }: { dim: Dimension; assessment: Assessment | undefined; owner: string }) {
+  const [showRubric, setShowRubric] = useState(false);
+  const panelId = useId();
+  const da = assessment?.dimensions.find((d) => d.key === dim.key);
+  const band = bandName(dim.key, da?.band);
+  const assessed = isAssessed(dim);
+  return (
+    <>
+      <p className="rp-note">
+        {assessed
+          ? `Scored ${fmtScore(dim.score)}${band ? ` (${band})` : ""} by ${owner}${da ? `, ${CONFIDENCE_LABEL[da.confidence].toLowerCase()} confidence` : ""}.`
+          : `Not assessed yet (owner: ${owner}).`}
+      </p>
+      {assessed && dim.rationale ? <p className="rp-detail-text">{dim.rationale}</p> : null}
+      {assessed && dim.wouldChange ? (
+        <p className="rp-detail-text">
+          <b>What would change this: </b>
+          {dim.wouldChange}
+        </p>
+      ) : null}
+      {hasRubric(dim.key) ? (
+        <div className="rp-rubric-toggle">
+          <Button
+            size="sm"
+            variant="secondary"
+            aria-expanded={showRubric}
+            aria-controls={showRubric ? panelId : undefined}
+            onClick={() => setShowRubric(!showRubric)}
+            {...anchorProps("btn", "show-rubric", dim.key)}
+          >
+            {showRubric ? "Hide rubric" : "Show rubric"}
+          </Button>
+        </div>
+      ) : null}
+      {showRubric ? <RubricPanel id={panelId} dimensionKey={dim.key} band={da?.band} /> : null}
+    </>
+  );
+}
 
 function ReportView({ ideaId, idea, stored }: { ideaId: string; idea: Idea | undefined; stored: StoredVersion }) {
   const { report, summary } = stored;
-  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [editingKey, setEditingKey] = useState<string | null>(null);
   const [rawTab, setTab] = useUrlParam("tab", "summary");
   const [confirming, setConfirming] = useState(false);
   const [approving, setApproving] = useState(false);
@@ -110,33 +130,21 @@ function ReportView({ ideaId, idea, stored }: { ideaId: string; idea: Idea | und
   }, [personas.data]);
   const questions = useQuery(keys.questions(ideaId), (signal) => api.qa.questions(ideaId, { signal }));
   const openQuestions = questions.data ? questions.data.questions.filter((q) => q.status === "open").length : undefined;
+  const openByDim = useMemo(() => openByDimension(questions.data?.questions), [questions.data]);
   const prev = report.version - 1;
   const diff = useQuery<ReportDiff>(prev >= 1 ? `report:${ideaId}:diff:${prev}:${report.version}` : null, (signal) =>
     api.reports.diff(ideaId, prev, report.version, { signal }),
   );
   const before = useMemo(() => new Map((diff.data?.scores ?? []).map((s) => [s.key, s.before])), [diff.data]);
 
-  const numeric = useMemo(() => {
-    const o: Record<string, number> = {};
-    for (const [k, v] of Object.entries(drafts)) {
-      const n = v.trim() === "" ? NaN : Number(v);
-      if (Number.isFinite(n) && n >= 0 && n <= 10) o[k] = n;
-    }
-    return o;
-  }, [drafts]);
-  const base = useEngine(
-    report,
-    useMemo(() => ({}), []),
-  );
-  const preview = useEngine(report, numeric);
-
-  const setDraft = (key: string, v: string | undefined) =>
-    setDrafts((d) => {
-      const next = { ...d };
-      if (v === undefined) delete next[key];
-      else next[key] = v;
-      return next;
-    });
+  // the server's assessment of this version, or the engine's in the browser when an older server left it out
+  const asm = useAssessment(report, summary);
+  const assessment = asm.state === "ready" ? asm.assessment : undefined;
+  const verdict = assessment?.verdict ?? summary.verdict;
+  const labelOf = useMemo(() => {
+    const m = new Map(report.dimensions.map((d) => [d.key, d.label]));
+    return (key: string) => m.get(key) ?? key;
+  }, [report.dimensions]);
 
   const toast = useToast();
   const exportAnchor = useAnchor("btn", "export-pdf");
@@ -155,7 +163,8 @@ function ReportView({ ideaId, idea, stored }: { ideaId: string; idea: Idea | und
   }
 
   const past = idea !== undefined && idea.stage !== "dd";
-  const canApprove = !past && (base.state === "unavailable" || (base.state === "ready" && base.passesGate && base.verdict !== "incomplete"));
+  // when no verdict can be had at all the API decides (and refuses with a 409 if it must)
+  const canApprove = !past && (verdict === undefined ? asm.state === "unavailable" : verdict === "go");
 
   async function approve() {
     setApproving(true);
@@ -187,6 +196,10 @@ function ReportView({ ideaId, idea, stored }: { ideaId: string; idea: Idea | und
   ];
   const tab = sections.some((s) => s.id === rawTab) ? rawTab : "summary";
   const activeDim = report.dimensions.find((d) => slug(d.label) === tab);
+  const openDimension = (key: string) => {
+    const d = report.dimensions.find((x) => x.key === key);
+    if (d) setTab(slug(d.label));
+  };
 
   useEffect(() => {
     if (tab !== "sources" || wantSource === null) return;
@@ -197,74 +210,12 @@ function ReportView({ ideaId, idea, stored }: { ideaId: string; idea: Idea | und
 
   const rows: DimRow[] = report.dimensions.map((dim) => ({
     dim,
+    da: assessment?.dimensions.find((d) => d.key === dim.key),
     findings: report.findings.filter((f) => f.dimension === dim.key).length,
     before: before.get(dim.key),
   }));
-  const dimColumns: TableColumn<DimRow>[] = [
-    {
-      id: "dimension",
-      header: "Dimension",
-      rowHeader: true,
-      cell: ({ dim }) => (
-        <div className="rp-dimcell">
-          <button type="button" className="rp-link rp-dimname" onClick={() => setTab(slug(dim.label))} aria-label={`Show findings for ${dim.label}`}>
-            {dim.label}
-          </button>
-          {dim.manual ? <Badge tone="accent">Manual</Badge> : null}
-        </div>
-      ),
-    },
-    { id: "owner", header: "Owner", cell: ({ dim }) => names(dim.owner), width: "11rem" },
-    {
-      id: "score",
-      header: "Score",
-      cell: ({ dim }) =>
-        isAssessed(dim) ? (
-          <ScoreBar value={dim.score} {...(report.gate !== undefined ? { gate: report.gate } : {})} label={`${dim.label} score`} />
-        ) : (
-          <span className="rp-muted rp-unassessed">Not assessed</span>
-        ),
-      width: "13rem",
-    },
-    {
-      id: "change",
-      header: `Change vs v${prev}`,
-      numeric: true,
-      cell: ({ dim, before: b }) =>
-        !isAssessed(dim) ? (
-          <span className="rp-muted">-</span>
-        ) : prev < 1 ? (
-          <span className="rp-muted">-</span>
-        ) : b === undefined ? (
-          <span className="rp-muted">Unchanged</span>
-        ) : b === null ? (
-          <span className="rp-muted">New</span>
-        ) : (
-          <span title={`Version ${prev} scored ${fmt(b)}`}>{`${fmt(b)} → ${fmt(dim.score)}`}</span>
-        ),
-      width: "9rem",
-    },
-    { id: "findings", header: "Findings", numeric: true, cell: ({ findings }) => findings, width: "6rem" },
-    {
-      id: "edit",
-      header: <span className="rp-sr">Actions</span>,
-      cell: ({ dim }) => (
-        <Button
-          size="sm"
-          variant="ghost"
-          onClick={() => setDraft(dim.key, String(dim.score))}
-          aria-label={`Edit score for ${dim.label}`}
-          {...anchorProps("btn", `edit-score-${dim.key}`)}
-        >
-          Edit score
-        </Button>
-      ),
-      width: "6.5rem",
-    },
-  ];
 
-  const narrow = useNarrow();
-  const editing = report.dimensions.find((d) => d.key in drafts);
+  const editing = report.dimensions.find((d) => d.key === editingKey);
   const onTabKey = (e: KeyboardEvent<HTMLElement>) => {
     const i = sections.findIndex((s) => s.id === tab);
     const go = (j: number) => {
@@ -281,16 +232,7 @@ function ReportView({ ideaId, idea, stored }: { ideaId: string; idea: Idea | und
     else if (e.key === "End") go(sections.length - 1);
   };
 
-  const incomplete = base.state === "ready" && base.verdict === "incomplete";
-  const gateTone = base.state === "ready" ? (incomplete ? "warn" : base.passesGate ? "good" : "crit") : "neutral";
-  const caption = base.state === "ready" ? basedOn(base.assessed, base.total) : undefined;
-  const why = past
-    ? `Already past due diligence (stage: ${idea?.stage}).`
-    : incomplete
-      ? INCOMPLETE_NOTE
-      : base.state === "ready" && !base.passesGate
-        ? "Approve unlocks when the overall score reaches the gate."
-        : undefined;
+  const why = approveHint(past, idea?.stage, verdict, asm.state);
 
   return (
     <>
@@ -311,6 +253,7 @@ function ReportView({ ideaId, idea, stored }: { ideaId: string; idea: Idea | und
               loading={approving}
               onClick={() => setConfirming(true)}
               title={why}
+              aria-describedby={!canApprove && why ? "rp-approve-why" : undefined}
               {...anchorProps("btn", "approve-prototype")}
             >
               Approve → Prototype
@@ -318,6 +261,11 @@ function ReportView({ ideaId, idea, stored }: { ideaId: string; idea: Idea | und
           </>
         }
       />
+      {!canApprove && why ? (
+        <p id="rp-approve-why" className="rp-note" data-testid="approve-why">
+          {why}
+        </p>
+      ) : null}
       {approveErr.map((l, i) => (
         <p key={i} className="rp-err" role="alert">
           {l}
@@ -326,25 +274,51 @@ function ReportView({ ideaId, idea, stored }: { ideaId: string; idea: Idea | und
       <ConfirmDialog
         open={confirming}
         title="Approve for prototype?"
-        description={`The idea moves from due diligence to the prototype stage with version ${report.version} (overall ${fmt(summary.overall)}, gate ${fmt(report.gate)}). Version history is kept.`}
+        description={`The idea moves from due diligence to the prototype stage with version ${report.version} (overall ${fmt(assessment?.overall ?? summary.overall)}, gate ${fmt(report.gate)}). Version history is kept.`}
         confirmLabel="Approve and continue"
         busy={approving}
         onConfirm={() => void approve()}
         onCancel={() => setConfirming(false)}
       />
 
-      <StatGroup>
-        <Stat
-          label="Overall score"
-          value={caption ? `${fmt(summary.overall)} / 10` : fmt(summary.overall)}
-          delta={caption ? `${caption}. Gate ${fmt(report.gate)}` : `Gate ${fmt(report.gate)}`}
-          anchor={anchorProps("kpi", "overall")["data-anchor"]}
-        />
-        <div className="mye-stat" {...anchorProps("verdict", "gate")}>
-          <span className="mye-stat-label">Verdict</span>
-          <StatusDot tone={gateTone}>{verdictText(base)}</StatusDot>
-          {why ? <span className="mye-stat-delta">{why}</span> : null}
+      {assessment ? (
+        <DecisionBlock ideaId={ideaId} assessment={assessment} label={labelOf} openQuestions={openByDim} anyOpenQuestions={(openQuestions ?? 0) > 0} onOpenDimension={openDimension} />
+      ) : asm.state === "loading" ? (
+        <div className="rp-decision" aria-busy="true" aria-label="Checking the verdict">
+          <Skeleton height="5rem" />
         </div>
+      ) : (
+        <section className="rp-decision" aria-label="Decision">
+          <div className="rp-decision-top">
+            <div className="rp-decision-verdict" {...anchorProps("verdict", "gate")}>
+              <span className="rp-kicker">Verdict</span>
+              <b className="rp-verdict-label">{verdict ? <StatusDot tone={VERDICT_TONE[verdict]}>{VERDICT_LABEL[verdict]}</StatusDot> : "Not available"}</b>
+              <span className="rp-note">The assessment could not be computed here (the API decides).</span>
+            </div>
+            <div className="rp-decision-fig" {...anchorProps("kpi", "overall")}>
+              <span className="rp-kicker">Overall score</span>
+              <b className="rp-fig">{`${fmt(summary.overall)} / 10`}</b>
+              <span className="rp-note">{`Gate ${fmt(report.gate)}`}</span>
+            </div>
+            {summary.confidence ? (
+              <div className="rp-decision-fig">
+                <span className="rp-kicker">Confidence</span>
+                <b className="rp-fig">
+                  <Badge tone={CONFIDENCE_TONE[summary.confidence]}>{CONFIDENCE_LABEL[summary.confidence]}</Badge>
+                </b>
+              </div>
+            ) : null}
+          </div>
+        </section>
+      )}
+      {assessment && !isModel2(assessment) ? (
+        <p className="rp-note rp-legacy" data-testid="legacy-note">
+          This report uses the earlier scoring. Re-run it as a new idea to get the new one.{" "}
+          <Link to={`/ideas/${encodeURIComponent(ideaId)}/brief`}>Open the brief to re-run</Link>
+        </p>
+      ) : null}
+
+      <StatGroup>
         <Stat label="Cited findings" value={grounding.cited} />
         <Stat label="From your profile" value={grounding.profile} />
         <Stat label="Estimates" value={grounding.estimate} />
@@ -353,48 +327,21 @@ function ReportView({ ideaId, idea, stored }: { ideaId: string; idea: Idea | und
 
       <section className="rp-block" aria-labelledby="rp-dims-h">
         <h2 id="rp-dims-h">Dimensions</h2>
-        {narrow ? (
-          <ul className="rp-dimlist" aria-label="Dimensions">
-            {rows.map((r) => {
-              const cell = (id: string) => dimColumns.find((c) => c.id === id)?.cell(r);
-              return (
-                <li key={r.dim.key} className="rp-dimrow" data-selected={slug(r.dim.label) === tab ? "true" : undefined}>
-                  {cell("dimension")}
-                  <div className="rp-dimmeta">
-                    <span>{cell("owner")}</span>
-                    {cell("score")}
-                    <span>{cell("change")}</span>
-                    <span>{r.findings === 1 ? "1 finding" : `${r.findings} findings`}</span>
-                  </div>
-                  <div>{cell("edit")}</div>
-                </li>
-              );
-            })}
-            {rows.length === 0 ? <li className="rp-muted">No dimensions scored yet.</li> : null}
-          </ul>
-        ) : (
-          <Table
-            label="Dimensions"
-            columns={dimColumns}
-            rows={rows}
-            rowKey={(r) => r.dim.key}
-            rowProps={(r) => ({ anchor: anchorProps("dim", r.dim.key)["data-anchor"] })}
-            isSelected={(r) => slug(r.dim.label) === tab}
-            empty="No dimensions scored yet."
-          />
-        )}
+        {asm.state === "unavailable" ? <Banner tone="info">Confidence, weights and bands are not available here.</Banner> : null}
+        <DimensionTable
+          assessment={assessment}
+          rows={rows}
+          names={names}
+          gate={report.gate}
+          prev={prev}
+          selectedTab={tab}
+          slugOf={slug}
+          onOpenDimension={(d) => setTab(slug(d.label))}
+          onEdit={(d) => setEditingKey(d.key)}
+        />
       </section>
       {editing ? (
-        <ScoreEditor
-          key={editing.key}
-          ideaId={ideaId}
-          report={report}
-          dim={editing}
-          draft={drafts[editing.key] ?? ""}
-          onDraft={setDraft}
-          preview={preview}
-          errorLines={errorLines}
-        />
+        <ScoreEditor key={editing.key} ideaId={ideaId} report={report} dim={editing} current={assessment} onClose={() => setEditingKey(null)} errorLines={errorLines} />
       ) : null}
 
       <div className="rp-layout">
@@ -446,9 +393,8 @@ function ReportView({ ideaId, idea, stored }: { ideaId: string; idea: Idea | und
           ) : activeDim ? (
             <>
               <h2>{activeDim.label}</h2>
-              <p className="rp-note">
-                {isAssessed(activeDim) ? `Scored ${fmt(activeDim.score)} by ${names(activeDim.owner)}.` : `Not assessed yet (owner: ${names(activeDim.owner)}).`}
-              </p>
+              <DimensionDetail key={activeDim.key} dim={activeDim} assessment={assessment} owner={names(activeDim.owner)} />
+              <h3 className="rp-sub">Findings</h3>
               <FindingsList
                 items={indexed.filter((x) => x.finding.dimension === activeDim.key)}
                 names={names}

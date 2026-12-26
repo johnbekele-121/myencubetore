@@ -1,28 +1,57 @@
 #!/usr/bin/env node
 // Dependency-free OpenAI-compatible mock model server for `smoke-local.mjs --settings` and the web e2e flow.
 // Deterministic, keyed by what the request asks (tool names, system prompt): every analyst persona gets one valid
-// propose_patch (finding + max score adjustment on the dimensions it owns), the customer persona also asks one
-// founder question, and the one-shot calls (answer evaluation, prototype, build plan, profile extraction, chat
-// router, navigator, chat reply) get fixed valid output. Requires `Authorization: Bearer <apiKey>`. Records auth header NAMES only.
+// propose_patch (finding with an explicit id + a scoring-model-2 setScore on each dimension it owns), the customer
+// persona also asks one founder question, the committee runs engine_score assess first, and the one-shot calls
+// (answer evaluation, prototype, build plan, profile extraction, chat router, navigator, chat reply) get fixed
+// valid output. Requires `Authorization: Bearer <apiKey>`. Records auth header NAMES only.
 import http from "node:http";
 import { fileURLToPath } from "node:url";
 
 const MODELS = ["mock-small", "mock-large"];
 
-const finding = (persona, dimension, id) => ({
-  op: "addFinding",
-  finding: {
-    id, persona, dimension,
-    text: `Synthetic mock finding from the ${persona} persona.`,
-    grounding: { kind: "estimate", method: "mock model" },
-  },
-});
-// Dimensions each persona owns (dimensions.yaml). Every owner gets one finding and the largest allowed score
-// adjustment (+2 on the neutral prior 5.0 = 7.0), so the overall clears the 6.5 gate deterministically.
+// Dimensions each persona owns (dimensions.yaml). Every owner researches (web_search, three fetch_source, three cite
+// on the offline pages below), then files findings with explicit ids f-<persona>-<dimension> citing those three
+// sources, and one setScore per dimension in the scoring-model-2 form (integer, rationale of at least 20 characters,
+// evidenceIds, wouldChange). The founder, without fetch/cite tools, files three graph findings on node ids
+// graph_query returns (estimates if the graph is empty). That is high
+// confidence on every dimension, so a scripted run is a `go` at scoringModel 2 (all scores 7, gate 6.5).
+// Keep in step with offline_scripts in services/agents/src/mye_agents/fakes.py.
+// The agents process must run with MYE_FAKE_SEARCH=1 so that the example.test pages resolve.
 const OWNS = {
   market: ["market"], customer: ["problem", "customer"], intel: ["competition"], compliance: ["regulatory"],
   tech: ["feasibility"], bizdev: ["gtm"], cfo: ["economics"], founder: ["founder"],
 };
+const MOCK_SCORE = 7;
+const SOURCES = 3; // distinct cited sources per owner: the engine's threshold for high confidence
+const setScore = (dimension, evidenceIds) => ({
+  op: "setScore", dimension, score: MOCK_SCORE,
+  rationale: `Synthetic mock rationale: the ${dimension} band criteria are met here.`,
+  evidenceIds,
+  wouldChange: `A cited source on ${dimension} would raise confidence in this example.`,
+});
+// Offline pages served by the agents' fake search/fetch (MYE_FAKE_SEARCH=1; OfflineSearch/OfflineFetcher in fakes.py).
+const pageUrl = (persona, n) => `https://example.test/${persona}/${n}`;
+const pageQuote = (persona, n) => `Synthetic offline page ${n} for ${persona}.`;
+/** An owner's one patch: cited findings (three distinct fetched sources) or, without fetch/cite tools, three graph findings. */
+function ownerPatch(persona, dims, citedIds, nodeIds = []) {
+  const ops = [];
+  for (const d of dims) {
+    const ids = citedIds ? [`f-${persona}-${d}`] : [1, 2, 3].map((n) => `f-${persona}-${d}-${n}`);
+    ids.forEach((id, i) => ops.push({
+      op: "addFinding",
+      finding: {
+        id, persona, dimension: d, text: `Synthetic mock finding from the ${persona} persona.`,
+        // without fetch/cite: graph findings on node ids graph_query returned; an empty graph leaves estimates
+        grounding: citedIds ? { kind: "cited", sourceIds: citedIds }
+          : nodeIds.length ? { kind: "graph", nodeIds: [nodeIds[i % nodeIds.length]] }
+          : { kind: "estimate", method: "mock model" },
+      },
+    }));
+    ops.push(setScore(d, ids));
+  }
+  return { reason: `mock ${persona}`, ops };
+}
 const PATCHES = {
   intake: {
     reason: "mock intake",
@@ -32,13 +61,6 @@ const PATCHES = {
       { op: "setAssumption", assumptionId: "A2", status: "open", text: "Synthetic mock assumption 2." },
     ],
   },
-  ...Object.fromEntries(Object.entries(OWNS).map(([persona, dims]) => [persona, {
-    reason: `mock ${persona}`,
-    ops: dims.flatMap((d) => [
-      finding(persona, d, `f-${persona}-${d}`),
-      { op: "adjustScore", dimension: d, delta: 2, evidence: "mock model" },
-    ]),
-  }])),
   // The investment committee files its verdict as a finding; a verdict persona that files nothing counts as failed.
   ic: {
     reason: "mock ic",
@@ -57,6 +79,7 @@ export const MOCK_QUESTION = {
   question: "Which buyers have you spoken to about assumption A1, and what did they say?",
   why: "Assumption A1 has the weakest evidence in the report.",
   dimension: "customer",
+  dimensionKey: "customer", // customer owns problem and customer, so it must name one
   rubric: [
     "Names a concrete buyer segment",
     "Reports what they said, not what the founder hopes",
@@ -267,6 +290,21 @@ function personaOf(body) {
   return PERSONA_HEADS.find(([rx]) => rx.test(head))?.[1];
 }
 
+const calls = (msgs, name) => msgs.filter((m) => m.role === "assistant").flatMap((m) => m.tool_calls ?? []).filter((c) => c.function?.name === name).length;
+/** Source ids returned by cite so far, in call order. */
+function citedIds(msgs) {
+  const names = new Map(msgs.filter((m) => m.role === "assistant").flatMap((m) => m.tool_calls ?? []).map((c) => [c.id, c.function?.name]));
+  return msgs.filter((m) => m.role === "tool" && names.get(m.tool_call_id) === "cite").flatMap((m) => {
+    try { const id = JSON.parse(textOf(m.content)).sourceId; return Number.isInteger(id) ? [id] : []; } catch { return []; }
+  });
+}
+/** Node ids in graph_query's result (the agents check graph groundings against the builder graph). */
+function graphNodeIds(msgs) {
+  const names = new Map(msgs.filter((m) => m.role === "assistant").flatMap((m) => m.tool_calls ?? []).map((c) => [c.id, c.function?.name]));
+  return msgs.filter((m) => m.role === "tool" && names.get(m.tool_call_id) === "graph_query").flatMap((m) => {
+    try { return (JSON.parse(textOf(m.content)).nodes ?? []).map((n) => n.id).filter((id) => typeof id === "string"); } catch { return []; }
+  });
+}
 const called = (msgs, name) => msgs.some((m) => m.role === "assistant" && (m.tool_calls ?? []).some((c) => c.function?.name === name));
 
 /** Decide the reply: { text } or { call: {name, args} }, keyed by tool names and system prompt, never by order of arrival. */
@@ -287,7 +325,24 @@ function decide(body) {
   const persona = personaOf(body);
   if (persona && sys.includes("## Chat mode")) return { text: `Mock ${persona} reply: here is a short answer from this persona.` };
   if (persona) {
+    if (persona === "ic" && tools.includes("engine_score") && !called(msgs, "engine_score")) return { call: { name: "engine_score", args: { op: "assess" } } };
     if (ASKS[persona] && tools.includes("ask_founder") && !called(msgs, "ask_founder")) return { call: { name: "ask_founder", args: ASKS[persona] } };
+    if (OWNS[persona] && tools.includes("propose_patch") && !called(msgs, "propose_patch")) {
+      // research first, one call per turn: search, three fetches, three cites; then file (founder has no fetch/cite)
+      const canCite = tools.includes("fetch_source") && tools.includes("cite");
+      if (canCite) {
+        if (tools.includes("web_search") && calls(msgs, "web_search") === 0) return { call: { name: "web_search", args: { query: `${persona} evidence` } } };
+        const fetched = calls(msgs, "fetch_source");
+        if (fetched < SOURCES) return { call: { name: "fetch_source", args: { url: pageUrl(persona, fetched + 1) } } };
+        const cited = calls(msgs, "cite");
+        if (cited < SOURCES) {
+          const n = cited + 1;
+          return { call: { name: "cite", args: { url: pageUrl(persona, n), title: `Offline page ${n}`, publisher: "Offline fixture", kind: "industry-data", quote: pageQuote(persona, n) } } };
+        }
+      }
+      if (!canCite && tools.includes("graph_query") && !called(msgs, "graph_query")) return { call: { name: "graph_query", args: { kind: "graph" } } };
+      return { call: { name: "propose_patch", args: ownerPatch(persona, OWNS[persona], canCite ? citedIds(msgs) : null, canCite ? [] : graphNodeIds(msgs)) } };
+    }
     if (PATCHES[persona] && tools.includes("propose_patch") && !called(msgs, "propose_patch")) return { call: { name: "propose_patch", args: PATCHES[persona] } };
     return { text: `${persona} summary: mock run complete.` };
   }

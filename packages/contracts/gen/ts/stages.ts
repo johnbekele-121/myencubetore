@@ -35,9 +35,9 @@ export interface StageState {
     overall?: number;
     threshold?: number;
     /**
-     * Overall verdict. "incomplete" when too few dimensions were assessed to judge.
+     * Overall verdict. "incomplete" when too few dimensions were assessed to judge; "needs-evidence" when overall confidence is low (score.assess, scoring model 2 only; score.overall never emits it).
      */
-    verdict?: "go" | "conditional" | "no-go" | "incomplete";
+    verdict?: "go" | "conditional" | "no-go" | "needs-evidence" | "incomplete";
     assessed?: number;
     total?: number;
     passed: boolean;

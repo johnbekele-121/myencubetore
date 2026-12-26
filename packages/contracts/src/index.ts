@@ -5,6 +5,7 @@ export type {
   Scenario,
   Dimension,
   Finding,
+  VersionSummary,
   Grounding,
   Assumption,
   Source,
@@ -43,6 +44,16 @@ export type {
   Requirement,
   CoverageRow,
   Verdict,
+  ConfidenceLevel,
+  Lens,
+  AssessInput,
+  EvidenceCounts,
+  EvidenceDelta,
+  NextLevel,
+  DimensionAssessment,
+  Dealbreaker,
+  Reason as AssessmentReason,
+  Assessment,
   OverallOutput,
   UnitEconomicsInput,
   UnitEconomicsOutput,
@@ -56,7 +67,13 @@ export type {
   QuestionList,
   EvaluateAnswerRequest,
   EvaluateAnswerResponse,
+  Rescore,
+  AnswerResponse,
+  RescoreAnswer,
+  RescoreRequest,
+  RescoreAccepted,
 } from "../gen/ts/qa.js";
+export type { Rubric as DimensionRubric, Band as RubricBand } from "../gen/ts/rubric.js";
 export type { ChatMode, ChatTurnRequest, ChatTurnAccepted, ChatTurnForward, ReportDigest, ChatMessage, ChatSession } from "../gen/ts/chat.js";
 export type { Stage, StageChangeRequest, StageState, PrototypeSpec, BuildPlan, LaunchBundle } from "../gen/ts/stages.js";
 export type {

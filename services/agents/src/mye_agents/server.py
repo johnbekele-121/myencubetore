@@ -23,6 +23,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from functools import cache
 from typing import Any
+from urllib.parse import urlparse
 
 from mye_kit.contracts import (
     Limits,
@@ -44,7 +45,7 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Mount, Route
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from .fakes import FakeFetcher, FakeGraph, FakeSearch, fake_engine
+from .fakes import FakeGraph, OfflineFetcher, OfflineSearch, fake_engine, offline_graph
 from .llm.http import aclose_shared
 from .orchestrator import Pipeline, RunRequest, ToolDeps
 from .settings import SettingsError, SettingsService
@@ -64,6 +65,7 @@ class ServerSettings:
     api_url: str = "http://127.0.0.1:4500"
     max_runs: int = 2
     fake_llm: bool = False
+    fake_search: bool = False  # MYE_FAKE_SEARCH=1: offline search/fetch fakes whatever the provider (tests)
     user_id: str = "local"
     port: int = 4600
 
@@ -92,6 +94,7 @@ class ServerSettings:
             api_url=env.get("MYE_API_URL") or "http://127.0.0.1:4500",
             max_runs=max_runs,
             fake_llm=env.get("MYE_FAKE_LLM") == "1",
+            fake_search=env.get("MYE_FAKE_SEARCH") == "1",
             user_id=env.get("MYE_USER_ID") or "local",
             port=port,
         )
@@ -294,6 +297,13 @@ def _default_engine_factory(settings: ServerSettings) -> Any:
     return default_engine()
 
 
+_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+
+
+class FakeSearchRefused(RuntimeError):
+    """MYE_FAKE_SEARCH is set but a run could call a model that is not loopback or the built-in fake."""
+
+
 class _State:
     def __init__(
         self,
@@ -368,11 +378,27 @@ class _State:
             self.router = self.router_factory()
         return self.router
 
+    def _require_fake_models_only(self, svc: Any) -> None:
+        """MYE_FAKE_SEARCH serves made-up pages as evidence, so it is honoured only when every model a run can
+        call is the built-in fake or a provider on a loopback host (the mock model). No override."""
+        if self.settings.fake_llm and svc is None:
+            return
+        for cfg in self.get_router()._configs:
+            host = (urlparse(cfg.base_url).hostname or "").lower()
+            if host not in _LOOPBACK_HOSTS:
+                raise FakeSearchRefused(
+                    f"MYE_FAKE_SEARCH is set but provider {cfg.id!r} is not on a loopback host: "
+                    "made-up pages would be cited as evidence. Unset MYE_FAKE_SEARCH to run with a real model"
+                )
+
     def run_tools(self) -> tuple[Any, Any, str]:
         """(search, fetcher, backend) for the next run: real backends from settings, fakes offline."""
         svc = self.settings_service
+        if self.settings.fake_search:
+            self._require_fake_models_only(svc)
+            return OfflineSearch(), OfflineFetcher(), "fake"
         if self.settings.fake_llm and svc is None:
-            return FakeSearch(), FakeFetcher(), "fake"
+            return OfflineSearch(), OfflineFetcher(), "fake"
         from .page_cache import PageCache
 
         if svc is None:  # the vault could not open: env-only providers, so no saved search keys either
@@ -403,7 +429,7 @@ class _State:
     def graph_reader(self) -> Any:
         """Builder graph for agent runs: the profile store, or the empty fake when running offline."""
         if self.profile is None or self.settings.fake_llm:
-            return FakeGraph()
+            return FakeGraph(graph=offline_graph())
         return self.profile.reader()
 
     def get_engine(self) -> Any:
@@ -562,6 +588,12 @@ def create_app(
                 )
         if state.settings_service is not None or not settings.fake_llm:
             await state.ensure_settings()
+        try:
+            state.run_tools()
+        except FakeSearchRefused as e:
+            return _json(409, {"error": str(e)})
+        except Exception as e:  # other tool problems surface in the run itself
+            log.warning("could not prepare run tools: %s", _safe_message(e))
         max_runs, concurrency = state.run_limits()
         if state.active_count() >= max_runs:
             return _json(429, {"error": "busy"})
@@ -772,6 +804,9 @@ def create_app(
         start: Callable[[], Awaitable[None]] | None = getattr(state.publisher, "start", None)
         if start is not None:
             await start()
+        if settings.fake_search:
+            _log.warning("MYE_FAKE_SEARCH=1: web search and fetch are OFFLINE FAKES serving made-up pages; "
+                         "honoured only with the fake model or loopback providers; test use only")
         if state.settings_service is not None or not settings.fake_llm:
             await state.ensure_settings()  # keychain access happens off the event loop, once
         if not settings.fake_llm:
@@ -787,6 +822,8 @@ def create_app(
                     _log.warning(
                         "web search is off: research findings will be estimates; add a search key in settings"
                     )
+            except FakeSearchRefused as e:
+                _log.warning("%s: runs will be refused until it is unset", e)
             except Exception:  # settings unreadable at startup must not stop the server
                 _log.warning("could not determine the web search backend at startup")
         try:

@@ -1,23 +1,23 @@
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
-import type { AnswerRecord, AnswerVerdict, Question, QuestionList, Report, ReportDiff, ReportPatch } from "@mye/contracts";
+import type { Assessment, AnswerRecord, AnswerVerdict, Question, QuestionList, Report, ReportDiff, ReportPatch, VersionSummary } from "@mye/contracts";
 import { API_SEQ_BASE, Sequencer, type Publisher } from "@mye/events";
 import { EvaluatorError, type AnswerEvaluator } from "./answers.js";
 import { diffReports } from "./diff.js";
-import { EngineError, passesGate, type EngineClient } from "./engine.js";
+import { EngineError, type EngineClient } from "./engine.js";
 import { groundingViolations } from "./grounding.js";
 import { isInternal, LOCAL_USER_ID } from "./auth.js";
 import { founderViolations, ownershipViolations } from "./ownership.js";
 import { buildReportPdf, ideaTitle, slugify } from "./pdf/report-pdf.js";
 import { MAX_ANSWER_ATTEMPTS, type QaRepo } from "./qa-repo.js";
-import { sanitizeEvaluatorPatch } from "./qa-rules.js";
+import { resolveDimensionKey, sanitizeEvaluatorPatch } from "./qa-rules.js";
 import { ConflictError, type Repo } from "./repo.js";
 import { IdeaDigestError, type IdeaDigester } from "./idea-digest.js";
 import type { IdeaIntake } from "./idea-intake.js";
 import { reconcileIntake, registerIntakeRoutes } from "./intake-routes.js";
 import { registerStageRoutes, type StageGenerator } from "./stages.js";
 import type { StageRepo } from "./stage-repo.js";
-import { DEFAULT_GATE, type Idea, type IntakeRecord } from "./types.js";
+import type { Idea, IntakeRecord, StoredVersion } from "./types.js";
 import { checkAnswerRequest, checkIdeaCreate, checkIdeaUpdate, checkPatch, checkReport } from "./validate.js";
 
 export interface ApiDeps {
@@ -51,11 +51,15 @@ class Rejection extends HTTPException {
     status: 400 | 403 | 409 | 422 | 502,
     message: string,
     readonly violations?: string[],
+    /** Machine-readable code (the engine's rejection code, passed through unchanged). */
+    readonly code?: string,
   ) {
     super(status, { message });
   }
 }
 
+/** Assessments computed on read for old versions kept in memory. */
+const ASSESSMENT_CACHE_MAX = 500;
 const IDEA_ID = /^[a-z0-9-]{3,64}$/;
 /** runs.schema RunStartRequest.raw maxLength */
 const IDEA_RAW_MAX = 4000;
@@ -188,9 +192,46 @@ export function createApp(deps: ApiDeps) {
   app.get("/ideas/:id", async (c) => c.json(await ideaOr404(c.get("userId"), c.req.param("id"))));
 
   /* ---------- reports ---------- */
+  /** The assessment of a stored version: the stored one, or computed now for versions stored before the scoring model 2. */
+  // Version rows are immutable: an assessment computed on read for a version stored before this change is kept (bounded, LRU, memory only).
+  const computed = new Map<string, Assessment>();
+  const assessmentOf = async (v: StoredVersion): Promise<Assessment> => {
+    if (v.summary.assessment) return v.summary.assessment;
+    const key = `${v.report.ideaId}/${v.summary.version}`;
+    const hit = computed.get(key);
+    if (hit) {
+      computed.delete(key);
+      computed.set(key, hit); // most recently used last
+      return hit;
+    }
+    const a = await engineOr502(() => deps.engine.assess(v.report), true);
+    computed.set(key, a);
+    if (computed.size > ASSESSMENT_CACHE_MAX) computed.delete(computed.keys().next().value as string);
+    return a;
+  };
+  /** Summary with verdict and confidence (and the full assessment when `full`); computed on read, not backfilled, for older versions. */
+  const summaryOf = async (v: StoredVersion, full: boolean): Promise<VersionSummary> => {
+    const { assessment: stored, ...rest } = v.summary;
+    if (rest.verdict !== undefined && rest.confidence !== undefined && (!full || stored)) return full && stored ? { ...rest, assessment: stored } : rest;
+    const a = stored ?? (await assessmentOf(v));
+    return { ...rest, verdict: a.verdict, confidence: a.confidence, ...(full ? { assessment: a } : {}) };
+  };
+
+  /** List route: verdict and confidence per version, never the full assessment (keeps the payload small). */
   app.get("/reports/:ideaId/versions", async (c) => {
-    await ideaOr404(c.get("userId"), c.req.param("ideaId"));
-    return c.json(await deps.repo.listVersions(c.req.param("ideaId")));
+    const ideaId = c.req.param("ideaId");
+    await ideaOr404(c.get("userId"), ideaId);
+    const out: VersionSummary[] = [];
+    for (const s of await deps.repo.listVersions(ideaId)) {
+      const { assessment: _omit, ...lean } = s;
+      if (lean.verdict !== undefined && lean.confidence !== undefined) {
+        out.push(lean);
+        continue;
+      }
+      const stored = await deps.repo.getVersion(ideaId, s.version);
+      out.push(stored ? await summaryOf(stored, false) : lean);
+    }
+    return c.json(out);
   });
 
   app.get("/reports/:ideaId/versions/:v", async (c) => {
@@ -199,7 +240,7 @@ export function createApp(deps: ApiDeps) {
     const v = raw === "latest" ? idea.currentVersion : Number(raw);
     const stored = Number.isInteger(v) && v > 0 ? await deps.repo.getVersion(idea.id, v) : null;
     if (!stored) throw new HTTPException(404, { message: `version ${raw} not found` });
-    return c.json(stored);
+    return c.json({ ...stored, summary: await summaryOf(stored, true) });
   });
 
   /** Full due-diligence report as a PDF, built from the stored version. No model call. */
@@ -209,19 +250,14 @@ export function createApp(deps: ApiDeps) {
     const v = rawVersion === undefined ? idea.currentVersion : /^\d{1,9}$/.test(rawVersion) ? Number(rawVersion) : 0;
     const stored = v > 0 ? await deps.repo.getVersion(idea.id, v) : null;
     if (!stored) throw new HTTPException(404, { message: rawVersion === undefined ? "no report yet" : `version ${rawVersion} not found` });
-    const o = await engineOr502(() => deps.engine.overall(stored.report), true);
+    const assessment = await assessmentOf(stored);
     const data = await buildReportPdf({
       ideaId: idea.id,
       raw: idea.raw,
       ...(idea.title ? { title: idea.title } : {}),
       ...(idea.summary ? { summary: idea.summary } : {}),
       report: stored.report,
-      overall: o.overall,
-      passesGate: passesGate(o),
-      verdict: o.verdict,
-      assessed: o.assessed,
-      total: o.total,
-      gate: stored.report.gate ?? DEFAULT_GATE,
+      assessment,
       questions: deps.qa?.listQuestions(idea.id) ?? [],
     });
     const name = `${slugify(idea.title ?? ideaTitle(idea.raw))}-report-v${stored.report.version}.pdf`;
@@ -262,12 +298,17 @@ export function createApp(deps: ApiDeps) {
     if (idea.currentVersion !== 0) throw new HTTPException(409, { message: "report already initialised; send a patch" });
     const checked = checkReport(await readJson(c));
     if (!checked.ok) throw new Rejection(400, "invalid report", checked.violations);
-    // every dimension starts unassessed; a persona or the founder setting a score marks it assessed
-    const report: Report = { ...checked.value, dimensions: checked.value.dimensions.map((d) => ({ ...d, assessed: false })) };
+    // New reports use the scoring model 2; every dimension starts unassessed (a persona or the founder setting a score marks it assessed).
+    const report: Report = { ...checked.value, scoringModel: 2, dimensions: checked.value.dimensions.map((d) => ({ ...d, assessed: false })) };
     if (report.ideaId !== idea.id || report.version !== 1) throw new HTTPException(400, { message: "expected version 1 of this idea" });
-    const { overall } = await engineOr502(() => deps.engine.overall(report));
-    await appendOr409(idea, { report, summary: { version: 1, author: "system:pipeline", reason: "Initial report", overall, createdAt: now().toISOString() } });
-    return c.json({ version: 1, overall }, 201);
+    const stamped = report.findings.filter((f) => f.answer !== undefined).map((f) => `${f.id}: finding.answer is set by the API only`);
+    if (stamped.length) throw new Rejection(422, "initial report carries finding.answer", stamped, "invalid");
+    const assessment = await engineOr502(() => deps.engine.assess(report));
+    await appendOr409(idea, {
+      report,
+      summary: { version: 1, author: "system:pipeline", reason: "Initial report", overall: assessment.overall, verdict: assessment.verdict, confidence: assessment.confidence, assessment, createdAt: now().toISOString() },
+    });
+    return c.json({ version: 1, overall: assessment.overall, verdict: assessment.verdict, confidence: assessment.confidence }, 201);
   });
 
   app.post("/reports/:ideaId/patches", async (c) => {
@@ -276,6 +317,9 @@ export function createApp(deps: ApiDeps) {
     if (!checked.ok) throw new Rejection(400, "invalid patch", checked.violations);
     const patch: ReportPatch = checked.value;
     const author = patch.author;
+    // finding.answer links a finding to an accepted founder answer and raises confidence: only this service sets it (qa-rules.ts).
+    const stampedAnswers = patch.ops.flatMap((op) => (op.op === "addFinding" && op.finding.answer !== undefined ? [`addFinding ${op.finding.id}: finding.answer is set by the API only`] : []));
+    if (stampedAnswers.length) throw new Rejection(422, `not permitted: ${stampedAnswers.join("; ")}`, stampedAnswers, "invalid");
     if ((author.kind === "persona" || author.kind === "system") && !c.get("internal")) {
       throw new Rejection(403, `${author.kind} patches are accepted from internal callers only`);
     }
@@ -291,7 +335,8 @@ export function createApp(deps: ApiDeps) {
 
   app.get("/ideas/:id/questions", async (c) => {
     const idea = await ideaOr404(c.get("userId"), c.req.param("id"));
-    const list: QuestionList = { ideaId: idea.id, questions: qaOr501().listQuestions(idea.id) };
+    const latest = idea.currentVersion ? await deps.repo.getVersion(idea.id, idea.currentVersion) : null;
+    const list: QuestionList = { ideaId: idea.id, questions: qaOr501().listQuestions(idea.id).map((q) => resolveDimensionKey(q, latest?.report)) };
     return c.json(list);
   });
 
@@ -349,7 +394,9 @@ export function createApp(deps: ApiDeps) {
       const status: Question["status"] = patchError ? "answered" : verdict.verdict === "accepted" ? "accepted" : verdict.verdict === "rejected" ? "rejected" : "answered";
       const updated = qa.recordAnswer(idea.id, question.id, record, status);
       if (!updated) throw new HTTPException(409, { message: "question already accepted" });
-      return c.json({ verdict, question: updated, ...(version !== undefined ? { version } : {}), ...(patchError ? { patchError } : {}) });
+      const after = (await deps.repo.getIdea(idea.userId, idea.id)) ?? idea;
+      const reportNow = after.currentVersion ? (await deps.repo.getVersion(idea.id, after.currentVersion))?.report : undefined;
+      return c.json({ verdict, question: resolveDimensionKey(updated, reportNow), ...(version !== undefined ? { version } : {}), ...(patchError ? { patchError } : {}) });
     } finally {
       answering.delete(question.id);
     }
@@ -358,7 +405,7 @@ export function createApp(deps: ApiDeps) {
   /* ---------- stage gates, stage artefacts and launch export (stages.ts) ---------- */
   registerStageRoutes(app, {
     repo: deps.repo,
-    engine: deps.engine,
+    assessmentOf,
     stages: deps.stages,
     generator: deps.generator,
     qa: deps.qa,
@@ -368,11 +415,10 @@ export function createApp(deps: ApiDeps) {
     fail: (status, message, violations) => {
       throw new Rejection(status, message, violations);
     },
-    engineOr502,
   });
 
   app.onError((err, c) => {
-    if (err instanceof Rejection) return jsonError(err.status, err.message, err.violations);
+    if (err instanceof Rejection) return jsonError(err.status, err.message, err.violations, err.code);
     if (err instanceof HTTPException) return jsonError(err.status, err.message);
     if (err instanceof ConflictError) return jsonError(409, err.message);
     console.error(JSON.stringify({ level: "error", msg: err.message, name: err.name }));
@@ -400,25 +446,30 @@ export function createApp(deps: ApiDeps) {
       default:
         throw new Rejection(400, "unknown author.kind", ["author.kind must be persona, founder or system"]);
     }
-    if (denied.length) throw new Rejection(403, `not permitted: ${denied.join("; ")}`, denied);
+    if (denied.length) throw new Rejection(403, `not permitted: ${denied.join("; ")}`, denied, "invalid");
     const problems = groundingViolations(base.report, patch);
-    if (problems.length) throw new Rejection(422, `ungrounded patch: ${problems.join("; ")}`, problems);
+    if (problems.length) {
+      // a persona's manual score is a malformed score op ("invalid"); everything else is missing grounding
+      const manualOnly = problems.every((p) => p.startsWith("personas cannot set manual scores"));
+      throw new Rejection(422, `ungrounded patch: ${problems.join("; ")}`, problems, manualOnly ? "invalid" : "ungrounded");
+    }
     const res = await engineOr502(() => deps.engine.applyPatch(base.report, patch));
     const version = idea.currentVersion + 1;
     const report = { ...res.report, version, createdAt: now().toISOString() };
+    const a = res.assessment;
     await appendOr409(idea, {
       report,
       patch,
-      summary: { version, author: `${patch.author.kind}:${patch.author.id}`, reason: patch.reason, overall: res.overallAfter, createdAt: report.createdAt },
+      summary: { version, author: `${patch.author.kind}:${patch.author.id}`, reason: patch.reason, overall: a.overall, verdict: a.verdict, confidence: a.confidence, assessment: a, createdAt: report.createdAt },
     });
     if (deps.events && patch.author.runId) {
       // API_SEQ_BASE keeps API events after the producing run's own events
       const seq = new Sequencer(patch.author.runId, API_SEQ_BASE + version);
       await deps.events
-        .publish(patch.author.runId, [seq.next({ type: "report.version.created", ideaId: idea.id, version, overallBefore: res.overallBefore, overallAfter: res.overallAfter, changed: res.changed })])
+        .publish(patch.author.runId, [seq.next({ type: "report.version.created", ideaId: idea.id, version, overallBefore: res.overallBefore, overallAfter: res.overallAfter, verdictBefore: res.verdictBefore, verdictAfter: a.verdict, confidenceAfter: a.confidence, changed: res.changed })])
         .catch((e: Error) => console.warn(JSON.stringify({ level: "warn", msg: "event publish failed", err: e.message })));
     }
-    return { version, overallBefore: res.overallBefore, overallAfter: res.overallAfter, changed: res.changed };
+    return { version, overallBefore: res.overallBefore, overallAfter: res.overallAfter, verdictBefore: res.verdictBefore, verdictAfter: a.verdict, confidenceAfter: a.confidence, changed: res.changed };
   }
 
   async function appendOr409(idea: Idea, v: Parameters<Repo["appendVersion"]>[2]) {
@@ -443,12 +494,12 @@ async function engineOr502<T>(fn: () => Promise<T>, storedInput = false): Promis
   } catch (e) {
     if (e instanceof EngineError) {
       const status: 409 | 422 | 502 = e.code === "stale" ? 409 : ENGINE_FAULTS.has(e.code) || (storedInput && e.code === "bad_input") ? 502 : 422;
-      throw new Rejection(status, `engine: ${e.message}`, [`${e.code}: ${e.message}`]);
+      throw new Rejection(status, `engine: ${e.message}`, [`${e.code}: ${e.message}`], e.code);
     }
     throw e;
   }
 }
 
-function jsonError(status: number, error: string, violations?: string[]): Response {
-  return new Response(JSON.stringify({ error, ...(violations ? { violations } : {}) }), { status, headers: { "content-type": "application/json" } });
+function jsonError(status: number, error: string, violations?: string[], code?: string): Response {
+  return new Response(JSON.stringify({ error, ...(code ? { code } : {}), ...(violations ? { violations } : {}) }), { status, headers: { "content-type": "application/json" } });
 }

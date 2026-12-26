@@ -14,8 +14,10 @@ from pydantic import ValidationError
 
 from ..search.errors import FetchError
 from ..untrusted import source_id, wrap_untrusted
-from .patch_schema import EXAMPLE_HINT, OPS_ITEM_SCHEMA
+from .patch_schema import EXAMPLE_HINT, OPS_ITEM_SCHEMA, SCORE_HINT
 from .registry import ToolContext, ToolError, format_errors, tool, validate_patch
+from .score_rules import finding_dimensions, score_errors
+from .text_rules import text_errors
 
 _STR = {"type": "string"}
 _URL = {"type": "string", "format": "uri", "pattern": "^https?://", "maxLength": 2048}
@@ -101,22 +103,20 @@ async def graph_query(ctx: ToolContext, a: dict[str, Any]) -> dict[str, Any]:
     return await asyncio.to_thread(ctx.graph.graph, ctx.user_id)
 
 
-_DEFAULT_GATE = 6.5  # report.schema: gate default
-
-
-@tool("engine_score", "Score engine. op=overall: weighted overall score and verdict for the current report "
-      "(only assessed dimensions count; verdict 'incomplete' when too few are assessed). "
-      "op=applyPatch: preview a patch's effect.",
-      {"properties": {"op": {"enum": ["overall", "applyPatch"]},
+@tool("engine_score", "Score engine. op=assess: the engine's assessment of the current report: overall, "
+      "verdict, confidence, lens, dealbreakers, per-dimension band, confidence, nextLevel, missingEvidence. "
+      "You pass no numbers; quote the result exactly. "
+      "op=applyPatch: preview a patch's effect (diff and assessment).",
+      {"properties": {"op": {"enum": ["assess", "applyPatch"]},
                       "patch": {"type": "object"}}, "required": ["op"]})
 async def engine_score(ctx: ToolContext, a: dict[str, Any]) -> dict[str, Any]:
     report = ctx.reports.read(ctx.idea_id)
-    if a["op"] == "overall":
-        gate = report.get("gate")
-        payload = {"dimensions": report.get("dimensions", []),
-                   "gate": _DEFAULT_GATE if gate is None else gate}
-        return await _engine(ctx, "score.overall", payload)
-    return await _engine(ctx, "score.applyPatch", {"report": report, "patch": a.get("patch", {})})
+    if a["op"] == "assess":
+        return await _engine(ctx, "score.assess", {"report": report})
+    out = await _engine(ctx, "score.applyPatch", {"report": report, "patch": a.get("patch", {})})
+    if isinstance(out, dict):
+        return {k: v for k, v in out.items() if k != "report"}  # the preview's effect, not a second report
+    return out
 
 
 async def _engine(ctx: ToolContext, op: str, payload: dict[str, Any]) -> Any:
@@ -166,15 +166,23 @@ async def report_read(ctx: ToolContext, a: dict[str, Any]) -> dict[str, Any]:
 
 @tool("propose_patch", "Propose report changes. ops follow patch.schema.json (addFinding, removeFinding, "
       "setAssumption (assumptionId, status, text), setThesis (thesis), setScore, adjustScore, "
-      "setScenario). Sources are registered only via cite. The API validates and applies.",
+      "setScenario). Sources are registered only via cite. Give findings you cite as score evidence an "
+      "explicit id that starts with your finding prefix (see your instructions); the result lists the ids "
+      "it filed (findingIds). Texts are read by a founder: plain words, no tool field names, numbers "
+      "rounded to one decimal. The API validates "
+      "and applies.",
       {"properties": {"reason": {"type": "string", "maxLength": 300},
                       "ops": {"type": "array", "minItems": 1, "items": OPS_ITEM_SCHEMA}},
        "required": ["reason", "ops"]}, hint=EXAMPLE_HINT)
 async def propose_patch(ctx: ToolContext, a: dict[str, Any]) -> dict[str, Any]:
-    ops = _fill_findings(ctx, list(a["ops"]))
-    if len(ops) > _MAX_OPS:
+    ops_in = list(a["ops"])
+    if len(ops_in) > _MAX_OPS:
         raise ToolError(f"too many ops (max {_MAX_OPS})")
+    id_errs = _check_finding_ids(ctx, ops_in)
+    id_errs += await _check_graph_nodes(ctx, ops_in)
+    ops = _fill_findings(ctx, ops_in)
     _reject_model_sources(ctx, ops)
+    _check_scores(ctx, ops, id_errs + text_errors(ops_in))
     auto = [{"op": "addSource", "source": s.dump()} for s in ctx.sources]
     try:
         patch = ReportPatch(idea_id=ctx.idea_id, base_version=ctx.base_version, reason=a["reason"],
@@ -187,7 +195,8 @@ async def propose_patch(ctx: ToolContext, a: dict[str, Any]) -> dict[str, Any]:
     validate_patch(ctx, patch)
     ctx.patches.append(patch)
     _publish(ctx, patch)
-    return {"accepted": True, "ops": len(patch.ops)}
+    filed = [o.finding.id for o in patch.ops if o.op == "addFinding"]
+    return {"accepted": True, "ops": len(patch.ops), "findingIds": filed}
 
 
 def _reject_model_sources(ctx: ToolContext, ops: list[Any]) -> None:
@@ -221,9 +230,84 @@ _OP_TAGS = {"addFinding", "removeFinding", "setAssumption", "setThesis", "setSco
             "setScenario", "addSource"}
 
 
+MAX_QUESTIONS_PER_PERSONA = 5
+_SLUG = re.compile(r"[a-z0-9][a-z0-9-]{0,60}")
+_LEAD = re.compile(r"^f-[a-z0-9]+-")
+
+
+def _corrected_id(prefix: str, fid: Any) -> str:
+    """The id with the caller's prefix: a wrong `f-<label>-` lead is replaced, the slug is kept."""
+    raw = str(fid).lower()
+    raw = raw[len(prefix):] if raw.startswith(prefix) else _LEAD.sub("", raw)
+    slug = re.sub(r"[^a-z0-9]+", "-", raw).strip("-")[:60].strip("-") or "finding"
+    return prefix + slug
+
+
+def _earlier_ops(ctx: ToolContext) -> list[dict[str, Any]]:
+    """Ops of this persona's patches already proposed in this run (the report snapshot is frozen per wave)."""
+    return [o for p in ctx.patches for o in p.dump()["ops"]]
+
+
+def _check_finding_ids(ctx: ToolContext, ops: list[Any]) -> list[tuple[str, str]]:
+    """Explicit finding ids must be f-<persona>-<slug> and unique; missing ids are assigned later."""
+    prefix = f"f-{ctx.persona_id}-"
+    taken = {f.get("id") for f in ctx.reports.read(ctx.idea_id).get("findings", [])}
+    taken |= {o["finding"]["id"] for o in _earlier_ops(ctx) if o["op"] == "addFinding"}
+    errs: list[tuple[str, str]] = []
+    for i, o in enumerate(ops):
+        if not (isinstance(o, dict) and o.get("op") == "addFinding" and isinstance(o.get("finding"), dict)):
+            continue
+        fid = o["finding"].get("id")
+        if not fid:
+            continue
+        path = f"ops[{i}].finding.id"
+        if not isinstance(fid, str) or not fid.startswith(prefix) or not _SLUG.fullmatch(fid[len(prefix):]):
+            errs.append((path, f"{fid!r} must start with {prefix!r} (your persona id), then a slug of "
+                         f"lowercase letters, digits and hyphens: use {_corrected_id(prefix, fid)!r}, "
+                         "or leave id out and it is assigned"))
+        elif fid in taken:
+            errs.append((path, f"{fid!r} is already used by a finding; choose another slug"))
+        taken.add(fid)
+    return errs
+
+
+async def _check_graph_nodes(ctx: ToolContext, ops: list[Any]) -> list[tuple[str, str]]:
+    """Every node id of a `graph` grounding must exist in the builder graph (what graph_query returns)."""
+    wanted = [(i, o["finding"]["grounding"].get("nodeIds") or []) for i, o in enumerate(ops)
+              if isinstance(o, dict) and o.get("op") == "addFinding" and isinstance(o.get("finding"), dict)
+              and isinstance(o["finding"].get("grounding"), dict)
+              and o["finding"]["grounding"].get("kind") == "graph"]
+    if not wanted:
+        return []
+    try:
+        graph = await asyncio.to_thread(ctx.graph.graph, ctx.user_id)
+    except Exception:
+        raise ToolError("could not read the builder graph to check graph grounding; try again or use another "
+                        "grounding") from None
+    known = {n.get("id") for n in graph.get("nodes", []) if isinstance(n, dict)}
+    errs: list[tuple[str, str]] = []
+    for i, ids in wanted:
+        unknown = [x for x in dict.fromkeys(ids) if x not in known]
+        if unknown:
+            errs.append((f"ops[{i}].finding.grounding.nodeIds", f"unknown builder-graph node id(s) "
+                         f"{', '.join(map(repr, unknown[:5]))}; use only ids returned by graph_query"))
+    return errs
+
+
+def _check_scores(ctx: ToolContext, ops: list[Any], errs: list[tuple[str, str]]) -> None:
+    """Score-op rules of scoring model 2 and the rationale guard, as one ToolError of up to five lines."""
+    report = ctx.reports.read(ctx.idea_id)
+    dims = finding_dimensions(report, _earlier_ops(ctx), ops)
+    errs = [*errs, *score_errors(ops, set(ctx.owns), dims, strict=report.get("scoringModel") == 2)]
+    if errs:
+        score_related = any(re.search(r"\.(score|delta|rationale|evidenceIds)$", path) for path, _ in errs)
+        raise ToolError(format_errors("invalid patch", errs, SCORE_HINT if score_related else ""))
+
+
 def _fill_findings(ctx: ToolContext, ops: list[Any]) -> list[Any]:
     """Force finding.persona to the caller; assign f-<persona>-<k> ids where missing."""
     taken = {f.get("id") for f in ctx.reports.read(ctx.idea_id).get("findings", [])}
+    taken |= {o["finding"]["id"] for o in _earlier_ops(ctx) if o["op"] == "addFinding"}
     taken |= {o["finding"]["id"] for o in ops if isinstance(o, dict) and isinstance(o.get("finding"), dict)
               and o["finding"].get("id")}
     k = 0
@@ -259,12 +343,13 @@ def _enforce_ownership(ctx: ToolContext, patch: ReportPatch) -> ReportPatch:
         if op.op == "addFinding":
             dim = op.finding.dimension
             if dim is not None and dim not in owns:
-                raise ToolError(f"addFinding: dimension {dim!r} is not owned by {pid}")
+                hint = f"you own {sorted(owns)}" if owns else "you own no dimension, so leave dimension out"
+                raise ToolError(f"addFinding: dimension {dim!r} is not owned by {pid}; {hint}")
             op = op.model_copy(update={"finding": op.finding.model_copy(update={"persona": pid})})
             authors[op.finding.id] = pid
         elif op.op in ("setScore", "adjustScore"):
             if op.op == "setScore" and op.manual:
-                raise ToolError("setScore: personas cannot set manual scores; use adjustScore with evidence")
+                raise ToolError("setScore: personas cannot set manual scores; leave manual out")
             if op.dimension not in owns:
                 raise ToolError(f"{op.op}: dimension {op.dimension!r} is not owned by {pid}")
         elif op.op == "removeFinding":
@@ -282,12 +367,29 @@ def _enforce_ownership(ctx: ToolContext, patch: ReportPatch) -> ReportPatch:
     return patch.model_copy(update={"ops": new_ops})
 
 
-@tool("ask_founder", "Queue a grilling question for the founder's Q&A, with a 4-check rubric.",
+@tool("ask_founder", "Queue a grilling question for the founder's Q&A, with a 4-check rubric. "
+      "dimensionKey is the dimension you own that the answer bears on (required if you own more than one; "
+      "leave it out if you own none). At most 5 questions per persona.",
       {"properties": {"question": _S600, "why": _S600, "dimension": _S600,
+                      "dimensionKey": {"type": "string", "pattern": "^[a-z_]+$"},
                       "rubric": {"type": "array", "minItems": 4, "maxItems": 4,
                                  "items": {"type": "string", "maxLength": 200}}},
        "required": ["question", "why", "dimension", "rubric"]})
 async def ask_founder(ctx: ToolContext, a: dict[str, Any]) -> dict[str, Any]:
+    if sum(1 for x in ctx.questions if x["by"] == ctx.persona_id) >= MAX_QUESTIONS_PER_PERSONA:
+        raise ToolError(f"you already queued {MAX_QUESTIONS_PER_PERSONA} questions, the maximum; do not ask "
+                        "more. Keep the most decision-relevant ones")
     q = {"by": ctx.persona_id, **{k: a[k] for k in ("question", "why", "dimension", "rubric")}}
+    key = a.get("dimensionKey")
+    owns = list(ctx.owns)
+    if key is None and len(owns) == 1:
+        key = owns[0]
+    if key is None and owns:
+        raise ToolError(f"dimensionKey: required; you own {owns}, name the one this question bears on")
+    if key is not None and key not in owns:
+        mine = f"one of {owns}" if owns else "left out (you own none): call again without dimensionKey"
+        raise ToolError(f"dimensionKey: {key!r} is not a dimension you own; it must be {mine}")
+    if key is not None:
+        q["dimensionKey"] = key
     ctx.questions.append(q)
     return {"queued": len(ctx.questions)}

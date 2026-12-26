@@ -1,9 +1,11 @@
 // Generates TypeScript types from ../schemas into ../gen/ts. Run: pnpm --filter @mye/contracts gen
+// Rubric files are bundled to gen/rubrics.json.
 // Python (pydantic) and Rust (typify) generation live with their consumers (packages/py-kit, engines/contracts-types).
 import { compileFromFile } from "json-schema-to-typescript";
 import { mkdir, readdir, writeFile, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { loadRubrics } from "./rubrics.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const schemasDir = join(root, "schemas");
@@ -25,3 +27,9 @@ for (const f of files) {
   await writeFile(join(outDir, f.replace(".schema.json", ".ts")), ts);
   console.log(`gen/ts/${f.replace(".schema.json", ".ts")}`);
 }
+
+// Rubrics: validate packages/contracts/rubrics/*.json and bundle them to gen/rubrics.json
+// (exported as @mye/contracts/rubrics). Fails, naming the file, when any rubric is invalid.
+const rubrics = await loadRubrics();
+await writeFile(join(root, "gen", "rubrics.json"), JSON.stringify(rubrics, null, 2) + "\n");
+console.log(`gen/rubrics.json (${Object.keys(rubrics).length} rubrics: ${Object.keys(rubrics).join(", ")})`);

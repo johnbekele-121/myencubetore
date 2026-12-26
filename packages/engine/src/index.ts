@@ -1,5 +1,5 @@
 import { createRequire } from "node:module";
-import type { OverallOutput, Report, ReportPatch, UnitEconomicsInput, UnitEconomicsOutput } from "@mye/contracts";
+import type { Assessment, OverallOutput, Report, ReportPatch, UnitEconomicsInput, UnitEconomicsOutput } from "@mye/contracts";
 
 /** Error envelope from the engine, or `engine_crash` if the wasm module trapped. */
 export class EngineError extends Error {
@@ -19,6 +19,8 @@ export interface ApplyPatchResult {
   overallBefore: number;
   overallAfter: number;
   changed: string[];
+  /** Assessment of the patched report (`score.applyPatch` returns it with the report). */
+  assessment: Assessment;
 }
 
 interface Wasm {
@@ -69,6 +71,11 @@ export function overall(report: Pick<Report, "dimensions" | "gate">): OverallRes
   return { ...out, passesGate: out.verdict === "go" };
 }
 
+/** Full assessment of a report: overall, confidence, dealbreakers and the verdict (`score.assess`). */
+export function assess(report: Report): Assessment {
+  return call<Assessment>("score.assess", { report });
+}
+
 /** Venture unit economics for one scenario (LTV, CAC payback, break-even, warnings). */
 export function unitEconomics(input: UnitEconomicsInput): UnitEconomicsOutput {
   return call<UnitEconomicsOutput>("finance.unitEconomics", input);
@@ -78,11 +85,13 @@ export function applyPatch(report: Report, patch: ReportPatch): ApplyPatchResult
   const out = call<{
     report: Report;
     diff: { changedDims: string[]; overallBefore: number; overallAfter: number };
+    assessment: Assessment;
   }>("score.applyPatch", { report, patch });
   return {
     report: out.report,
     overallBefore: out.diff.overallBefore,
     overallAfter: out.diff.overallAfter,
     changed: out.diff.changedDims,
+    assessment: out.assessment,
   };
 }

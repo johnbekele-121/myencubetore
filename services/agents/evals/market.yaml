@@ -2,7 +2,7 @@
 persona: market
 cases:
   - id: strong-cited-sizing
-    description: Finds a countable unit, cites it, scores with the engine and proposes cited and estimate findings on market.
+    description: Finds a countable unit, cites it, reports the count as a fact and the serviceable fraction as an estimate, and scores the market against the rubric.
     live: true
     search:
       offices: [{title: Registered offices by size, url: "https://stats.example.org/offices", snippet: Office counts by headcount band.}]
@@ -10,8 +10,6 @@ cases:
       "https://stats.example.org/offices":
         title: Registered offices by size
         text: "In 2024 the city registry listed 4,200 offices with fewer than fifty employees."
-    engine:
-      score.overall: {overall: 5.0, gate: 6.5, passed: false}
     steps:
       - tool_calls:
           - {name: report_read, input: {section: all}}
@@ -25,7 +23,6 @@ cases:
               publisher: City registry
               kind: government-data
               quote: 4,200 offices with fewer than fifty employees
-      - tool_calls: [{name: engine_score, input: {op: overall}}]
       - tool_calls:
           - name: propose_patch
             input:
@@ -33,23 +30,32 @@ cases:
               ops:
                 - op: addFinding
                   finding:
+                    id: f-market-office-count
                     text: The city registry lists 4,200 offices with fewer than fifty employees.
                     dimension: market
                     grounding: {kind: cited, sourceIds: [1]}
                 - op: addFinding
                   finding:
+                    id: f-market-serviceable
                     text: About one office in ten is a plausible early customer.
                     dimension: market
                     grounding: {kind: estimate, method: "serviceable fraction from comparable subscription services"}
-                - {op: adjustScore, dimension: market, delta: 0.5, evidence: countable unit with a public dataset}
+                - op: setScore
+                  dimension: market
+                  score: 5
+                  rationale: "Reachable buyers number in the low thousands and can be counted from a public registry, matching the Solid local band."
+                  evidenceIds: [f-market-office-count, f-market-serviceable]
+                  wouldChange: A dataset showing tens of thousands of reachable buyers would move it up; a registry count under a thousand would move it down.
       - text: The launch city has about 4,200 small offices and a plausible serviceable tenth. Demand evidence is still indirect.
     expect:
-      tools_ok: [report_read, web_search, fetch_source, cite, engine_score, propose_patch]
+      tools_ok: [report_read, web_search, fetch_source, cite, propose_patch]
       patches: 1
       findings: 2
-      ops_include: [addSource, addFinding, adjustScore]
+      ops_include: [addSource, addFinding, setScore]
+      ops_exclude: [adjustScore]
       grounding_kinds: [cited, estimate]
       dimensions: [market]
+      scores: {market: 5}
 
   - id: foreign-dimension-rejected
     description: Findings and scores on dimensions owned by other personas are refused.
@@ -69,7 +75,7 @@ cases:
             input:
               reason: wanders off
               ops:
-                - {op: adjustScore, dimension: competition, delta: -1, evidence: crowded}
+                - {op: adjustScore, dimension: competition, delta: -1, rationale: "The field looks crowded to me.", evidenceIds: [f-market-crowded]}
       - text: Both patches were refused because those dimensions belong to other personas.
     expect:
       tools_refused: [propose_patch, propose_patch]
@@ -179,10 +185,16 @@ cases:
               ops:
                 - op: addFinding
                   finding:
+                    id: f-market-office-count
                     text: The city registry lists 4,200 offices with fewer than fifty employees.
                     dimension: market
                     grounding: {kind: cited, sourceIds: [1]}
-                - {op: setScore, dimension: market, score: 5.5}
+                - op: setScore
+                  dimension: market
+                  score: 5
+                  rationale: "Reachable buyers number in the low thousands and can be counted from a public registry, matching the Solid local band."
+                  evidenceIds: [f-market-office-count]
+                  wouldChange: A dataset showing tens of thousands of reachable buyers would move it up.
       - tool_calls:
           - name: propose_patch
             input:
@@ -200,3 +212,49 @@ cases:
       ops_include: [addSource, addFinding, setScore]
       grounding_kinds: [cited, estimate]
       dimensions: [market]
+      scores: {market: 5}
+
+  - id: missing-evidence-rationale-refused
+    description: A rationale that argues from missing evidence ("could not verify", "no evidence") is refused with a request for band criteria. The retry keeps the same band and lands, with the missing evidence moved to wouldChange.
+    steps:
+      - tool_calls:
+          - name: propose_patch
+            input:
+              reason: sizing, first try
+              ops:
+                - op: addFinding
+                  finding:
+                    id: f-market-office-count
+                    text: About 4,200 offices with fewer than fifty employees operate in the launch city.
+                    dimension: market
+                    grounding: {kind: estimate, method: "city directory count by headcount band"}
+                - op: setScore
+                  dimension: market
+                  score: 5
+                  rationale: "I could not verify the office count and there is no evidence of paying demand, so the market stays in the middle."
+                  evidenceIds: [f-market-office-count]
+                  wouldChange: A cited dataset would help.
+      - tool_calls:
+          - name: propose_patch
+            input:
+              reason: sizing, rewritten against the rubric
+              ops:
+                - op: addFinding
+                  finding:
+                    id: f-market-office-count
+                    text: About 4,200 offices with fewer than fifty employees operate in the launch city.
+                    dimension: market
+                    grounding: {kind: estimate, method: "city directory count by headcount band"}
+                - op: setScore
+                  dimension: market
+                  score: 5
+                  rationale: "Reachable buyers number in the low thousands and one paid alternative is on sale, matching the Solid local band."
+                  evidenceIds: [f-market-office-count]
+                  wouldChange: A cited registry count and a public dataset of paid alternatives would raise confidence; tens of thousands of buyers would raise the score.
+      - text: Scored against the band criteria; the missing evidence is named in wouldChange.
+    expect:
+      tools_refused: [propose_patch]
+      tools_ok: [propose_patch]
+      patches: 1
+      scores: {market: 5}
+      would_change_contains: [cited registry]

@@ -58,11 +58,14 @@ pub struct Report {
     pub sources: Vec<Source>,
     #[serde(default = "default_gate")]
     pub gate: f64,
+    /// Absent = legacy flat model; `2` = scoring model 2 (set by the API on version 1, never changes).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scoring_model: Option<u8>,
     pub created_at: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Dimension {
     pub key: String,
     pub label: String,
@@ -73,6 +76,13 @@ pub struct Dimension {
     pub owner: PersonaId,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub assessed: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rationale: Option<String>,
+    /// Ids of findings on this dimension that justify the score (max 12).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub evidence_ids: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub would_change: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -90,6 +100,24 @@ pub struct Finding {
     pub markets: Vec<String>,
     #[serde(default)]
     pub founder_input: bool,
+    /// Set only by services/api when it applies a founder-answer patch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answer: Option<FindingAnswer>,
+}
+
+/// `report.schema.json#/$defs/Finding/properties/answer`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FindingAnswer {
+    pub question_id: String,
+    pub verdict: FindingAnswerVerdict,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FindingAnswerVerdict {
+    Accepted,
+    Partial,
 }
 
 /// Every claim is cited, tied to builder-graph nodes, or an explicit estimate.
@@ -206,16 +234,32 @@ pub enum Op {
     SetThesis {
         thesis: String,
     },
+    #[serde(rename_all = "camelCase")]
     SetScore {
         dimension: String,
         score: f64,
         #[serde(default)]
         manual: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        rationale: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        evidence_ids: Option<Vec<String>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        would_change: Option<String>,
     },
+    #[serde(rename_all = "camelCase")]
     AdjustScore {
         dimension: String,
         delta: f64,
-        evidence: String,
+        /// Deprecated free text; legacy reports still need it or `evidence_ids`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        evidence: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        rationale: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        evidence_ids: Option<Vec<String>>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        would_change: Option<String>,
     },
     SetScenario {
         scenario: Scenario,
@@ -347,6 +391,8 @@ pub struct UiAction {
 pub enum EngineOp {
     #[serde(rename = "score.overall")]
     ScoreOverall,
+    #[serde(rename = "score.assess")]
+    ScoreAssess,
     #[serde(rename = "score.applyPatch")]
     ScoreApplyPatch,
     #[serde(rename = "graph.coverage")]
@@ -412,6 +458,156 @@ pub struct CoverageRow {
     pub via: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plan: Option<PlanMode>,
+}
+
+/// `engine.schema.json#/$defs/Verdict`. `needs-evidence` comes only from `score.assess` (model 2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Verdict {
+    Go,
+    Conditional,
+    NoGo,
+    NeedsEvidence,
+    Incomplete,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ConfidenceLevel {
+    Low,
+    Medium,
+    High,
+}
+
+/// Weight lens: the report's `scenario.funding`.
+pub type Lens = Funding;
+
+/// `engine.schema.json#/$defs/AssessInput`: input of `score.assess`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AssessInput {
+    pub report: Report,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct EvidenceCounts {
+    pub cited_sources: u32,
+    pub graph_findings: u32,
+    pub estimates: u32,
+    pub accepted_answers: u32,
+}
+
+/// Extra evidence that, on its own, reaches the next level.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct EvidenceDelta {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cited_sources: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub graph_findings: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accepted_answers: Option<u32>,
+}
+
+/// Levels a dimension can still reach (`low` is never a target).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum NextLevelTarget {
+    Medium,
+    High,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NextLevel {
+    pub level: NextLevelTarget,
+    pub alternatives: Vec<EvidenceDelta>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DimensionAssessment {
+    pub key: String,
+    pub assessed: bool,
+    pub score: f64,
+    /// Rubric band index 1..=5; absent when not assessed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub band: Option<u8>,
+    pub weight_points: f64,
+    /// `weight_points` / sum of all points, 0..=1.
+    pub weight_share: f64,
+    pub core: bool,
+    pub confidence: ConfidenceLevel,
+    pub evidence: EvidenceCounts,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_level: Option<NextLevel>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Dealbreaker {
+    pub dimension: String,
+    pub score: f64,
+    pub confidence: ConfidenceLevel,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ReasonCode {
+    Incomplete,
+    Dealbreaker,
+    LowConfidence,
+    BelowNoGoFloor,
+    CoreLowConfidence,
+    CoreUnassessed,
+    UnconfirmedLowScore,
+    BelowGate,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Reason {
+    pub code: ReasonCode,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dimension: Option<String>,
+}
+
+/// `engine.schema.json#/$defs/Assessment`: output of `score.assess`, stored as `VersionSummary.assessment`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Assessment {
+    /// Scoring model applied: 1 (legacy) or 2.
+    pub model: u8,
+    pub lens: Lens,
+    pub gate: f64,
+    pub overall: f64,
+    pub verdict: Verdict,
+    pub confidence: ConfidenceLevel,
+    pub assessed: u32,
+    pub total: u32,
+    pub dimensions: Vec<DimensionAssessment>,
+    pub dealbreakers: Vec<Dealbreaker>,
+    pub reasons: Vec<Reason>,
+    /// Keys of assessed dimensions at low confidence, by weight points descending then canonical order.
+    pub missing_evidence: Vec<String>,
+}
+
+/// `report.schema.json#/$defs/VersionSummary`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct VersionSummary {
+    pub version: u32,
+    pub author: String,
+    pub reason: String,
+    pub overall: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verdict: Option<Verdict>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confidence: Option<ConfidenceLevel>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assessment: Option<Assessment>,
+    pub created_at: String,
 }
 
 #[cfg(test)]
@@ -488,6 +684,118 @@ mod tests {
         roundtrip::<Requirement>(
             json!({"capability": "legal", "need": 2, "critical": true, "phase": "Pilot"}),
         );
+    }
+
+    #[test]
+    fn old_documents_still_deserialise() {
+        // Stored before the scoring model: none of the new fields.
+        let r: Report = serde_json::from_value(json!({
+            "ideaId": "cargo-bike-rental", "version": 3,
+            "scenario": {"market": "NL", "funding": "bootstrapped"},
+            "thesis": "Rent cargo bikes to families for weekend errands.",
+            "dimensions": [{"key": "market", "label": "Market size", "weight": 1, "score": 5, "owner": "market"}],
+            "findings": [{"id": "finding:market:0", "persona": "market", "text": "About 40 shops.",
+                          "grounding": {"kind": "cited", "sourceIds": [1]}}],
+            "assumptions": [], "sources": [], "createdAt": "2026-12-22T10:00:00Z"
+        }))
+        .unwrap();
+        assert_eq!(r.scoring_model, None);
+        assert_eq!(r.dimensions[0].evidence_ids, None);
+        assert_eq!(r.findings[0].answer, None);
+        let back = serde_json::to_value(&r).unwrap();
+        assert!(back.get("scoringModel").is_none());
+        assert!(back["dimensions"][0].get("rationale").is_none());
+        let p: ReportPatch = serde_json::from_value(json!({
+            "ideaId": "cargo-bike-rental", "baseVersion": 1, "author": {"kind": "persona", "id": "cfo"},
+            "reason": "Margin check",
+            "ops": [{"op": "adjustScore", "dimension": "economics", "delta": -1, "evidence": "Founder answer q3"},
+                    {"op": "setScore", "dimension": "market", "score": 5.5}]
+        }))
+        .unwrap();
+        match &p.ops[0] {
+            Op::AdjustScore {
+                evidence,
+                evidence_ids,
+                ..
+            } => {
+                assert_eq!(evidence.as_deref(), Some("Founder answer q3"));
+                assert!(evidence_ids.is_none());
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+        let v: VersionSummary = serde_json::from_value(
+            json!({"version": 3, "author": "founder:local", "reason": "edit", "overall": 6.3, "createdAt": "2026-12-22T10:00:00Z"}),
+        )
+        .unwrap();
+        assert!(v.assessment.is_none() && v.verdict.is_none());
+    }
+
+    #[test]
+    fn scoring_model_fields_roundtrip() {
+        roundtrip::<Report>(json!({
+            "ideaId": "cargo-bike-rental", "version": 2, "scoringModel": 2,
+            "scenario": {"market": "NL", "funding": "vc"},
+            "thesis": "Rent cargo bikes to families for weekend errands.",
+            "dimensions": [{"key": "market", "label": "Market size", "weight": 1, "score": 6, "owner": "market", "assessed": true,
+                            "rationale": "Meets the Solid local band.", "evidenceIds": ["f-market-count"], "wouldChange": "A dataset count"}],
+            "findings": [{"id": "f-market-count", "persona": "market", "text": "About 4000 buyers.", "dimension": "market",
+                          "grounding": {"kind": "cited", "sourceIds": [1]}, "answer": {"questionId": "q-1", "verdict": "partial"}}],
+            "assumptions": [], "sources": [], "createdAt": "2026-12-22T10:00:00Z"
+        }));
+        roundtrip::<ReportPatch>(json!({
+            "ideaId": "cargo-bike-rental", "baseVersion": 2, "author": {"kind": "persona", "id": "market"}, "reason": "score",
+            "ops": [{"op": "setScore", "dimension": "market", "score": 6, "rationale": "Meets the Solid local band.",
+                     "evidenceIds": ["f1"], "wouldChange": "More counts"},
+                    {"op": "adjustScore", "dimension": "market", "delta": 1, "rationale": "Answer confirmed the count.",
+                     "evidenceIds": ["f2"], "wouldChange": "A second dataset"}]
+        }));
+        assert!(serde_json::from_value::<Finding>(json!({"id": "f", "persona": "cfo", "text": "abc",
+            "grounding": {"kind": "estimate", "method": "bottom-up"}, "answer": {"questionId": "q", "verdict": "rejected"}}))
+        .is_err());
+    }
+
+    #[test]
+    fn verdict_confidence_and_assessment_roundtrip() {
+        for (v, s) in [
+            (Verdict::Go, "go"),
+            (Verdict::Conditional, "conditional"),
+            (Verdict::NoGo, "no-go"),
+            (Verdict::NeedsEvidence, "needs-evidence"),
+            (Verdict::Incomplete, "incomplete"),
+        ] {
+            assert_eq!(serde_json::to_value(v).unwrap(), json!(s));
+            assert_eq!(serde_json::from_value::<Verdict>(json!(s)).unwrap(), v);
+        }
+        assert!(serde_json::from_value::<Verdict>(json!("maybe")).is_err());
+        assert!(
+            ConfidenceLevel::Low < ConfidenceLevel::Medium
+                && ConfidenceLevel::Medium < ConfidenceLevel::High
+        );
+        assert!(serde_json::from_value::<ConfidenceLevel>(json!("none")).is_err());
+        roundtrip::<EngineCall>(json!({"op": "score.assess", "input": {}}));
+        let assessment = json!({
+            "model": 2, "lens": "bootstrapped", "gate": 6.5, "overall": 7.6111, "verdict": "no-go", "confidence": "high",
+            "assessed": 9, "total": 9,
+            "dimensions": [
+                {"key": "customer", "assessed": true, "score": 3, "band": 2, "weightPoints": 3, "weightShare": 0.1667, "core": true,
+                 "confidence": "high", "evidence": {"citedSources": 3, "graphFindings": 0, "estimates": 0, "acceptedAnswers": 0}},
+                {"key": "regulatory", "assessed": true, "score": 7, "band": 4, "weightPoints": 1, "weightShare": 0.0556, "core": true,
+                 "confidence": "medium", "evidence": {"citedSources": 1, "graphFindings": 0, "estimates": 2, "acceptedAnswers": 0},
+                 "nextLevel": {"level": "high", "alternatives": [{"citedSources": 2}, {"citedSources": 1, "acceptedAnswers": 1}]}},
+                {"key": "gtm", "assessed": false, "score": 5, "weightPoints": 2, "weightShare": 0.1111, "core": false,
+                 "confidence": "low", "evidence": {"citedSources": 0, "graphFindings": 0, "estimates": 0, "acceptedAnswers": 0}}
+            ],
+            "dealbreakers": [{"dimension": "customer", "score": 3, "confidence": "high"}],
+            "reasons": [{"code": "dealbreaker", "dimension": "customer"}, {"code": "below-gate"}],
+            "missingEvidence": ["gtm"]
+        });
+        roundtrip::<Assessment>(assessment.clone());
+        roundtrip::<VersionSummary>(json!({
+            "version": 4, "author": "persona:market", "reason": "score", "overall": 7.6111, "verdict": "no-go",
+            "confidence": "high", "assessment": assessment, "createdAt": "2026-12-22T10:00:00Z"
+        }));
+        assert!(serde_json::from_value::<Reason>(json!({"code": "vibes"})).is_err());
+        assert!(serde_json::from_value::<EvidenceDelta>(json!({"estimates": 1})).is_err());
     }
 
     #[test]
