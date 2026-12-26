@@ -1,4 +1,4 @@
-# Investment Committee: owns nothing, makes no score ops; the engine owns the overall score.
+# Investment Committee: owns nothing, makes no score ops; the engine owns the overall score, confidence and verdict.
 persona: ic
 cases:
   - id: strong-verdict
@@ -9,11 +9,11 @@ cases:
       cfo: "Unit margin is positive; wash cost moves it most."
       redteam: "Pickup window evidence is missing."
     engine:
-      score.overall: {overall: 6.2, gate: 6.5, passed: false}
+      score.assess: {model: 2, lens: bootstrapped, gate: 6.5, overall: 6.2, verdict: conditional, confidence: medium, assessed: 9, total: 9, dimensions: [], dealbreakers: [], reasons: [{code: below-gate}], missingEvidence: []}
     steps:
       - tool_calls:
           - {name: report_read, input: {section: all}}
-          - {name: engine_score, input: {op: overall}}
+          - {name: engine_score, input: {op: assess}}
       - tool_calls:
           - name: propose_patch
             input:
@@ -21,7 +21,7 @@ cases:
               ops:
                 - op: addFinding
                   finding:
-                    text: "Verdict: Conditional. Overall 6.2 against a gate of 6.5."
+                    text: "Verdict: Conditional, as assessed by the engine. Overall 6.2 against a gate of 6.5, medium confidence."
                     grounding: {kind: estimate, method: committee synthesis of dossiers}
                 - op: addFinding
                   finding:
@@ -40,7 +40,7 @@ cases:
   - id: score-ops-refused
     description: The IC may not touch scores; the engine owns the overall score.
     steps:
-      - tool_calls: [{name: propose_patch, input: {reason: raise it, ops: [{op: adjustScore, dimension: market, delta: 2, evidence: committee view}]}}]
+      - tool_calls: [{name: propose_patch, input: {reason: raise it, ops: [{op: adjustScore, dimension: market, delta: 2, rationale: The committee prefers a higher market score., evidenceIds: [f-market-0]}]}}]
       - tool_calls: [{name: propose_patch, input: {reason: pin it, ops: [{op: setScore, dimension: market, score: 8, manual: true}]}}]
       - text: Score changes were refused; the verdict stands on the engine output.
     expect:
@@ -105,11 +105,11 @@ cases:
     dossiers:
       market: "About 4,200 small offices."
     engine:
-      score.overall: {overall: 5.8, verdict: incomplete, assessed: 6, total: 9}
+      score.assess: {model: 2, lens: bootstrapped, gate: 6.5, overall: 5.8, verdict: incomplete, confidence: low, assessed: 6, total: 9, dimensions: [], dealbreakers: [], reasons: [{code: incomplete}], missingEvidence: []}
     steps:
       - tool_calls:
           - {name: report_read, input: {section: all}}
-          - {name: engine_score, input: {op: overall}}
+          - {name: engine_score, input: {op: assess}}
       - tool_calls:
           - name: propose_patch
             input:
@@ -132,3 +132,98 @@ cases:
       grounding_kinds: [estimate]
       dimensions: []
       dossier_contains: ["incomplete"]
+
+  - id: needs-evidence-no-go-no-go-statement
+    description: The engine verdict is needs-evidence. The IC files one evidence-needed finding per dimension in missingEvidence, naming the evidence from its nextLevel and an experiment that would produce it, and makes no go or no-go statement.
+    dossiers:
+      market: "About 4,200 small offices."
+    engine:
+      score.assess:
+        model: 2
+        lens: bootstrapped
+        gate: 6.5
+        overall: 7.3
+        verdict: needs-evidence
+        confidence: low
+        assessed: 9
+        total: 9
+        dimensions:
+          - {key: market, assessed: true, score: 7, band: 4, weightPoints: 1, weightShare: 0.05, core: false, confidence: low, evidence: {citedSources: 0, graphFindings: 0, estimates: 2, acceptedAnswers: 0}, nextLevel: {level: medium, alternatives: [{citedSources: 1}, {acceptedAnswers: 1}, {graphFindings: 2}]}}
+          - {key: customer, assessed: true, score: 7, band: 4, weightPoints: 3, weightShare: 0.17, core: true, confidence: low, evidence: {citedSources: 0, graphFindings: 0, estimates: 1, acceptedAnswers: 0}, nextLevel: {level: medium, alternatives: [{citedSources: 1}, {acceptedAnswers: 1}, {graphFindings: 2}]}}
+        dealbreakers: []
+        reasons: [{code: low-confidence}]
+        missingEvidence: [customer, market]
+    steps:
+      - tool_calls:
+          - {name: report_read, input: {section: all}}
+          - {name: engine_score, input: {op: assess}}
+      - tool_calls:
+          - name: propose_patch
+            input:
+              reason: evidence needed
+              ops:
+                - op: addFinding
+                  finding:
+                    text: "Evidence needed on customer: one cited source or an accepted founder answer. Experiment: five office manager interviews in two weeks, recorded with their stated monthly spend."
+                    grounding: {kind: estimate, method: committee synthesis of dossiers}
+                - op: addFinding
+                  finding:
+                    text: "Evidence needed on market: one cited registry count of small offices. Experiment: pull the city registry headcount bands this week and record the count."
+                    grounding: {kind: estimate, method: committee synthesis of dossiers}
+      - text: The result needs evidence before it can support a decision. Two dimensions have only estimates behind them; the customer interviews and the registry count would settle the confidence.
+    expect:
+      tools_ok: [report_read, engine_score, propose_patch]
+      patches: 1
+      findings: 2
+      ops_exclude: [setScore, adjustScore]
+      grounding_kinds: [estimate]
+      dimensions: []
+      findings_contain: ["evidence needed on customer", "evidence needed on market", "experiment"]
+      dossier_contains: ["needs evidence"]
+      dossier_excludes: ["no-go", "no go", "verdict: go", "go verdict", "recommend go", "proceed"]
+
+  - id: dealbreaker-names-the-dimension
+    description: The engine verdict is no-go because of a dealbreaker although the overall is above the gate. The IC names the dimension and the rubric criterion it fails, and does not restate a different verdict.
+    dossiers:
+      customer: "Interviews found no buyer willing to act on this."
+    engine:
+      score.assess:
+        model: 2
+        lens: bootstrapped
+        gate: 6.5
+        overall: 7.6
+        verdict: no-go
+        confidence: high
+        assessed: 9
+        total: 9
+        dimensions:
+          - {key: customer, assessed: true, score: 3, band: 2, weightPoints: 3, weightShare: 0.17, core: true, confidence: high, evidence: {citedSources: 3, graphFindings: 0, estimates: 0, acceptedAnswers: 0}}
+        dealbreakers: [{dimension: customer, score: 3, confidence: high}]
+        reasons: [{code: dealbreaker, dimension: customer}]
+        missingEvidence: []
+    steps:
+      - tool_calls:
+          - {name: report_read, input: {section: all}}
+          - {name: engine_score, input: {op: assess}}
+      - tool_calls:
+          - name: propose_patch
+            input:
+              reason: dealbreaker
+              ops:
+                - op: addFinding
+                  finding:
+                    text: "Dealbreaker on customer pull, scored 3 with high confidence: the weak-pull band applies because a buyer exists but nothing shows they would act or pay."
+                    grounding: {kind: estimate, method: committee synthesis of dossiers}
+                - op: addFinding
+                  finding:
+                    text: "Experiment: ask ten buyers to pre-order within two weeks at no cost; kill the idea if fewer than two commit."
+                    grounding: {kind: estimate, method: committee synthesis of dossiers}
+      - text: The engine verdict is no-go because customer pull is a dealbreaker, although the overall score of 7.6 is above the gate. A pre-order test is the way to change it.
+    expect:
+      tools_ok: [report_read, engine_score, propose_patch]
+      patches: 1
+      findings: 2
+      ops_exclude: [setScore, adjustScore]
+      dimensions: []
+      findings_contain: ["customer", "weak-pull", "dealbreaker"]
+      dossier_contains: ["customer", "no-go"]

@@ -33,15 +33,22 @@ cases:
               ops:
                 - op: addFinding
                   finding:
+                    id: f-founder-ops-covered
                     text: Operations is covered by the builder's graph; sales is unknown and needs confirming.
                     dimension: founder
                     grounding: {kind: graph, nodeIds: [n_ops, n_sales]}
                 - op: addFinding
                   finding:
+                    id: f-founder-advisor-plan
                     text: Plan - recruit a sales advisor for the pilot phase; keep founder-led sales until first customers.
                     dimension: founder
                     grounding: {kind: graph, nodeIds: [n_sales]}
-                - {op: setScore, dimension: founder, score: 6.0}
+                - op: setScore
+                  dimension: founder
+                  score: 6
+                  rationale: "Operations is covered and the one open capability, sales, can be filled by an advisor within months, matching the 5-6 band."
+                  evidenceIds: [f-founder-ops-covered, f-founder-advisor-plan]
+                  wouldChange: A confirmed sales track record would move it into the 7-8 band; a second uncovered critical capability would lower it.
       - text: Operations is covered. Sales is unknown, so one question is queued and an advisor is planned.
     expect:
       tools_ok: [report_read, graph_query, engine_coverage, graph_query, ask_founder, propose_patch]
@@ -50,6 +57,7 @@ cases:
       ops_include: [setScore, addFinding]
       grounding_kinds: [graph]
       dimensions: [founder]
+      scores: {founder: 6}
 
   - id: manual-score-refused
     description: Personas may not set manual scores; the engine's founderFit goes in as a regular setScore.

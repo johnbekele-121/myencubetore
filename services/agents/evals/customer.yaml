@@ -31,6 +31,7 @@ cases:
               question: Which three office managers have you asked about weekly pickups, and what did they say?
               why: The weakest evidence is the pickup window fit; a wrong answer breaks the model.
               dimension: customer
+              dimensionKey: customer
               rubric: [names the stakeholders, gives a count, describes a test, is specific to pickup timing]
           - name: propose_patch
             input:
@@ -38,15 +39,29 @@ cases:
               ops:
                 - op: addFinding
                   finding:
+                    id: f-customer-disposable-boxes
                     text: Today office teams use disposable boxes because nobody washes shared containers.
                     dimension: problem
                     grounding: {kind: estimate, method: "desk research on current workarounds; synthetic, needs interviews"}
                 - op: addFinding
                   finding:
+                    id: f-customer-comparable-plan
                     text: A comparable team plan is priced at 29 per month with weekly collection.
                     dimension: customer
                     grounding: {kind: cited, sourceIds: [1]}
                 - {op: setAssumption, assumptionId: A2, status: open}
+                - op: setScore
+                  dimension: problem
+                  score: 5
+                  rationale: "Teams bear a regular cost in disposable boxes and accept it because the workaround is good enough, matching the 5-6 band."
+                  evidenceIds: [f-customer-disposable-boxes]
+                  wouldChange: Five office manager interviews stating a monthly cost would move it up or down.
+                - op: setScore
+                  dimension: customer
+                  score: 5
+                  rationale: "The buyer is clear and a comparable team plan is sold, but offices must change habit to switch, matching the 5-6 band."
+                  evidenceIds: [f-customer-comparable-plan]
+                  wouldChange: A signed pilot or a waiting list would support a higher band.
       - text: The evidence is synthetic apart from one price point. The cheapest real test is five office manager interviews.
     expect:
       tools_ok: [report_read, web_search, fetch_source, cite, ask_founder, propose_patch]
@@ -55,6 +70,7 @@ cases:
       findings: 2
       dimensions: [customer, problem]
       grounding_kinds: [cited, estimate]
+      scores: {problem: 5, customer: 5}
 
   - id: assumption-text-rejected
     description: Customer may change an assumption status but not create or rename one.
@@ -91,7 +107,7 @@ cases:
                     text: Three rivals already sell reusable boxes.
                     dimension: competition
                     grounding: {kind: estimate, method: quick search}
-                - {op: adjustScore, dimension: market, delta: 1, evidence: lots of offices}
+                - {op: adjustScore, dimension: market, delta: 1, rationale: "Many offices exist in the launch city.", evidenceIds: [f-customer-offices]}
       - text: Refused; competition and market belong to other personas.
     expect:
       tools_refused: [propose_patch]
@@ -106,6 +122,7 @@ cases:
               question: Who will pay for the containers?
               why: Payer unknown.
               dimension: customer
+              dimensionKey: customer
               rubric: [names a payer, gives a number, shows a test]
       - tool_calls:
           - name: ask_founder
@@ -113,10 +130,44 @@ cases:
               question: Who will pay for the containers, and how do you know?
               why: Payer unknown; the whole price model depends on it.
               dimension: customer
+              dimensionKey: customer
               rubric: [names a payer, gives a number, shows a test, is specific]
       - text: One question is queued for the founder.
     expect:
       tools_refused: [ask_founder]
+      tools_ok: [ask_founder]
+      questions: 1
+      patches: 0
+
+  - id: question-names-one-of-my-dimensions
+    description: customer owns problem and customer. A question without dimensionKey, and one naming a dimension it does not own, are refused; one naming problem is queued.
+    steps:
+      - tool_calls:
+          - name: ask_founder
+            input:
+              question: How often does the pickup fail today?
+              why: Frequency decides how painful the problem is.
+              dimension: problem
+              rubric: [gives a count, names the period, describes the cause, is specific to pickups]
+      - tool_calls:
+          - name: ask_founder
+            input:
+              question: How often does the pickup fail today?
+              why: Frequency decides how painful the problem is.
+              dimension: problem
+              dimensionKey: market
+              rubric: [gives a count, names the period, describes the cause, is specific to pickups]
+      - tool_calls:
+          - name: ask_founder
+            input:
+              question: How often does the pickup fail today?
+              why: Frequency decides how painful the problem is.
+              dimension: problem
+              dimensionKey: problem
+              rubric: [gives a count, names the period, describes the cause, is specific to pickups]
+      - text: One question is queued, tied to the problem dimension.
+    expect:
+      tools_refused: [ask_founder, ask_founder]
       tools_ok: [ask_founder]
       questions: 1
       patches: 0

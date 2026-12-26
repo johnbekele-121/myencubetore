@@ -44,7 +44,7 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Mount, Route
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from .fakes import FakeFetcher, FakeGraph, FakeSearch, fake_engine
+from .fakes import FakeGraph, OfflineFetcher, OfflineSearch, fake_engine
 from .llm.http import aclose_shared
 from .orchestrator import Pipeline, RunRequest, ToolDeps
 from .settings import SettingsError, SettingsService
@@ -64,6 +64,7 @@ class ServerSettings:
     api_url: str = "http://127.0.0.1:4500"
     max_runs: int = 2
     fake_llm: bool = False
+    fake_search: bool = False  # MYE_FAKE_SEARCH=1: offline search/fetch fakes whatever the provider (tests)
     user_id: str = "local"
     port: int = 4600
 
@@ -92,6 +93,7 @@ class ServerSettings:
             api_url=env.get("MYE_API_URL") or "http://127.0.0.1:4500",
             max_runs=max_runs,
             fake_llm=env.get("MYE_FAKE_LLM") == "1",
+            fake_search=env.get("MYE_FAKE_SEARCH") == "1",
             user_id=env.get("MYE_USER_ID") or "local",
             port=port,
         )
@@ -371,8 +373,8 @@ class _State:
     def run_tools(self) -> tuple[Any, Any, str]:
         """(search, fetcher, backend) for the next run: real backends from settings, fakes offline."""
         svc = self.settings_service
-        if self.settings.fake_llm and svc is None:
-            return FakeSearch(), FakeFetcher(), "fake"
+        if self.settings.fake_search or (self.settings.fake_llm and svc is None):
+            return OfflineSearch(), OfflineFetcher(), "fake"
         from .page_cache import PageCache
 
         if svc is None:  # the vault could not open: env-only providers, so no saved search keys either
@@ -772,6 +774,9 @@ def create_app(
         start: Callable[[], Awaitable[None]] | None = getattr(state.publisher, "start", None)
         if start is not None:
             await start()
+        if settings.fake_search:
+            _log.warning("MYE_FAKE_SEARCH=1: web search and fetch are OFFLINE FAKES serving made-up pages; "
+                         "test use only, never for real research")
         if state.settings_service is not None or not settings.fake_llm:
             await state.ensure_settings()  # keychain access happens off the event loop, once
         if not settings.fake_llm:

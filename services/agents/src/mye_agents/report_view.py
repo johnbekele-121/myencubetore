@@ -4,6 +4,7 @@ Not a writer: the platform's report of record is owned by services/api. This vie
 personas can `report_read` what waves < N proposed, and so patches can be rebased before they are sent to
 the API. It applies data ops only (findings, assumptions, sources, scenario, thesis). Score ops
 (setScore, adjustScore) are never evaluated here (no arithmetic outside engines); they are kept as pending.
+The sink's report of record (engine output or the API's) is adopted with `replace`.
 """
 
 from __future__ import annotations
@@ -27,6 +28,10 @@ class ReportView:
     @property
     def version(self) -> int:
         return int(self._report["version"])
+
+    def replace(self, report: dict[str, Any]) -> None:
+        """Adopt a report computed elsewhere (the engine's `score.applyPatch` output in BundleSink)."""
+        self._report = copy.deepcopy(report)
 
     def snapshot(self) -> dict[str, Any]:
         """Deep copy of the current state; personas of one wave all read the same snapshot (isolation)."""

@@ -22,27 +22,52 @@ def patch(base=1, ops=None):
     })
 
 
+FINDING_OP = {"op": "addFinding", "finding": {
+    "id": "f-market-canteens", "persona": "market", "dimension": "market",
+    "text": "About 400 canteens exist.",
+    "grounding": {"kind": "estimate", "method": "city directory count"}}}
+SCORE_OP = {"op": "setScore", "dimension": "market", "score": 7,
+            "rationale": "Reachable buyers number in the tens of thousands, matching the band.",
+            "evidenceIds": ["f-market-canteens"], "wouldChange": "Fewer buyers in a dataset would lower it."}
+
+
 async def test_bundle_sink(tmp_path):
     out = tmp_path / "sub" / "b.json"
     s = BundleSink(out)
     assert await s.init_report(report()) == 1
+    first = await s.read("idea-one")
+    assert first["scoringModel"] == 2 and all(d["assessed"] is False for d in first["dimensions"])
+    assert s.assessment["verdict"] == "incomplete" and s.assessment["assessed"] == 0
     bad = await s.apply(patch(base=5))
     assert bad == Applied(ok=False, version=1, error="stale baseVersion")
     ok = await s.apply(patch(ops=[
         {"op": "setThesis", "thesis": "A different thesis here"},
-        {"op": "setScore", "dimension": "market", "score": 7},
+        FINDING_OP, SCORE_OP,
         {"op": "setAssumption", "assumptionId": "A1", "status": "open", "text": "Users will pay"},
     ]))
-    assert ok.ok and ok.version == 2 and len(ok.pending_score_ops) == 1
+    assert ok.ok and ok.version == 2 and ok.assessment["assessed"] == 1
     assert (await s.apply(patch(base=2))).version == 3
-    assert (await s.read("idea-one"))["thesis"] == "A different thesis here"
+    state = await s.read("idea-one")
+    assert state["thesis"] == "A different thesis here"
+    market = next(d for d in state["dimensions"] if d["key"] == "market")
+    assert market["score"] == 7 and market["assessed"] is True
+    assert market["evidenceIds"] == ["f-market-canteens"]
     b = s.bundle()
     assert b["report"]["version"] == 3 and len(b["patches"]) == 2
-    assert b["pendingScoreOps"][0]["op"] == "setScore" and b["warnings"] == []
-    assert b["preview"] is True and "not evaluated" in b["note"]
+    assert b["assessment"]["assessed"] == 1 and b["warnings"] == []
     s.write()
     assert json.loads(out.read_text()) == b
     assert BundleSink().write() is None
+
+
+async def test_bundle_sink_refuses_what_the_engine_refuses():
+    s = BundleSink()
+    await s.init_report(report())
+    no_rationale = {**SCORE_OP}
+    del no_rationale["rationale"]
+    res = await s.apply(patch(ops=[FINDING_OP, no_rationale]))
+    assert not res.ok and "rationale" in res.error and res.version == 1
+    assert (await s.read("idea-one"))["version"] == 1 and s.bundle()["patches"] == []
 
 
 def make(handler, **kw):

@@ -16,7 +16,7 @@ from mye_kit.events import LocalBus
 
 PAGE = {"title": "Page", "text": "The quick brown fox jumps over the lazy dog."}
 SEARCH = {"tool_calls": [{"name": "web_search", "input": {"query": "bakeries"}}]}
-FINDING = {"id": "f1", "persona": "market", "text": "A synthetic finding.", "dimension": "market",
+FINDING = {"id": "f-market-one", "persona": "market", "text": "A synthetic finding.", "dimension": "market",
            "grounding": {"kind": "estimate", "method": "synthetic"}}
 FILE = {"tool_calls": [{"name": "propose_patch", "input": {
     "reason": "test", "ops": [{"op": "addFinding", "finding": FINDING}]}}]}
