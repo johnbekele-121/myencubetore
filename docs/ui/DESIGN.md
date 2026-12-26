@@ -115,6 +115,7 @@ Import from `@mye/ui`; styles come from `tokens.css` and `components.css`. Props
 **Forms**
 - `Input`, `Textarea`, `Select` (native, styled) with `invalid?` and native attributes.
 - `Field` `label`, `hint?`, `error?`, `required?`, one control as child. It sets `id`, `aria-describedby` (hint and error), `aria-invalid` and `aria-required`, and announces the error (`role="alert"`).
+- `QuestionCard` `question`, `why?`, `kind` `single|multi|text`, `options?` (`value`, `label`, `description?`), `allowOther?`, `selected`, `text`, `onChange({selected, text})`, `disabled?`, `answered?` + `onEdit?` (collapsed: question, chosen answer, Edit), `extra?` (content under the options), `formatValue?`, and pass-through `data-*` props `optionProps(value)`, `otherProps`, `editProps` (the app supplies `data-anchor`; the package never builds anchors). Single is a radio group, multi a group of checkboxes; the options are real inputs laid over styled boxes, so keyboard, labels and 44 px targets come from the platform. The free-text field is always rendered when allowed, so it causes no layout shift. For `single` and `text` a typed text and a chosen option exclude each other. It knows nothing about ideas; any question flow can use it.
 - `Toolbar` `label` (named group), `ToolbarSpacer`. `Tabs` `items`, `label`, `value?`, `defaultValue?`, `onChange?` (roving arrows, Home/End).
 
 **Page structure**
