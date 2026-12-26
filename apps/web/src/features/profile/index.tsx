@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { useSearchParams } from "react-router-dom";
 import { PageHeader, Field, Select, Stat, StatGroup, Tabs, type TabItem } from "@mye/ui";
 import { anchorProps } from "../../anchors";
@@ -81,7 +82,13 @@ export function ProfileScreen({ api }: { api: Api }) {
   // header stats share their queries (and cache) with the tabs
   const facts = useQuery<ProfileFacts>(KEYS.facts, (signal) => api.profile.facts(undefined, { signal }));
   const coverage = useQuery<ProfileCoverage>(ideaId ? KEYS.coverage(ideaId, scenario.market, scenario.funding) : null, (signal) => api.profile.coverage(ideaId!, scenario, { signal }));
-  const openQuestions = useOpenQuestions(api).data?.open ?? 0;
+  const openQs = useOpenQuestions(api);
+  const openQuestions = openQs.data?.open ?? 0;
+  // the count may be stale after an import finished elsewhere: read it again on arrival (joins a fetch already in flight)
+  const refetchOpen = openQs.refetch;
+  useEffect(() => {
+    refetchOpen();
+  }, [refetchOpen]);
   const all = facts.data?.facts;
   const confirmed = all ? all.filter((f) => f.status === "confirmed").length : undefined;
   const pending = all ? all.filter((f) => f.status === "pending").length : undefined;

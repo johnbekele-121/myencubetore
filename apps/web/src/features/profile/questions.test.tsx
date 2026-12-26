@@ -178,6 +178,124 @@ describe("needs your input tab", () => {
   });
 });
 
+describe("save failures and refreshes", () => {
+  const RESOLVED = () => question("q_00000001", { status: "resolved", outcome: "Kept six years; removed the two-year fact." });
+
+  it("a 504 on save, then the question turns out resolved: shows the outcome", async () => {
+    let applied = false;
+    const { user } = setup({
+      "GET /v1/profile/questions": ({ url }) => (applied && url.searchParams.get("status") === "all" ? { questions: [RESOLVED()], open: 0 } : applied ? { questions: [], open: 0 } : { questions: [question("q_00000001")], open: 1 }),
+      "POST /v1/profile/questions/q_00000001/answer": () => {
+        applied = true;
+        return apiError(504, "upstream_timeout");
+      },
+    });
+    await user.type(await screen.findByLabelText("Other"), "Four years in total");
+    await user.click(screen.getByRole("button", { name: "Save answer" }));
+    expect(await screen.findByRole("status")).toHaveTextContent("Kept six years; removed the two-year fact.");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("a 504 on save, then still open: a message stays and the typed text is kept", async () => {
+    const { user } = setup({ "POST /v1/profile/questions/q_00000001/answer": () => apiError(504, "upstream_timeout") });
+    await user.type(await screen.findByLabelText("Other"), "Four years in total");
+    await user.click(screen.getByRole("button", { name: "Save answer" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("That took too long and was not applied. Try again or pick one of the choices.");
+    expect(screen.getByLabelText("Other")).toHaveValue("Four years in total");
+    expect(screen.getByRole("button", { name: "Save answer" })).toBeEnabled();
+  });
+
+  it("cannot be submitted twice while a save is in flight", async () => {
+    let release: () => void = () => {};
+    const gate = new Promise<void>((r) => (release = r));
+    const { fetch, user } = setup({
+      "POST /v1/profile/questions/q_00000001/answer": async () => {
+        await gate;
+        return { question: RESOLVED(), facts: [], removed: [] };
+      },
+    });
+    await user.click(await screen.findByRole("radio", { name: "Six years" }));
+    const save = screen.getByRole("button", { name: "Save answer" });
+    await user.dblClick(save);
+    await waitFor(() => expect(screen.getByRole("button", { name: /Working/ })).toBeDisabled());
+    expect(fetch.calls.filter((c) => c.method === "POST")).toHaveLength(1);
+    release();
+    await screen.findByRole("status");
+    expect(fetch.calls.filter((c) => c.method === "POST")).toHaveLength(1);
+  });
+
+  it("not_open shows a polite note with the outcome when the question was already answered", async () => {
+    const { user } = setup({
+      "GET /v1/profile/questions": ({ url }) => (url.searchParams.get("status") === "all" ? { questions: [RESOLVED()], open: 0 } : { questions: [question("q_00000001")], open: 1 }),
+      "POST /v1/profile/questions/q_00000001/answer": () => apiError(409, "not_open"),
+    });
+    await user.click(await screen.findByRole("radio", { name: "Two years" }));
+    await user.click(screen.getByRole("button", { name: "Save answer" }));
+    const note = await screen.findByRole("status");
+    expect(note).toHaveTextContent("This question was already answered.");
+    expect(note).toHaveTextContent("Kept six years; removed the two-year fact.");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("an import finishing refreshes the open-question count", async () => {
+    let status: ProfileDocument["status"] = "processing";
+    let questionCalls = 0;
+    const { fetch } = setup(
+      {
+        "GET /v1/profile/documents": () => ({ documents: [{ id: "d_00000001", source: "cv", createdAt: "2026-03-01T10:00:00Z", updatedAt: "2026-03-01T10:00:00Z", status, chars: 40, kept: 3, dropped: {}, facts: 1, attempts: 1 }] }),
+        "GET /v1/profile/questions": () => {
+          questionCalls += 1;
+          return { questions: [], open: 0 };
+        },
+      },
+      "/profile?tab=import",
+    );
+    await screen.findByText("processing");
+    await waitFor(() => expect(questionCalls).toBeGreaterThanOrEqual(1));
+    const before = questionCalls;
+    status = "done";
+    await waitFor(() => expect(questionCalls).toBeGreaterThan(before), { timeout: 5000 });
+    expect(fetch.calls.length).toBeGreaterThan(0);
+  }, 10_000);
+
+  it("drops stored drafts of questions that are no longer open, keeps the open one", async () => {
+    sessionStorage.setItem("mye.v1.draft:profile-question:q_00000001:text", "keep me");
+    sessionStorage.setItem("mye.v1.draft:profile-question:q_0000dead:text", "stale");
+    sessionStorage.setItem("mye.v1.draft:profile-import:text", "unrelated");
+    setup();
+    await screen.findByText("Which backend experience is right?");
+    await waitFor(() => expect(sessionStorage.getItem("mye.v1.draft:profile-question:q_0000dead:text")).toBeNull());
+    expect(sessionStorage.getItem("mye.v1.draft:profile-question:q_00000001:text")).toBe("keep me");
+    expect(sessionStorage.getItem("mye.v1.draft:profile-import:text")).toBe("unrelated");
+  });
+
+  it("never sends both: a restored typed text plus a chosen option sends only selected; typing after a choice sends only text", async () => {
+    sessionStorage.setItem("mye.v1.draft:profile-question:q_00000001:text", "Draft answer");
+    const reply = () => ({ question: RESOLVED(), facts: [], removed: [] });
+    const { fetch, user } = setup({ "POST /v1/profile/questions/q_00000001/answer": reply });
+    await user.click(await screen.findByRole("radio", { name: "Two years" }));
+    expect(screen.getByLabelText("Other")).toHaveValue("");
+    await user.click(screen.getByRole("button", { name: "Save answer" }));
+    await screen.findByRole("status");
+    expect(fetch.calls.find((c) => c.method === "POST")?.body).toEqual({ selected: ["two"] });
+  });
+
+  it("typing after a choice sends only text", async () => {
+    const { fetch, user } = setup({ "POST /v1/profile/questions/q_00000001/answer": () => ({ question: RESOLVED(), facts: [], removed: [] }) });
+    await user.click(await screen.findByRole("radio", { name: "Two years" }));
+    await user.type(screen.getByLabelText("Other"), "Three");
+    expect(screen.getByRole("radio", { name: "Two years" })).not.toBeChecked();
+    await user.click(screen.getByRole("button", { name: "Save answer" }));
+    await screen.findByRole("status");
+    expect(fetch.calls.find((c) => c.method === "POST")?.body).toEqual({ text: "Three" });
+  });
+
+  it("shows each choice's description", async () => {
+    setup({ "GET /v1/profile/questions": { questions: [question("q_00000001", { options: [{ value: "six", label: "Six years", description: "Removes 1 fact: Two years of backend engineering in Python." }] })], open: 1 } });
+    expect(await screen.findByText("Removes 1 fact: Two years of backend engineering in Python.")).toBeInTheDocument();
+  });
+});
+
 describe("fact gating", () => {
   it("badges a fact under an open question, disables Confirm with a reason, and links to the question", async () => {
     const { user } = setup({}, "/profile");
