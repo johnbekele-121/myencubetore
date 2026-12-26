@@ -174,8 +174,9 @@ ANCHOR_SHAPES: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
             rf"btn:(edit-idea|cancel-edit-idea|show-original|save-idea|tidy-idea|show-idea:{_SEG})",
         ),
         (
-            "btn:create-idea | btn:intake-next | btn:intake-finish | btn:intake-restart | btn:rerun-copy",
-            r"btn:(create-idea|intake-next|intake-finish|intake-restart|rerun-copy)",
+            "btn:create-idea | btn:intake-next | btn:intake-finish | btn:intake-restart | "
+            "btn:intake-cancel | btn:rerun-copy",
+            r"btn:(create-idea|intake-next|intake-finish|intake-restart|intake-cancel|rerun-copy)",
         ),
         (
             "btn:intake-edit:<questionId> | btn:open-brief:<ideaId>",
@@ -225,11 +226,11 @@ ANCHOR_SHAPES: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
 # Areas whose elements only show or reveal things; any other area is a write.
 VIEW_AREAS = frozenset({
     "stage", "tab", "persona", "dim", "kpi", "finding", "flag", "source", "assumption", "graph-node",
-    "coverage", "qa", "qa-input", "verdict", "alt", "feat",
+    "coverage", "qa", "qa-input", "verdict", "alt", "feat", "intake",
 })
 # Buttons that only open, close or preview (matched against the id segment; a sub segment makes it a write).
 _FREE_BTN = re.compile(
-    r"new-idea|show-change|export-pdf|merge-facts|open-chat|close-chat|edit-(prototype|plan)|edit-idea|cancel-edit-idea|show-original|edit-score-[A-Za-z0-9_.-]+"
+    r"new-idea|show-change|export-pdf|merge-facts|open-chat|close-chat|edit-(prototype|plan)|edit-idea|cancel-edit-idea|show-original|intake-cancel|edit-score-[A-Za-z0-9_.-]+"
 )
 # Buttons with a sub segment (a row id) that only reveal something; every other button with a sub is a write.
 _FREE_BTN_WITH_SUB = re.compile(r"show-document|show-idea|intake-edit|open-brief")

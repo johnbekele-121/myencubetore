@@ -135,10 +135,12 @@ NEW_ANCHORS = [
     ("btn:rerun-copy", True),
     ("btn:intake-edit:q3", False),
     ("btn:open-brief:night-meals", False),
-    ("intake:q3:o1", True),
-    ("intake:q3:unknown", True),
-    ("intake:q3:other", True),
-    ("intake:q1:country", True),
+    ("btn:intake-cancel", False),
+    # Clicking a chip only changes the local draft (nothing is sent until btn:intake-next), as in the web's writes.ts.
+    ("intake:q3:o1", False),
+    ("intake:q3:unknown", False),
+    ("intake:q3:other", False),
+    ("intake:q1:country", False),
 ]
 
 
@@ -146,6 +148,9 @@ NEW_ANCHORS = [
 def test_new_intake_anchors_are_accepted_and_classified(anchor, writes):
     assert anchor_in_registry(anchor)
     assert anchor_writes(anchor, "click") is writes
+    # typing into the free-text field or choosing in the country select always asks first
+    assert anchor_writes(anchor, "type") is True
+    assert anchor_writes(anchor, "select") is True
 
 
 @pytest.mark.parametrize(
@@ -184,7 +189,7 @@ def test_navigator_description_lists_the_new_anchors():
         assert needle in text
 
 
-def test_plan_actions_confirms_intake_writes_but_not_the_open_buttons():
+def test_plan_actions_confirms_intake_writes_but_not_chip_clicks_or_open_buttons():
     steps = [
         {"kind": "click", "anchor": "intake:q1:country", "label": "pick"},
         {"kind": "select", "anchor": "intake:q1:country", "label": "pick", "value": "PL"},
@@ -199,7 +204,7 @@ def test_plan_actions_confirms_intake_writes_but_not_the_open_buttons():
         "btn:intake-edit:q2",
         "btn:intake-next",
     ]
-    assert [a["requiresConfirm"] for a in out] == [True, True, False, True]
+    assert [a["requiresConfirm"] for a in out] == [False, True, False, True]
 
 
 def test_create_app_import_smoke():
