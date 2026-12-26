@@ -18,7 +18,7 @@ from mye_kit.engine import EngineClient, LocalTransport
 from mye_kit.events import LocalBus
 
 ALL = ["propose_patch", "ask_founder", "report_read", "engine_score"]
-GOOD = "Reachable buyers number in the low thousands and one paid alternative exists, matching the 5-6 band."
+GOOD = "Reachable buyers number in the low thousands and one paid alternative exists, fits Solid local."
 
 
 def report_v2(findings=None):
@@ -136,7 +136,7 @@ async def test_assigned_ids_skip_ids_filed_earlier_in_the_run():
     "bad", ["shops", "f-tech-shops", "f-market-", "f-market-Shops Count", "f-marketing-x"])
 async def test_explicit_ids_must_carry_the_persona_prefix(bad):
     msg = await refused(make_ctx(), [add(bad)])
-    assert f"ops[0].finding.id: {bad!r} must be f-market-<slug>" in msg
+    assert f"ops[0].finding.id: {bad!r} must start with 'f-market-'" in msg
     assert "evidenceIds" not in msg  # no score hint on an id problem
 
 
@@ -244,7 +244,7 @@ async def test_op_schema_shown_to_the_model_comes_from_the_contract():
     assert {"rationale", "evidenceIds", "wouldChange"} <= set(variants["adjustScore"]["properties"])
     assert "integer score 1-10" in variants["setScore"]["description"]
     id_prop = variants["addFinding"]["properties"]["finding"]["properties"]["id"]
-    assert "f-<yourid>-<slug>" in id_prop["description"]
+    assert "finding prefix" in id_prop["description"] and "<yourid>" not in id_prop["description"]
 
 
 # ---------- the rationale guard ----------
@@ -268,12 +268,12 @@ OK_RATIONALES = [
     "No licence is needed before the first sale; only general consumer rules apply, matching the 7-8 band.",
     "No data protection regime applies to the product, which fits the light-touch band criteria.",
     "Nobody has paid for or built a workaround, so the problem fits the 1-2 band.",
-    "LTV to CAC is between 1 and 3 and payback is 12 to 24 months, matching the 5-6 band.",
+    "LTV to CAC is between 1 and 3 and payback is 12 to 24 months, matching the Solid local band.",
     "Couriers cannot find a cheaper alternative within the city, matching the 3-4 band.",
     "Customers did not find any substitute that handles returns, matching the 7-8 band.",
-    "Incumbents lack a data moat, so switching costs are low, matching the 5-6 band.",
-    "Buyers have little information advantage over sellers, matching the 5-6 band.",
-    "Fees are limited to research grants only, matching the 5-6 band.",
+    "Incumbents lack a data moat, so switching costs are low, matching the Solid local band.",
+    "Buyers have little information advantage over sellers, matching the Solid local band.",
+    "Fees are limited to research grants only, matching the Solid local band.",
     "No sources of competition exist in the city, matching the 7-8 band.",
 ]
 
@@ -362,7 +362,7 @@ async def test_persona_without_a_dimension_cannot_name_one():
     ctx = make_ctx("redteam")
     await run_tool("ask_founder", ctx, question(), ["ask_founder"])
     assert "dimensionKey" not in ctx.questions[0]
-    with pytest.raises(ToolError, match="you own no dimension"):
+    with pytest.raises(ToolError, match="you own none"):
         await run_tool("ask_founder", ctx, question(dimensionKey="market"), ["ask_founder"])
 
 

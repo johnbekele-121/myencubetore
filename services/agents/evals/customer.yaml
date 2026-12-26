@@ -53,13 +53,13 @@ cases:
                 - op: setScore
                   dimension: problem
                   score: 5
-                  rationale: "Teams bear a regular cost in disposable boxes and accept it because the workaround is good enough, matching the 5-6 band."
+                  rationale: "Teams bear a regular cost in disposable boxes and accept it because the workaround is good enough, matching the Tolerable pain band."
                   evidenceIds: [f-customer-disposable-boxes]
                   wouldChange: Five office manager interviews stating a monthly cost would move it up or down.
                 - op: setScore
                   dimension: customer
                   score: 5
-                  rationale: "The buyer is clear and a comparable team plan is sold, but offices must change habit to switch, matching the 5-6 band."
+                  rationale: "The buyer is clear and a comparable team plan is sold, but offices must change habit to switch, matching the Plausible pull band."
                   evidenceIds: [f-customer-comparable-plan]
                   wouldChange: A signed pilot or a waiting list would support a higher band.
       - text: The evidence is synthetic apart from one price point. The cheapest real test is five office manager interviews.

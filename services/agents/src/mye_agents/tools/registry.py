@@ -7,6 +7,7 @@ so tests and evals inject fakes and never touch the network.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any, Protocol
@@ -108,6 +109,7 @@ async def run_tool(name: str, ctx: ToolContext, args: dict[str, Any], allowed: l
     if "__invalid_json__" in args:
         raise ToolError("arguments were not valid JSON; call the tool again with a JSON object")
     t = REGISTRY[name]
+    args = _decode_json_arrays(t.input_schema, args)
     validator = jsonschema.Draft202012Validator(
         t.input_schema, format_checker=jsonschema.Draft202012Validator.FORMAT_CHECKER)
     errs = sorted(validator.iter_errors(args),
@@ -116,6 +118,22 @@ async def run_tool(name: str, ctx: ToolContext, args: dict[str, Any], allowed: l
         raise ToolError(format_errors("invalid arguments", flatten_errors(errs), t.hint))
     ctx.calls.append(name)
     return await t.handler(ctx, args)
+
+
+def _decode_json_arrays(schema: dict[str, Any], args: dict[str, Any]) -> dict[str, Any]:
+    """Models sometimes send an array argument as a JSON-encoded string: decode it when it parses to an
+    array; anything else is left for the schema to refuse as today."""
+    out = args
+    for key, spec in schema.get("properties", {}).items():
+        v = args.get(key)
+        if spec.get("type") == "array" and isinstance(v, str):
+            try:
+                parsed = json.loads(v)
+            except ValueError:
+                continue
+            if isinstance(parsed, list):
+                out = {**out, key: parsed}
+    return out
 
 
 def format_path(path: Any) -> str:

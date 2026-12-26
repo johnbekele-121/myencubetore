@@ -17,6 +17,7 @@ from ..untrusted import source_id, wrap_untrusted
 from .patch_schema import EXAMPLE_HINT, OPS_ITEM_SCHEMA, SCORE_HINT
 from .registry import ToolContext, ToolError, format_errors, tool, validate_patch
 from .score_rules import finding_dimensions, score_errors
+from .text_rules import text_errors
 
 _STR = {"type": "string"}
 _URL = {"type": "string", "format": "uri", "pattern": "^https?://", "maxLength": 2048}
@@ -166,7 +167,9 @@ async def report_read(ctx: ToolContext, a: dict[str, Any]) -> dict[str, Any]:
 @tool("propose_patch", "Propose report changes. ops follow patch.schema.json (addFinding, removeFinding, "
       "setAssumption (assumptionId, status, text), setThesis (thesis), setScore, adjustScore, "
       "setScenario). Sources are registered only via cite. Give findings you cite as score evidence an "
-      "explicit id f-<yourid>-<slug>; the result lists the ids it filed (findingIds). The API validates "
+      "explicit id that starts with your finding prefix (see your instructions); the result lists the ids "
+      "it filed (findingIds). Texts are read by a founder: plain words, no tool field names, numbers "
+      "rounded to one decimal. The API validates "
       "and applies.",
       {"properties": {"reason": {"type": "string", "maxLength": 300},
                       "ops": {"type": "array", "minItems": 1, "items": OPS_ITEM_SCHEMA}},
@@ -179,7 +182,7 @@ async def propose_patch(ctx: ToolContext, a: dict[str, Any]) -> dict[str, Any]:
     id_errs += await _check_graph_nodes(ctx, ops_in)
     ops = _fill_findings(ctx, ops_in)
     _reject_model_sources(ctx, ops)
-    _check_scores(ctx, ops, id_errs)
+    _check_scores(ctx, ops, id_errs + text_errors(ops_in))
     auto = [{"op": "addSource", "source": s.dump()} for s in ctx.sources]
     try:
         patch = ReportPatch(idea_id=ctx.idea_id, base_version=ctx.base_version, reason=a["reason"],
@@ -227,7 +230,17 @@ _OP_TAGS = {"addFinding", "removeFinding", "setAssumption", "setThesis", "setSco
             "setScenario", "addSource"}
 
 
+MAX_QUESTIONS_PER_PERSONA = 5
 _SLUG = re.compile(r"[a-z0-9][a-z0-9-]{0,60}")
+_LEAD = re.compile(r"^f-[a-z0-9]+-")
+
+
+def _corrected_id(prefix: str, fid: Any) -> str:
+    """The id with the caller's prefix: a wrong `f-<label>-` lead is replaced, the slug is kept."""
+    raw = str(fid).lower()
+    raw = raw[len(prefix):] if raw.startswith(prefix) else _LEAD.sub("", raw)
+    slug = re.sub(r"[^a-z0-9]+", "-", raw).strip("-")[:60].strip("-") or "finding"
+    return prefix + slug
 
 
 def _earlier_ops(ctx: ToolContext) -> list[dict[str, Any]]:
@@ -249,7 +262,8 @@ def _check_finding_ids(ctx: ToolContext, ops: list[Any]) -> list[tuple[str, str]
             continue
         path = f"ops[{i}].finding.id"
         if not isinstance(fid, str) or not fid.startswith(prefix) or not _SLUG.fullmatch(fid[len(prefix):]):
-            errs.append((path, f"{fid!r} must be {prefix}<slug> (slug: lowercase letters, digits, hyphens), "
+            errs.append((path, f"{fid!r} must start with {prefix!r} (your persona id), then a slug of "
+                         f"lowercase letters, digits and hyphens: use {_corrected_id(prefix, fid)!r}, "
                          "or leave id out and it is assigned"))
         elif fid in taken:
             errs.append((path, f"{fid!r} is already used by a finding; choose another slug"))
@@ -286,7 +300,7 @@ def _check_scores(ctx: ToolContext, ops: list[Any], errs: list[tuple[str, str]])
     dims = finding_dimensions(report, _earlier_ops(ctx), ops)
     errs = [*errs, *score_errors(ops, set(ctx.owns), dims, strict=report.get("scoringModel") == 2)]
     if errs:
-        score_related = any(not path.endswith(".finding.id") for path, _ in errs)
+        score_related = any(re.search(r"\.(score|delta|rationale|evidenceIds)$", path) for path, _ in errs)
         raise ToolError(format_errors("invalid patch", errs, SCORE_HINT if score_related else ""))
 
 
@@ -329,7 +343,8 @@ def _enforce_ownership(ctx: ToolContext, patch: ReportPatch) -> ReportPatch:
         if op.op == "addFinding":
             dim = op.finding.dimension
             if dim is not None and dim not in owns:
-                raise ToolError(f"addFinding: dimension {dim!r} is not owned by {pid}")
+                hint = f"you own {sorted(owns)}" if owns else "you own no dimension, so leave dimension out"
+                raise ToolError(f"addFinding: dimension {dim!r} is not owned by {pid}; {hint}")
             op = op.model_copy(update={"finding": op.finding.model_copy(update={"persona": pid})})
             authors[op.finding.id] = pid
         elif op.op in ("setScore", "adjustScore"):
@@ -353,13 +368,17 @@ def _enforce_ownership(ctx: ToolContext, patch: ReportPatch) -> ReportPatch:
 
 
 @tool("ask_founder", "Queue a grilling question for the founder's Q&A, with a 4-check rubric. "
-      "dimensionKey is the dimension you own that the answer bears on (required if you own more than one).",
+      "dimensionKey is the dimension you own that the answer bears on (required if you own more than one; "
+      "leave it out if you own none). At most 5 questions per persona.",
       {"properties": {"question": _S600, "why": _S600, "dimension": _S600,
                       "dimensionKey": {"type": "string", "pattern": "^[a-z_]+$"},
                       "rubric": {"type": "array", "minItems": 4, "maxItems": 4,
                                  "items": {"type": "string", "maxLength": 200}}},
        "required": ["question", "why", "dimension", "rubric"]})
 async def ask_founder(ctx: ToolContext, a: dict[str, Any]) -> dict[str, Any]:
+    if sum(1 for x in ctx.questions if x["by"] == ctx.persona_id) >= MAX_QUESTIONS_PER_PERSONA:
+        raise ToolError(f"you already queued {MAX_QUESTIONS_PER_PERSONA} questions, the maximum; do not ask "
+                        "more. Keep the most decision-relevant ones")
     q = {"by": ctx.persona_id, **{k: a[k] for k in ("question", "why", "dimension", "rubric")}}
     key = a.get("dimensionKey")
     owns = list(ctx.owns)
@@ -368,7 +387,7 @@ async def ask_founder(ctx: ToolContext, a: dict[str, Any]) -> dict[str, Any]:
     if key is None and owns:
         raise ToolError(f"dimensionKey: required; you own {owns}, name the one this question bears on")
     if key is not None and key not in owns:
-        mine = f"one of {owns}" if owns else "omitted (you own no dimension)"
+        mine = f"one of {owns}" if owns else "left out (you own none): call again without dimensionKey"
         raise ToolError(f"dimensionKey: {key!r} is not a dimension you own; it must be {mine}")
     if key is not None:
         q["dimensionKey"] = key

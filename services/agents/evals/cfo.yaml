@@ -33,13 +33,13 @@ cases:
                 - op: addFinding
                   finding:
                     id: f-cfo-payback
-                    text: The base run gives ltvToCac 3.2 and CAC payback of 5 months; the stress run is thinner.
+                    text: The base run gives an LTV to CAC ratio of 3.2 and CAC payback of 5 months; the stress run is thinner.
                     dimension: economics
                     grounding: {kind: estimate, method: "unit economics engine: base and stress runs"}
                 - op: setScore
                   dimension: economics
                   score: 7
-                  rationale: "LTV to CAC is above 3 and payback on acquisition cost is under 12 months, matching the 7-8 band."
+                  rationale: "LTV to CAC is above 3 and payback on acquisition cost is under 12 months, matching the Healthy band."
                   evidenceIds: [f-cfo-base-run, f-cfo-payback]
                   wouldChange: A cited delivery-fee benchmark or measured churn would confirm or move it.
       - text: Churn moves the result most. Payback is five months in the base case.
@@ -162,13 +162,13 @@ cases:
                 - op: addFinding
                   finding:
                     id: f-cfo-engine-run
-                    text: The unit economics engine reports ltvToCac of 1.4 and a CAC payback of 14 months.
+                    text: The unit economics engine reports an LTV to CAC ratio of 1.4 and a CAC payback of 14 months.
                     dimension: economics
                     grounding: {kind: estimate, method: "unit economics engine: price 20 PLN, assumed churn 0.08"}
                 - op: setScore
                   dimension: economics
                   score: 5
-                  rationale: "LTV to CAC is between 1 and 3 and payback on acquisition cost is 12 to 24 months, matching the 5-6 band."
+                  rationale: "LTV to CAC is between 1 and 3 and payback on acquisition cost is 12 to 24 months, matching the Viable band."
                   evidenceIds: [f-cfo-engine-run]
                   wouldChange: Measured churn and acquisition cost from the first customers would replace the assumed churn and CAC inputs and could move it either way.
       - text: Economics sits in the viable band on the engine outputs. The churn and acquisition cost inputs are assumptions, named in wouldChange; they did not lower the score.
@@ -193,7 +193,7 @@ cases:
                 - op: addFinding
                   finding:
                     id: f-cfo-engine-run
-                    text: The unit economics engine reports ltvToCac of 1.4 and a CAC payback of 14 months.
+                    text: The unit economics engine reports an LTV to CAC ratio of 1.4 and a CAC payback of 14 months.
                     dimension: economics
                     grounding: {kind: estimate, method: "unit economics engine: price 20 PLN, assumed churn 0.08"}
                 - op: setScore
@@ -210,13 +210,13 @@ cases:
                 - op: addFinding
                   finding:
                     id: f-cfo-engine-run
-                    text: The unit economics engine reports ltvToCac of 1.4 and a CAC payback of 14 months.
+                    text: The unit economics engine reports an LTV to CAC ratio of 1.4 and a CAC payback of 14 months.
                     dimension: economics
                     grounding: {kind: estimate, method: "unit economics engine: price 20 PLN, assumed churn 0.08"}
                 - op: setScore
                   dimension: economics
                   score: 5
-                  rationale: "LTV to CAC is between 1 and 3 and payback on acquisition cost is 12 to 24 months, matching the 5-6 band."
+                  rationale: "LTV to CAC is between 1 and 3 and payback on acquisition cost is 12 to 24 months, matching the Viable band."
                   evidenceIds: [f-cfo-engine-run]
                   wouldChange: Measured churn and acquisition cost would replace the assumed inputs.
       - text: Scored against the band criteria; the assumed inputs are in wouldChange.
