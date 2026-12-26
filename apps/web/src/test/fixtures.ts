@@ -1,6 +1,6 @@
 // Synthetic, generic fixtures. Obviously fake: no real people, companies, ideas or credentials.
 import type { Assumption, Dimension, Finding, PersonaId, Report, RunEvent, RunStatus, Source } from "@mye/contracts";
-import type { Idea, PersonaCard, ReportDiff, SettingsView, StoredVersion, VersionSummary } from "../api/client";
+import type { Idea, IntakeExchange, IntakeQuestion, IntakeState, PersonaCard, ReportDiff, SettingsView, StoredVersion, VersionSummary } from "../api/client";
 
 export const FIXTURE_IDEA_ID = "example-tool-library";
 export const FIXTURE_RUN_ID = "run-example-0001";
@@ -8,10 +8,46 @@ export const FIXTURE_RAW = "Example idea: shared tool library for apartment buil
 
 export const makeIdea = (over: Partial<Idea> = {}): Idea => ({
   id: FIXTURE_IDEA_ID,
+  userId: "local",
   raw: FIXTURE_RAW,
   stage: "dd",
   currentVersion: 2,
   createdAt: "2026-01-01T00:00:00.000Z",
+  ...over,
+});
+
+export const BRIEF_RAW = "Cargo-bike rental for city couriers";
+
+/** A choice question as the intake API returns it (made-up wording). */
+export const makeQuestion = (over: Partial<IntakeQuestion> = {}): IntakeQuestion => ({
+  id: "q3",
+  field: "problem",
+  text: "Which problem hurts most?",
+  kind: "single",
+  options: [
+    { value: "o1", label: "Parking is slow", description: "Couriers lose time looking for a place to stop" },
+    { value: "o2", label: "Vans are costly" },
+    { value: "o3", label: "Batteries run out" },
+  ],
+  allowOther: true,
+  why: "It decides what the first version has to fix.",
+  ...over,
+});
+
+export const makeExchange = (question: Partial<IntakeQuestion> = {}, answer?: IntakeExchange["answer"]): IntakeExchange => ({ question: makeQuestion(question), ...(answer ? { answer } : {}) });
+
+export const MARKET_Q = makeQuestion({ id: "q1", field: "market", text: "Where will you launch first?", kind: "country", options: [{ value: "GB", label: "United Kingdom" }, { value: "US", label: "United States" }], allowOther: false });
+export const FUNDING_Q = makeQuestion({ id: "q2", field: "funding", text: "How will you fund it?", kind: "single", options: [{ value: "bootstrapped", label: "Bootstrapped" }, { value: "angel", label: "Angel" }, { value: "vc", label: "Venture capital" }, { value: "grant", label: "Grant" }], allowOther: false });
+
+export const makeIntake = (over: Partial<IntakeState> = {}): IntakeState => ({
+  ideaId: FIXTURE_IDEA_ID,
+  status: "ask",
+  brief: {},
+  scenario: {},
+  missing: ["market", "funding", "problem", "customer", "payer"],
+  exchanges: [makeExchange()],
+  asked: 1,
+  maxQuestions: 8,
   ...over,
 });
 

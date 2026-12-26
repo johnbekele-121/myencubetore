@@ -27,6 +27,7 @@ export { ErrorState, type ErrorStateProps } from "./components/ErrorState.js";
 export { Input, Textarea, Select, type InputProps, type TextareaProps, type SelectProps } from "./components/Controls.js";
 export { Field, type FieldProps } from "./components/Field.js";
 export { Toolbar, ToolbarSpacer, type ToolbarProps } from "./components/Toolbar.js";
+export { QuestionCard, type QuestionCardProps, type QuestionOption, type QuestionValue, type DataProps } from "./components/QuestionCard.js";
 export { Tabs, type TabsProps, type TabItem } from "./components/Tabs.js";
 
 export { AppFrame, type AppFrameProps } from "./components/AppFrame.js";

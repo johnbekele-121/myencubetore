@@ -22,3 +22,6 @@ export function ideaTitle(idea: Named | undefined, max = 40): string {
   if (title) return title.length > max ? `${title.slice(0, max - 1).trimEnd()}…` : title;
   return shortRaw(idea?.raw, max);
 }
+
+/** An idea whose brief is not ready and that has no report yet: it still needs the guided intake. Legacy ideas have no `intakeStatus`. */
+export const isDraftIdea = (idea: Pick<Idea, "currentVersion" | "intakeStatus">): boolean => idea.currentVersion === 0 && idea.intakeStatus !== "ready";
