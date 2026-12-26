@@ -1,0 +1,62 @@
+{
+  "key": "market",
+  "label": "Market size",
+  "measures": "How many buyers in the launch market could realistically pay for this, and how much room there is to grow beyond them.",
+  "bands": [
+    {
+      "range": [1, 2],
+      "name": "Negligible",
+      "summary": "Too few reachable buyers, or a category where nobody pays.",
+      "criteria": [
+        "Reachable buyers in the launch market number fewer than about 100.",
+        "No product in the category is sold for money today, and no budget line or regulation creates spend.",
+        "No adjacent segment could use the same product."
+      ]
+    },
+    {
+      "range": [3, 4],
+      "name": "Niche",
+      "summary": "A real but small pool: one founder could live on it, a team could not.",
+      "criteria": [
+        "Reachable buyers number in the hundreds.",
+        "Spend exists but is occasional or small per buyer; a few paid products, often discounted.",
+        "At most one adjacent segment, and it needs a different product."
+      ]
+    },
+    {
+      "range": [5, 6],
+      "name": "Solid local",
+      "summary": "Thousands of buyers: a small profitable business, not venture scale.",
+      "criteria": [
+        "Reachable buyers number in the low thousands and can be counted from a public dataset or directory.",
+        "At least one paid product or a recurring budget line shows buyers already spend.",
+        "One adjacent segment is named and could use the product with minor changes."
+      ]
+    },
+    {
+      "range": [7, 8],
+      "name": "Large",
+      "summary": "Tens of thousands of buyers with visible recurring spend and room to grow.",
+      "criteria": [
+        "Reachable buyers number in the tens of thousands in the launch market.",
+        "Several paid products or a public budget line show recurring spend near the intended price.",
+        "Two or more adjacent segments, or a second market, reuse the same product."
+      ]
+    },
+    {
+      "range": [9, 10],
+      "name": "Category-defining",
+      "summary": "Hundreds of thousands of buyers or a category with large recurring spend; expansion is routine.",
+      "criteria": [
+        "Reachable buyers number in the hundreds of thousands or more in the launch market.",
+        "The category already has several scaled vendors or a regulated or public spending programme.",
+        "The same product extends to further markets or segments without a rebuild."
+      ]
+    }
+  ],
+  "evidenceHints": [
+    "Count of buyer units from a government or industry dataset",
+    "Prices of paid alternatives",
+    "Public budget lines or regulation that creates demand"
+  ]
+}

@@ -62,6 +62,13 @@
       "maximum": 10,
       "default": 6.5
     },
+    "scoringModel": {
+      "type": "integer",
+      "enum": [
+        2
+      ],
+      "description": "Absent = legacy flat model. The API sets 2 on version 1; it never changes."
+    },
     "createdAt": {
       "type": "string",
       "format": "date-time"
@@ -112,7 +119,8 @@
         "weight": {
           "type": "number",
           "exclusiveMinimum": 0,
-          "maximum": 3
+          "maximum": 3,
+          "description": "Legacy relative weight. Ignored when scoringModel is 2: the engine's lens table applies."
         },
         "score": {
           "type": "number",
@@ -129,6 +137,21 @@
         "assessed": {
           "type": "boolean",
           "description": "True once a persona or the founder set a score for this dimension. New reports start every dimension at false. Absent on reports written before this field existed; treat absent as assessed."
+        },
+        "rationale": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "evidenceIds": {
+          "type": "array",
+          "maxItems": 12,
+          "items": {
+            "type": "string"
+          }
+        },
+        "wouldChange": {
+          "type": "string",
+          "maxLength": 240
         }
       }
     },
@@ -170,6 +193,27 @@
         "founderInput": {
           "type": "boolean",
           "default": false
+        },
+        "answer": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "questionId",
+            "verdict"
+          ],
+          "properties": {
+            "questionId": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.:-]{1,64}$"
+            },
+            "verdict": {
+              "enum": [
+                "accepted",
+                "partial"
+              ]
+            }
+          },
+          "description": "Set only by services/api when it applies a founder-answer patch (qa-rules.ts). Rejected on POST /reports/:id/patches."
         }
       }
     },
@@ -472,6 +516,46 @@
         },
         "thesisChanged": {
           "type": "boolean"
+        }
+      }
+    },
+    "VersionSummary": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Derived summary stored per report version (summary_json). assessment is written by services/api from the engine output; absent on versions stored before the scoring model.",
+      "required": [
+        "version",
+        "author",
+        "reason",
+        "overall",
+        "createdAt"
+      ],
+      "properties": {
+        "version": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "author": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "overall": {
+          "type": "number"
+        },
+        "verdict": {
+          "$ref": "engine.schema.json#/$defs/Verdict"
+        },
+        "confidence": {
+          "$ref": "engine.schema.json#/$defs/ConfidenceLevel"
+        },
+        "assessment": {
+          "$ref": "engine.schema.json#/$defs/Assessment"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
         }
       }
     }

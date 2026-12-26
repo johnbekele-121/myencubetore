@@ -11,6 +11,13 @@ export type Id = string;
  */
 export type IdeaId = string;
 /**
+ * Dimension key (report.schema.json Dimension.key). Set by ask_founder as an enum of the persona's owns. Old questions lack it: fall back to the single dimension whose owner is `by`; none or several means no re-score (skipped).
+ *
+ * This interface was referenced by `Qa`'s JSON-Schema
+ * via the `definition` "DimensionKey".
+ */
+export type DimensionKey = string;
+/**
  * Exactly four yes/no checks an answer is scored against
  *
  * @minItems 4
@@ -51,6 +58,7 @@ export interface ProposedQuestion {
     | "founder"
     | "ic";
   dimension: string;
+  dimensionKey?: DimensionKey;
   question: string;
   why: string;
   rubric: Rubric;
@@ -115,12 +123,31 @@ export interface Question {
     | "founder"
     | "ic";
   dimension: string;
+  dimensionKey?: DimensionKey;
   question: string;
   why: string;
   rubric: Rubric;
   status: "open" | "answered" | "accepted" | "rejected";
   createdAt: string;
   answer?: AnswerRecord;
+  rescore?: Rescore;
+}
+/**
+ * State of the bounded re-score a question's accepted or partial answer triggered. Persisted in questions.rescore_json.
+ *
+ * This interface was referenced by `Qa`'s JSON-Schema
+ * via the `definition` "Rescore".
+ */
+export interface Rescore {
+  status: "running" | "done" | "unchanged" | "failed" | "skipped";
+  dimensionKey: DimensionKey;
+  runId?: string;
+  attempts: number;
+  fromVersion?: number;
+  toVersion?: number;
+  scoreBefore?: number;
+  scoreAfter?: number;
+  note?: string;
 }
 /**
  * Body of POST /v1/ideas/:id/answers.
@@ -168,6 +195,10 @@ export interface Report {
   assumptions: Assumption[];
   sources: Source[];
   gate?: number;
+  /**
+   * Absent = legacy flat model. The API sets 2 on version 1; it never changes.
+   */
+  scoringModel?: 2;
   createdAt: string;
 }
 /**
@@ -188,6 +219,9 @@ export interface Scenario {
 export interface Dimension {
   key: string;
   label: string;
+  /**
+   * Legacy relative weight. Ignored when scoringModel is 2: the engine's lens table applies.
+   */
   weight: number;
   score: number;
   manual?: boolean;
@@ -211,6 +245,12 @@ export interface Dimension {
    * True once a persona or the founder set a score for this dimension. New reports start every dimension at false. Absent on reports written before this field existed; treat absent as assessed.
    */
   assessed?: boolean;
+  rationale?: string;
+  /**
+   * @maxItems 12
+   */
+  evidenceIds?: string[];
+  wouldChange?: string;
 }
 /**
  * This interface was referenced by `Report`'s JSON-Schema
@@ -269,6 +309,13 @@ export interface Finding {
    */
   markets?: string[];
   founderInput?: boolean;
+  /**
+   * Set only by services/api when it applies a founder-answer patch (qa-rules.ts). Rejected on POST /reports/:id/patches.
+   */
+  answer?: {
+    questionId: string;
+    verdict: "accepted" | "partial";
+  };
 }
 /**
  * This interface was referenced by `Report`'s JSON-Schema
@@ -320,6 +367,155 @@ export interface Source {
    * S3 key of the fetched page snapshot
    */
   cacheKey?: string;
+}
+export interface Assessment {
+  model: 1 | 2;
+  lens: "bootstrapped" | "angel" | "vc" | "grant";
+  gate: number;
+  overall: number;
+  /**
+   * Overall verdict. "incomplete" when too few dimensions were assessed to judge; "needs-evidence" when overall confidence is low (score.assess, scoring model 2 only; score.overall never emits it).
+   */
+  verdict: "go" | "conditional" | "no-go" | "needs-evidence" | "incomplete";
+  confidence: "low" | "medium" | "high";
+  assessed: number;
+  total: number;
+  dimensions: DimensionAssessment[];
+  dealbreakers: Dealbreaker[];
+  reasons: Reason[];
+  /**
+   * Keys of assessed dimensions at low confidence, by weight points descending then canonical order
+   */
+  missingEvidence: string[];
+}
+export interface DimensionAssessment {
+  key: string;
+  assessed: boolean;
+  score: number;
+  /**
+   * Rubric band index; absent when not assessed
+   */
+  band?: number;
+  weightPoints: number;
+  /**
+   * points / sum of all points; 0..1
+   */
+  weightShare: number;
+  core: boolean;
+  confidence: "low" | "medium" | "high";
+  evidence: EvidenceCounts;
+  nextLevel?: NextLevel;
+}
+export interface EvidenceCounts {
+  citedSources: number;
+  graphFindings: number;
+  estimates: number;
+  acceptedAnswers: number;
+}
+export interface NextLevel {
+  level: "medium" | "high";
+  /**
+   * @minItems 1
+   */
+  alternatives: [EvidenceDelta, ...EvidenceDelta[]];
+}
+/**
+ * Extra evidence that, on its own, reaches the next level.
+ */
+export interface EvidenceDelta {
+  citedSources?: number;
+  graphFindings?: number;
+  acceptedAnswers?: number;
+}
+export interface Dealbreaker {
+  dimension: string;
+  score: number;
+  confidence: "low" | "medium" | "high";
+}
+export interface Reason {
+  code:
+    | "incomplete"
+    | "dealbreaker"
+    | "low-confidence"
+    | "below-no-go-floor"
+    | "core-low-confidence"
+    | "core-unassessed"
+    | "unconfirmed-low-score"
+    | "below-gate";
+  dimension?: string;
+}
+/**
+ * Reply of POST /v1/ideas/:id/answers.
+ *
+ * This interface was referenced by `Qa`'s JSON-Schema
+ * via the `definition` "AnswerResponse".
+ */
+export interface AnswerResponse {
+  verdict: AnswerVerdict;
+  question: Question;
+  /**
+   * Report version produced by the evaluator patch, if any
+   */
+  version?: number;
+  patchError?: string;
+  rescore?: Rescore;
+}
+/**
+ * This interface was referenced by `Qa`'s JSON-Schema
+ * via the `definition` "RescoreAnswer".
+ */
+export interface RescoreAnswer {
+  questionId: Id;
+  question: string;
+  answer: string;
+  verdict: "accepted" | "partial";
+  findingIds: string[];
+}
+/**
+ * Node to Python internal call (POST /internal/answers/rescore): re-score one dimension after accepted or partial answers.
+ *
+ * This interface was referenced by `Qa`'s JSON-Schema
+ * via the `definition` "RescoreRequest".
+ */
+export interface RescoreRequest {
+  ideaId: IdeaId;
+  runId: string;
+  /**
+   * This interface was referenced by `Report`'s JSON-Schema
+   * via the `definition` "PersonaId".
+   */
+  persona:
+    | "intake"
+    | "market"
+    | "customer"
+    | "intel"
+    | "compliance"
+    | "tech"
+    | "bizdev"
+    | "cfo"
+    | "redteam"
+    | "founder"
+    | "ic";
+  dimensionKey: DimensionKey;
+  /**
+   * @minItems 1
+   * @maxItems 5
+   */
+  answers:
+    | [RescoreAnswer]
+    | [RescoreAnswer, RescoreAnswer]
+    | [RescoreAnswer, RescoreAnswer, RescoreAnswer]
+    | [RescoreAnswer, RescoreAnswer, RescoreAnswer, RescoreAnswer]
+    | [RescoreAnswer, RescoreAnswer, RescoreAnswer, RescoreAnswer, RescoreAnswer];
+}
+/**
+ * Python reply to RescoreRequest (HTTP 202).
+ *
+ * This interface was referenced by `Qa`'s JSON-Schema
+ * via the `definition` "RescoreAccepted".
+ */
+export interface RescoreAccepted {
+  runId: string;
 }
 /**
  * This interface was referenced by `Qa`'s JSON-Schema
@@ -376,12 +572,28 @@ export interface ReportPatch {
           dimension: string;
           score: number;
           manual?: boolean;
+          rationale?: string;
+          /**
+           * @maxItems 12
+           */
+          evidenceIds?: string[];
+          wouldChange?: string;
         }
       | {
           op: "adjustScore";
           dimension: string;
           delta: number;
-          evidence: string;
+          /**
+           * @deprecated
+           * Deprecated free-text evidence. Legacy reports (no scoringModel) still need a non-blank evidence string or evidenceIds; prefer evidenceIds.
+           */
+          evidence?: string;
+          rationale?: string;
+          /**
+           * @maxItems 12
+           */
+          evidenceIds?: string[];
+          wouldChange?: string;
         }
       | {
           op: "setScenario";
@@ -416,12 +628,28 @@ export interface ReportPatch {
           dimension: string;
           score: number;
           manual?: boolean;
+          rationale?: string;
+          /**
+           * @maxItems 12
+           */
+          evidenceIds?: string[];
+          wouldChange?: string;
         }
       | {
           op: "adjustScore";
           dimension: string;
           delta: number;
-          evidence: string;
+          /**
+           * @deprecated
+           * Deprecated free-text evidence. Legacy reports (no scoringModel) still need a non-blank evidence string or evidenceIds; prefer evidenceIds.
+           */
+          evidence?: string;
+          rationale?: string;
+          /**
+           * @maxItems 12
+           */
+          evidenceIds?: string[];
+          wouldChange?: string;
         }
       | {
           op: "setScenario";

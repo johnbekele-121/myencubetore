@@ -6,6 +6,11 @@
   "$defs": {
     "Id": { "type": "string", "pattern": "^[A-Za-z0-9_.:-]{1,64}$" },
     "IdeaId": { "type": "string", "pattern": "^[a-z0-9-]{3,64}$" },
+    "DimensionKey": {
+      "type": "string",
+      "pattern": "^[a-z_]+$",
+      "description": "Dimension key (report.schema.json Dimension.key). Set by ask_founder as an enum of the persona's owns. Old questions lack it: fall back to the single dimension whose owner is `by`; none or several means no re-score (skipped)."
+    },
     "Rubric": {
       "type": "array",
       "minItems": 4,
@@ -21,6 +26,7 @@
       "properties": {
         "by": { "$ref": "report.schema.json#/$defs/PersonaId" },
         "dimension": { "type": "string", "maxLength": 600 },
+        "dimensionKey": { "$ref": "#/$defs/DimensionKey" },
         "question": { "type": "string", "maxLength": 600 },
         "why": { "type": "string", "maxLength": 600 },
         "rubric": { "$ref": "#/$defs/Rubric" }
@@ -67,12 +73,14 @@
         "ideaId": { "$ref": "#/$defs/IdeaId" },
         "by": { "$ref": "report.schema.json#/$defs/PersonaId" },
         "dimension": { "type": "string", "maxLength": 600 },
+        "dimensionKey": { "$ref": "#/$defs/DimensionKey" },
         "question": { "type": "string", "maxLength": 600 },
         "why": { "type": "string", "maxLength": 600 },
         "rubric": { "$ref": "#/$defs/Rubric" },
         "status": { "enum": ["open", "answered", "accepted", "rejected"] },
         "createdAt": { "type": "string", "format": "date-time" },
-        "answer": { "$ref": "#/$defs/AnswerRecord" }
+        "answer": { "$ref": "#/$defs/AnswerRecord" },
+        "rescore": { "$ref": "#/$defs/Rescore" }
       }
     },
     "AnswerRequest": {
@@ -105,6 +113,68 @@
         "answer": { "type": "string", "minLength": 1, "maxLength": 4000 },
         "report": { "$ref": "report.schema.json" }
       }
+    },
+    "Rescore": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "dimensionKey", "attempts"],
+      "description": "State of the bounded re-score a question's accepted or partial answer triggered. Persisted in questions.rescore_json.",
+      "properties": {
+        "status": { "enum": ["running", "done", "unchanged", "failed", "skipped"] },
+        "dimensionKey": { "$ref": "#/$defs/DimensionKey" },
+        "runId": { "type": "string" },
+        "attempts": { "type": "integer", "minimum": 0, "maximum": 3 },
+        "fromVersion": { "type": "integer", "minimum": 1 },
+        "toVersion": { "type": "integer", "minimum": 1 },
+        "scoreBefore": { "type": "number" },
+        "scoreAfter": { "type": "number" },
+        "note": { "type": "string", "maxLength": 200 }
+      }
+    },
+    "AnswerResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["verdict", "question"],
+      "description": "Reply of POST /v1/ideas/:id/answers.",
+      "properties": {
+        "verdict": { "$ref": "#/$defs/AnswerVerdict" },
+        "question": { "$ref": "#/$defs/Question" },
+        "version": { "type": "integer", "minimum": 1, "description": "Report version produced by the evaluator patch, if any" },
+        "patchError": { "type": "string" },
+        "rescore": { "$ref": "#/$defs/Rescore" }
+      }
+    },
+    "RescoreAnswer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["questionId", "question", "answer", "verdict", "findingIds"],
+      "properties": {
+        "questionId": { "$ref": "#/$defs/Id" },
+        "question": { "type": "string", "maxLength": 600 },
+        "answer": { "type": "string", "maxLength": 4000 },
+        "verdict": { "enum": ["accepted", "partial"] },
+        "findingIds": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "RescoreRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ideaId", "runId", "persona", "dimensionKey", "answers"],
+      "description": "Node to Python internal call (POST /internal/answers/rescore): re-score one dimension after accepted or partial answers.",
+      "properties": {
+        "ideaId": { "$ref": "#/$defs/IdeaId" },
+        "runId": { "type": "string" },
+        "persona": { "$ref": "report.schema.json#/$defs/PersonaId" },
+        "dimensionKey": { "$ref": "#/$defs/DimensionKey" },
+        "answers": { "type": "array", "minItems": 1, "maxItems": 5, "items": { "$ref": "#/$defs/RescoreAnswer" } }
+      }
+    },
+    "RescoreAccepted": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["runId"],
+      "description": "Python reply to RescoreRequest (HTTP 202).",
+      "properties": { "runId": { "type": "string" } }
     },
     "EvaluateAnswerResponse": {
       "type": "object",

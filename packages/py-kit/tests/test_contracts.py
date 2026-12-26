@@ -566,3 +566,143 @@ def test_run_start_request_brief_optional():
     assert RunStartRequest.model_validate(base).brief is None
     assert IdeaBrief(problem="unknown").dump() == {"problem": "unknown"}
     assert _runs_errors("RunStartRequest", {**base, "brief": {"nope": "x"}})
+
+
+# ---------- scoring model (ADR 0002) ----------
+def _engine_def_errors(name: str, payload):
+    return schemas.def_errors("engine", name, payload)
+
+
+def test_old_documents_still_validate_and_load():
+    """A report, patch and version summary stored before the scoring model (no new fields)."""
+    from mye_kit.contracts import AdjustScore, SetScore, VersionSummary
+
+    old = sample_report().dump()
+    for k in ("scoringModel",):
+        assert k not in old
+    assert schemas.errors("report", old) == []
+    again = Report.model_validate(old)
+    assert again.scoring_model is None and again.findings[0].answer is None
+    assert again.dimensions[0].evidence_ids is None and "rationale" not in again.dump()["dimensions"][0]
+    old_patch = {
+        "ideaId": "cargo-bike-rental", "baseVersion": 1, "author": {"kind": "persona", "id": "cfo"},
+        "reason": "Margin check",
+        "ops": [{"op": "adjustScore", "dimension": "economics", "delta": -1, "evidence": "Founder answer q3"},
+                {"op": "setScore", "dimension": "market", "score": 5.5}],
+    }
+    assert schemas.errors("patch", old_patch) == []
+    p = ReportPatch.model_validate(old_patch)
+    assert isinstance(p.ops[0], AdjustScore) and p.ops[0].evidence == "Founder answer q3"
+    assert isinstance(p.ops[1], SetScore) and p.ops[1].rationale is None
+    assert p.dump()["ops"][0] == {**old_patch["ops"][0], "delta": -1.0}
+    assert not {"rationale", "evidenceIds", "wouldChange"} & set(p.dump()["ops"][1])
+    summary = {"version": 3, "author": "founder:local", "reason": "edit", "overall": 6.3,
+               "createdAt": "2026-12-22T10:00:00.000Z"}
+    assert schemas.def_errors("report", "VersionSummary", summary) == []
+    assert VersionSummary.model_validate(summary).dump() == summary
+
+
+def test_new_score_fields_agree_with_schema():
+    from mye_kit.contracts import AdjustScore, SetScore
+    from pydantic import ValidationError
+
+    full = dict(rationale="Meets the Solid local band criteria.", evidence_ids=["f-market-count"],
+                would_change="A dataset count")
+    ops = [SetScore(dimension="market", score=6, **full), AdjustScore(dimension="market", delta=1, **full),
+           AdjustScore(dimension="market", delta=1, evidence_ids=["f1"])]
+    p = ReportPatch(
+        idea_id="cargo-bike-rental", base_version=1, author=PatchAuthor(kind="persona", id="market"),
+        reason="score", ops=ops,
+    )
+    d = p.dump()
+    assert d["ops"][0]["evidenceIds"] == ["f-market-count"]
+    assert d["ops"][0]["wouldChange"] == "A dataset count"
+    assert "evidence" not in d["ops"][2]
+    assert schemas.errors("patch", d) == []
+    for bad in ({"rationale": "ab"}, {"rationale": "x" * 601}, {"would_change": "x" * 241},
+                {"evidence_ids": [f"f{i}" for i in range(13)]}, {"evidence_ids": ["f1", "f1"]}):
+        with pytest.raises(ValidationError):
+            SetScore(dimension="market", score=6, **bad)
+        camel = {"evidence_ids": "evidenceIds", "would_change": "wouldChange"}
+        extra = {camel.get(k, k): v for k, v in bad.items()}
+        payload = {"op": "setScore", "dimension": "market", "score": 6, **extra}
+        assert schemas.errors("patch", {**d, "ops": [payload]}), bad
+
+
+def test_report_scoring_model_dimension_and_finding_answer_agree_with_schema():
+    from mye_kit.contracts import FindingAnswer
+    from pydantic import ValidationError
+
+    r = sample_report()
+    r.scoring_model = 2
+    r.dimensions[0] = Dimension(
+        key="competition", label="Competition", weight=1, score=6, owner="intel", assessed=True,
+        rationale="Meets the band.", evidence_ids=["f1"], would_change="More",
+    )
+    r.findings[0].answer = FindingAnswer(question_id="q-1", verdict="partial")
+    d = r.dump()
+    assert d["scoringModel"] == 2
+    assert d["findings"][0]["answer"] == {"questionId": "q-1", "verdict": "partial"}
+    assert schemas.errors("report", d) == []
+    assert Report.model_validate(d).dump() == d
+    with pytest.raises(ValidationError):
+        FindingAnswer(question_id="q-1", verdict="rejected")
+    with pytest.raises(ValidationError):
+        Report.model_validate({**d, "scoringModel": 1})
+    assert schemas.errors("report", {**d, "scoringModel": 1})
+
+
+ASSESSMENT = {
+    "model": 2, "lens": "bootstrapped", "gate": 6.5, "overall": 7.6111, "verdict": "no-go",
+    "confidence": "high",
+    "assessed": 9, "total": 9,
+    "dimensions": [
+        {"key": "customer", "assessed": True, "score": 3, "band": 2, "weightPoints": 3, "weightShare": 0.1667,
+         "core": True, "confidence": "high",
+         "evidence": {"citedSources": 3, "graphFindings": 0, "estimates": 0, "acceptedAnswers": 0}},
+        {"key": "regulatory", "assessed": True, "score": 7, "band": 4, "weightPoints": 1,
+         "weightShare": 0.0556, "core": True, "confidence": "medium",
+         "evidence": {"citedSources": 1, "graphFindings": 0, "estimates": 2, "acceptedAnswers": 0},
+         "nextLevel": {"level": "high", "alternatives": [{"citedSources": 2},
+                                                          {"citedSources": 1, "acceptedAnswers": 1}]}},
+        {"key": "gtm", "assessed": False, "score": 5, "weightPoints": 2, "weightShare": 0.1111, "core": False,
+         "confidence": "low",
+         "evidence": {"citedSources": 0, "graphFindings": 0, "estimates": 0, "acceptedAnswers": 0}},
+    ],
+    "dealbreakers": [{"dimension": "customer", "score": 3, "confidence": "high"}],
+    "reasons": [{"code": "dealbreaker", "dimension": "customer"}, {"code": "below-gate"}],
+    "missingEvidence": ["gtm"],
+}
+
+
+def test_assessment_and_version_summary_agree_with_schema():
+    from mye_kit.contracts import AssessInput, Assessment, VersionSummary
+    from pydantic import ValidationError
+
+    a = Assessment.model_validate(ASSESSMENT)
+    assert a.dump() == ASSESSMENT
+    assert _engine_def_errors("Assessment", a.dump()) == []
+    vs = VersionSummary(version=4, author="persona:market", reason="score", overall=7.6111, verdict="no-go",
+                        confidence="high", assessment=a, created_at="2026-12-22T10:00:00.000Z")
+    assert schemas.def_errors("report", "VersionSummary", vs.dump()) == []
+    assert AssessInput(report=sample_report()).dump()["report"]["ideaId"] == "shiftplate"
+    assert _engine_def_errors("AssessInput", AssessInput(report=sample_report()).dump()) == []
+    for bad in ({"model": 3}, {"lens": "seed"}, {"reasons": [{"code": "vibes"}]}, {"surprise": 1}):
+        assert _engine_def_errors("Assessment", {**ASSESSMENT, **bad}), bad
+        with pytest.raises(ValidationError):
+            Assessment.model_validate({**ASSESSMENT, **bad})
+
+
+def test_verdicts_confidence_and_ops_match_schema_enums():
+    from typing import get_args
+
+    from mye_kit.contracts import ConfidenceLevel, Lens, Verdict
+
+    defs = schemas.load_schema("engine")["$defs"]
+    assert list(get_args(Verdict)) == defs["Verdict"]["enum"]
+    assert list(get_args(ConfidenceLevel)) == defs["ConfidenceLevel"]["enum"]
+    assert list(get_args(Lens)) == defs["Lens"]["enum"]
+    reason_enum = defs["Reason"]["properties"]["code"]["enum"]
+    from mye_kit.contracts import ReasonCode
+
+    assert list(get_args(ReasonCode)) == reason_enum

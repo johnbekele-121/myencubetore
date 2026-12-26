@@ -12,6 +12,7 @@
     "op": {
       "enum": [
         "score.overall",
+        "score.assess",
         "score.applyPatch",
         "graph.coverage",
         "graph.founderFit",
@@ -104,9 +105,10 @@
         "go",
         "conditional",
         "no-go",
+        "needs-evidence",
         "incomplete"
       ],
-      "description": "Overall verdict. \"incomplete\" when too few dimensions were assessed to judge."
+      "description": "Overall verdict. \"incomplete\" when too few dimensions were assessed to judge; \"needs-evidence\" when overall confidence is low (score.assess, scoring model 2 only; score.overall never emits it)."
     },
     "OverallOutput": {
       "type": "object",
@@ -306,6 +308,269 @@
             ]
           },
           "description": "negative_contribution: contribution per unit < 0. ltv_below_cac: ltv < cac. ltv_below_3x_cac: ltv < 3 * cac. high_churn: monthlyChurn > 0.1. below_break_even: customers < breakEvenCustomers."
+        }
+      }
+    },
+    "ConfidenceLevel": {
+      "enum": [
+        "low",
+        "medium",
+        "high"
+      ]
+    },
+    "Lens": {
+      "enum": [
+        "bootstrapped",
+        "angel",
+        "vc",
+        "grant"
+      ]
+    },
+    "AssessInput": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "report"
+      ],
+      "properties": {
+        "report": {
+          "$ref": "report.schema.json"
+        }
+      }
+    },
+    "EvidenceCounts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "citedSources",
+        "graphFindings",
+        "estimates",
+        "acceptedAnswers"
+      ],
+      "properties": {
+        "citedSources": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "graphFindings": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "estimates": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "acceptedAnswers": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "EvidenceDelta": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "citedSources": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "graphFindings": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "acceptedAnswers": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "description": "Extra evidence that, on its own, reaches the next level."
+    },
+    "NextLevel": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "level",
+        "alternatives"
+      ],
+      "properties": {
+        "level": {
+          "enum": [
+            "medium",
+            "high"
+          ]
+        },
+        "alternatives": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/EvidenceDelta"
+          }
+        }
+      }
+    },
+    "DimensionAssessment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "key",
+        "assessed",
+        "score",
+        "weightPoints",
+        "weightShare",
+        "core",
+        "confidence",
+        "evidence"
+      ],
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "assessed": {
+          "type": "boolean"
+        },
+        "score": {
+          "type": "number"
+        },
+        "band": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 5,
+          "description": "Rubric band index; absent when not assessed"
+        },
+        "weightPoints": {
+          "type": "number"
+        },
+        "weightShare": {
+          "type": "number",
+          "description": "points / sum of all points; 0..1"
+        },
+        "core": {
+          "type": "boolean"
+        },
+        "confidence": {
+          "$ref": "#/$defs/ConfidenceLevel"
+        },
+        "evidence": {
+          "$ref": "#/$defs/EvidenceCounts"
+        },
+        "nextLevel": {
+          "$ref": "#/$defs/NextLevel"
+        }
+      }
+    },
+    "Dealbreaker": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "dimension",
+        "score",
+        "confidence"
+      ],
+      "properties": {
+        "dimension": {
+          "type": "string"
+        },
+        "score": {
+          "type": "number"
+        },
+        "confidence": {
+          "$ref": "#/$defs/ConfidenceLevel"
+        }
+      }
+    },
+    "Reason": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code"
+      ],
+      "properties": {
+        "code": {
+          "enum": [
+            "incomplete",
+            "dealbreaker",
+            "low-confidence",
+            "below-no-go-floor",
+            "core-low-confidence",
+            "core-unassessed",
+            "unconfirmed-low-score",
+            "below-gate"
+          ]
+        },
+        "dimension": {
+          "type": "string"
+        }
+      }
+    },
+    "Assessment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "model",
+        "lens",
+        "gate",
+        "overall",
+        "verdict",
+        "confidence",
+        "assessed",
+        "total",
+        "dimensions",
+        "dealbreakers",
+        "reasons",
+        "missingEvidence"
+      ],
+      "properties": {
+        "model": {
+          "enum": [
+            1,
+            2
+          ]
+        },
+        "lens": {
+          "$ref": "#/$defs/Lens"
+        },
+        "gate": {
+          "type": "number"
+        },
+        "overall": {
+          "type": "number"
+        },
+        "verdict": {
+          "$ref": "#/$defs/Verdict"
+        },
+        "confidence": {
+          "$ref": "#/$defs/ConfidenceLevel"
+        },
+        "assessed": {
+          "type": "integer"
+        },
+        "total": {
+          "type": "integer"
+        },
+        "dimensions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DimensionAssessment"
+          }
+        },
+        "dealbreakers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Dealbreaker"
+          }
+        },
+        "reasons": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Reason"
+          }
+        },
+        "missingEvidence": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Keys of assessed dimensions at low confidence, by weight points descending then canonical order"
         }
       }
     }

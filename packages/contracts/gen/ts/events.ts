@@ -70,6 +70,15 @@ export type RunEvent = {
       version: number;
       overallBefore?: number;
       overallAfter: number;
+      /**
+       * Overall verdict. "incomplete" when too few dimensions were assessed to judge; "needs-evidence" when overall confidence is low (score.assess, scoring model 2 only; score.overall never emits it).
+       */
+      verdictBefore?: "go" | "conditional" | "no-go" | "needs-evidence" | "incomplete";
+      /**
+       * Overall verdict. "incomplete" when too few dimensions were assessed to judge; "needs-evidence" when overall confidence is low (score.assess, scoring model 2 only; score.overall never emits it).
+       */
+      verdictAfter?: "go" | "conditional" | "no-go" | "needs-evidence" | "incomplete";
+      confidenceAfter?: "low" | "medium" | "high";
       changed?: string[];
       [k: string]: unknown | undefined;
     }
@@ -123,7 +132,7 @@ export type RunEvent = {
  * This interface was referenced by `undefined`'s JSON-Schema
  * via the `definition` "Mode".
  */
-export type Mode = "chat" | "agent" | "multi" | "nav" | "computer" | "pipeline";
+export type Mode = "chat" | "agent" | "multi" | "nav" | "computer" | "pipeline" | "rescore";
 /**
  * Exactly four yes/no checks an answer is scored against
  *
@@ -206,12 +215,28 @@ export interface ReportPatch {
           dimension: string;
           score: number;
           manual?: boolean;
+          rationale?: string;
+          /**
+           * @maxItems 12
+           */
+          evidenceIds?: string[];
+          wouldChange?: string;
         }
       | {
           op: "adjustScore";
           dimension: string;
           delta: number;
-          evidence: string;
+          /**
+           * @deprecated
+           * Deprecated free-text evidence. Legacy reports (no scoringModel) still need a non-blank evidence string or evidenceIds; prefer evidenceIds.
+           */
+          evidence?: string;
+          rationale?: string;
+          /**
+           * @maxItems 12
+           */
+          evidenceIds?: string[];
+          wouldChange?: string;
         }
       | {
           op: "setScenario";
@@ -246,12 +271,28 @@ export interface ReportPatch {
           dimension: string;
           score: number;
           manual?: boolean;
+          rationale?: string;
+          /**
+           * @maxItems 12
+           */
+          evidenceIds?: string[];
+          wouldChange?: string;
         }
       | {
           op: "adjustScore";
           dimension: string;
           delta: number;
-          evidence: string;
+          /**
+           * @deprecated
+           * Deprecated free-text evidence. Legacy reports (no scoringModel) still need a non-blank evidence string or evidenceIds; prefer evidenceIds.
+           */
+          evidence?: string;
+          rationale?: string;
+          /**
+           * @maxItems 12
+           */
+          evidenceIds?: string[];
+          wouldChange?: string;
         }
       | {
           op: "setScenario";
@@ -310,6 +351,13 @@ export interface Finding {
    */
   markets?: string[];
   founderInput?: boolean;
+  /**
+   * Set only by services/api when it applies a founder-answer patch (qa-rules.ts). Rejected on POST /reports/:id/patches.
+   */
+  answer?: {
+    questionId: string;
+    verdict: "accepted" | "partial";
+  };
 }
 export interface Scenario {
   /**
@@ -360,6 +408,10 @@ export interface ProposedQuestion {
     | "founder"
     | "ic";
   dimension: string;
+  /**
+   * Dimension key (report.schema.json Dimension.key). Set by ask_founder as an enum of the persona's owns. Old questions lack it: fall back to the single dimension whose owner is `by`; none or several means no re-score (skipped).
+   */
+  dimensionKey?: string;
   question: string;
   why: string;
   rubric: Rubric;
