@@ -74,7 +74,8 @@ pub fn dispatch(call: EngineCall) -> Result<Value, EngineError> {
         }
         EngineOp::ScoreAssess => {
             let i: AssessInput = parse(call.input)?;
-            Ok(to(&score_engine::assess(&i.report)))
+            let a = score_engine::assess(&i.report).map_err(|e| EngineError::new(e.code(), &e))?;
+            Ok(to(&a))
         }
         EngineOp::ScoreApplyPatch => {
             let i: PatchIn = parse(call.input)?;
@@ -350,6 +351,14 @@ mod tests {
         let r = dispatch_value(
             json!({"op":"score.applyPatch","input":{"report":assess_report(),"patch":bad}}),
         );
+        assert_eq!(r["error"]["code"], "invalid");
+    }
+
+    #[test]
+    fn score_assess_rejects_an_unknown_scoring_model() {
+        let mut rep = assess_report();
+        rep["scoringModel"] = json!(3);
+        let r = dispatch_value(json!({"op":"score.assess","input":{"report":rep}}));
         assert_eq!(r["error"]["code"], "invalid");
     }
 }

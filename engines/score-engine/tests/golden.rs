@@ -4,7 +4,11 @@ use contracts_types::{
     Assessment, ConfidenceLevel, Lens, Op, ReasonCode, Report, ReportPatch, Verdict,
 };
 use score_engine::model::{weight_points, DIMENSION_ORDER};
-use score_engine::{apply_patch, apply_patch_full, assess};
+use score_engine::{apply_patch, apply_patch_full};
+
+fn assess(r: &Report) -> Assessment {
+    score_engine::assess(r).expect("supported scoring model")
+}
 use serde_json::{json, Value};
 
 const OWNERS: [&str; 9] = [
@@ -904,4 +908,75 @@ fn property_assessment_invariants() {
             .iter()
             .any(|d| &d.key == k && d.assessed && d.confidence == ConfidenceLevel::Low)));
     }
+}
+
+#[test]
+fn l_persona_cannot_adjust_a_founder_score() {
+    let r = base();
+    let adj = json!({"op": "adjustScore", "dimension": "market", "delta": 1,
+        "rationale": RATIONALE, "evidenceIds": ["f-market-1"]});
+    // Manual integer score.
+    let mut manual = base();
+    manual.dimensions[0].manual = true;
+    let e = apply_patch(
+        &manual,
+        &patch_by("persona", "market", json!([adj.clone()])),
+    )
+    .expect_err("manual score stands");
+    assert_eq!(e.code(), "invalid");
+    assert!(e.to_string().contains("founder"), "{e}");
+    // Non-integer score, even if not flagged manual.
+    let mut frac = base();
+    frac.dimensions[0].score = 6.5;
+    assert_eq!(
+        code_of(&frac, patch_by("persona", "market", json!([adj.clone()]))),
+        "invalid"
+    );
+    // The persona path on an ordinary score is unchanged.
+    assert!(apply_patch(&r, &patch_by("persona", "market", json!([adj.clone()]))).is_ok());
+    // Non-strict (founder) path unchanged: decimal result, manual flag kept.
+    let (out, ..) = apply_patch_full(
+        &manual,
+        &patch_by(
+            "founder",
+            "me",
+            json!([{"op":"adjustScore","dimension":"market","delta":1.5}]),
+        ),
+    )
+    .expect("founder adjust");
+    assert_eq!(out.dimensions[0].score, 8.5);
+    assert!(out.dimensions[0].manual);
+    // A persona setScore on a manual dimension still overwrites it and clears the flag.
+    let (out, ..) = apply_patch_full(
+        &manual,
+        &patch_by(
+            "persona",
+            "market",
+            json!([set(
+                json!({"rationale": RATIONALE, "evidenceIds": ["f-market-1"]})
+            )]),
+        ),
+    )
+    .expect("setScore unchanged");
+    assert!(!out.dimensions[0].manual);
+}
+
+#[test]
+fn unknown_scoring_model_is_an_error() {
+    let mut r = base();
+    r.scoring_model = None;
+    assert_eq!(
+        score_engine::assess(&r).expect("absent is model 1").model,
+        1
+    );
+    r.scoring_model = Some(2);
+    assert_eq!(score_engine::assess(&r).expect("model 2").model, 2);
+    r.scoring_model = Some(3);
+    assert_eq!(score_engine::assess(&r).unwrap_err().code(), "invalid");
+    let p = patch_by(
+        "persona",
+        "market",
+        json!([{"op":"setThesis","thesis":"A long enough thesis."}]),
+    );
+    assert_eq!(code_of(&r, p), "invalid");
 }

@@ -19,11 +19,25 @@ use crate::model::{
 };
 use crate::{is_assessed, min_assessed, summarize};
 
-/// Scoring model of a report: 2 only when stamped, otherwise the legacy model 1.
-pub fn model_of(report: &Report) -> u8 {
+/// A `scoringModel` other than 2 (the only value the schema allows).
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+#[error("unsupported scoringModel {0}; only 2 is defined (absent means the legacy model)")]
+pub struct ModelError(pub u8);
+
+impl ModelError {
+    /// Stable machine code, shared with patch errors.
+    pub fn code(&self) -> &'static str {
+        "invalid"
+    }
+}
+
+/// Scoring model of a report: absent is the legacy model 1, 2 is model 2,
+/// any other value is an error.
+pub fn model_of(report: &Report) -> Result<u8, ModelError> {
     match report.scoring_model {
-        Some(2) => 2,
-        _ => 1,
+        None => Ok(1),
+        Some(2) => Ok(2),
+        Some(n) => Err(ModelError(n)),
     }
 }
 
@@ -87,8 +101,8 @@ fn to_u32(n: usize) -> u32 {
 }
 
 /// Full assessment of a report. Pure; the same report gives the same output.
-pub fn assess(report: &Report) -> Assessment {
-    let model = model_of(report);
+pub fn assess(report: &Report) -> Result<Assessment, ModelError> {
+    let model = model_of(report)?;
     let lens = report.scenario.funding;
     let gate = report.gate;
     let dims = &report.dimensions;
@@ -164,7 +178,7 @@ pub fn assess(report: &Report) -> Assessment {
         let s = summarize(dims, gate);
         out.overall = s.overall;
         out.verdict = s.verdict;
-        return out;
+        return Ok(out);
     }
 
     let den: f64 = assessed_idx.iter().map(|i| points[*i]).sum();
@@ -178,7 +192,7 @@ pub fn assess(report: &Report) -> Assessment {
         0.0
     };
     decide(&mut out, report, &levels);
-    out
+    Ok(out)
 }
 
 fn reason(code: ReasonCode, dimension: Option<&str>) -> Reason {
@@ -354,8 +368,13 @@ mod tests {
             "thesis":"t","dimensions":[],"findings":[],"assumptions":[],"sources":[],
             "createdAt":"2026-01-01T00:00:00Z"}))
         .expect("report");
-        assert_eq!(model_of(&r), 1);
+        assert_eq!(model_of(&r), Ok(1));
         r.scoring_model = Some(2);
-        assert_eq!(model_of(&r), 2);
+        assert_eq!(model_of(&r), Ok(2));
+        for n in [0, 1, 3] {
+            r.scoring_model = Some(n);
+            assert_eq!(model_of(&r), Err(ModelError(n)));
+            assert_eq!(assess(&r).unwrap_err().code(), "invalid");
+        }
     }
 }

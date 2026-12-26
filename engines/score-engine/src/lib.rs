@@ -17,7 +17,7 @@ use contracts_types::{
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-pub use assess::assess;
+pub use assess::{assess, ModelError};
 
 /// Score at or above which a verdict is "Conditional" rather than "No-go" (model 1).
 pub const CONDITIONAL_FLOOR: f64 = 5.5;
@@ -142,6 +142,8 @@ pub enum PatchError {
     Ungrounded(String, &'static str),
     #[error("finding {0} cites unknown source {1}")]
     UnknownSource(String, u32),
+    #[error(transparent)]
+    Model(#[from] ModelError),
     #[error("duplicate id {0}")]
     Duplicate(String),
     #[error("unknown finding {0}")]
@@ -171,7 +173,7 @@ impl PatchError {
             Self::UnknownFinding(_)
             | Self::UnknownAssumption(_)
             | Self::UnknownEvidenceId { .. } => "unknown_target",
-            Self::ThesisTooShort | Self::InvalidScoreOp { .. } => "invalid",
+            Self::ThesisTooShort | Self::InvalidScoreOp { .. } | Self::Model(_) => "invalid",
         }
     }
 }
@@ -311,6 +313,7 @@ pub fn apply_patch_full(
             current: report.version,
         });
     }
+    assess(report)?;
     let strict = report.scoring_model == Some(2) && patch.author.kind == AuthorKind::Persona;
     let model2 = report.scoring_model == Some(2);
     let mut r = report.clone();
@@ -438,6 +441,12 @@ pub fn apply_patch_full(
                 if strict && !is_assessed(d) {
                     return Err(invalid(&m, "dimension has no score to adjust"));
                 }
+                if strict && (d.manual || !is_whole(d.score)) {
+                    return Err(invalid(
+                        &m,
+                        "the score was set by the founder and stands; it cannot be adjusted",
+                    ));
+                }
                 let floor = if strict { 1.0 } else { 0.0 };
                 d.score = (d.score + delta).clamp(floor, 10.0);
                 d.assessed = Some(true);
@@ -467,7 +476,7 @@ pub fn apply_patch_full(
         }
     }
     r.version = report.version + 1;
-    let (before, after) = (assess(report), assess(&r));
+    let (before, after) = (assess(report)?, assess(&r)?);
     let diff = Diff {
         changed_dims: changed.into_iter().collect(),
         overall_before: before.overall,
