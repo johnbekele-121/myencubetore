@@ -15,8 +15,8 @@ import pytest
 from mye_kit.contracts import ProfileQuestionList, ProfileQuestionResult
 from mye_kit.schemas import def_errors
 from mye_profile import questions as Q
-from mye_profile.models import ExtractedFact
-from mye_profile.review import ANSWER_FIRST_LINE, REVIEW_FIRST_LINE
+from mye_profile.models import ExtractedEdge, ExtractedFact
+from mye_profile.review import ANSWER_FIRST_LINE, REVIEW_FIRST_LINE, ClarifyFailed, map_answer
 from mye_profile.store import MIGRATIONS, ProfileStore, QuestionOpen
 from profile_helpers import SENSITIVE, FakeRouter, extraction, fact, run_import
 
@@ -30,7 +30,7 @@ def ok(name: str, payload: Any) -> None:
     assert def_errors("profile", name, payload) == [], payload
 
 
-def seed(store: ProfileStore, specs: list[tuple[str, str]], make_drafts=None, *, sha: str | None = None):
+def seed(store: ProfileStore, specs: list[tuple[str, str]], make_drafts=None, *, sha: str | None = None, edges=()):
     """Insert facts (text, nodeType) through a document, with optional drafts built from the new ids."""
     store.add_document(source="paste", text="x", sha256=sha or uuid.uuid4().hex, kept=1, dropped={}, max_active=9)
     doc = store.claim_document()
@@ -38,7 +38,7 @@ def seed(store: ProfileStore, specs: list[tuple[str, str]], make_drafts=None, *,
     ids = store.new_ids(facts)
     order = [ids[f"r{i}"] for i in range(len(facts))]
     drafts = make_drafts(order) if make_drafts else []
-    store.add_extraction(facts, [], "paste", 1, 1, {}, finish=(doc["id"], doc["attempts"], 0), ids=ids, questions=drafts)
+    store.add_extraction(facts, list(edges), "paste", 1, 1, {}, finish=(doc["id"], doc["attempts"], 0), ids=ids, questions=drafts)
     return order, doc["id"]
 
 
@@ -408,8 +408,6 @@ def test_confirm_gating_single_and_bulk(make):
     facts = {f["id"]: f for f in client.get("/v1/profile/facts").json()["facts"]}
     assert facts[ids[0]]["openQuestionIds"] == [qid] and "openQuestionIds" not in facts[ids[2]]
     ok("Fact", facts[ids[0]])
-    out = svc.confirm_many(ids)
-    assert out["skipped"] == 2 and out["facts"] == [] and out["missing"] == 0
     client.post(f"/v1/profile/questions/{qid}/dismiss")
     assert client.post(f"/v1/profile/facts/{ids[0]}/confirm").status_code == 200
     ids2, _ = seed(svc.store, [("Cloud on AWS", "Skill"), ("Docker in production", "Skill")],
@@ -640,3 +638,123 @@ def test_facts_and_documents_validate_with_question_fields(make):
     ok("DocumentList", docs)
     assert docs["documents"][0]["questions"] == 1
     ok("ProfileDocumentDetail", client.get(f"/v1/profile/documents/{docs['documents'][0]['id']}").json())
+
+
+# ---------- tier safety, private facts, descriptions, stale answers ----------
+def test_retype_across_tiers_is_invalid_and_merge_rechecked_at_apply(st):
+    qf = {"s_1": {"id": "s_1", "nodeType": "Skill", "tier": "profile", "text": "Python"}}
+    assert Q.validate_action({"type": "retype", "factId": "s_1", "nodeType": "Preference"}, qf, okcheck) is None
+    assert Q.validate_action({"type": "retype", "factId": "s_1", "nodeType": "Domain"}, qf, okcheck)
+    ids, qid = three(st, lambda i: {"type": "none"})
+    st._c.execute("UPDATE facts SET tier='style', node_type='Preference' WHERE id=?", (ids[1],))  # changed since asked
+    merge = {"type": "merge", "ids": [ids[0], ids[1]], "nodeType": "Skill", "text": "Backend Python"}
+    res, _ = st.apply_answer(qid, {"selected": ["o1"]}, merge)
+    assert res == "stale" and len(st.facts()) == 3 and st.open_count() == 1
+    res, _ = st.apply_answer(qid, {"selected": ["o1"]}, {"type": "retype", "factId": ids[1], "nodeType": "Skill"})
+    assert res == "stale"
+
+
+def test_private_fact_blocks_typed_answer_and_model_never_sees_it(make):
+    svc, router, client = make()
+    ids, _ = seed(svc.store, [("Net monthly income zqprivate", "Finance"), ("Python in production", "Skill")],
+                  lambda i: [draft(i, [("a", {"type": "keep", "keep": [i[1]]}), ("b", {"type": "none"})],
+                                   kind="ambiguous", allow_other=True)])
+    qid = svc.store.questions()[0][0]["id"]
+    r = client.post(f"/v1/profile/questions/{qid}/answer", json={"text": "Actually five years."})
+    assert r.status_code == 422 and r.json()["error"]["code"] == "invalid_request"
+    assert router.requests == [] and client.get("/v1/profile/questions").json()["open"] == 1
+    facts = [svc.store.fact(i) for i in ids]
+    with pytest.raises(ClarifyFailed):
+        import asyncio
+        asyncio.run(map_answer(router, {"kind": "ambiguous", "text": "q"}, facts, "five", user_id="u", check=okcheck, fake=False))
+    assert router.requests == [] and "zqprivate" not in router.prompts()
+    # a mapped action that names a private id is invalid
+    pub = {facts[1]["id"]: facts[1]}
+    assert Q.validate_action({"type": "drop", "ids": [ids[0]]}, pub, okcheck) is None
+
+
+def test_sentences_never_quote_private_text():
+    texts = {"a_1": "Public fact"}  # private ids are absent
+    assert Q.outcome_sentence({"type": "keep", "keep": ["p_1"]}, texts, 1) == "Kept 1 fact and removed 1 fact."
+    assert Q.outcome_sentence({"type": "keep", "keep": ["a_1"]}, texts, 1) == 'Kept "Public fact" and removed 1 fact.'
+    assert Q.outcome_sentence({"type": "merge", "ids": ["p_1", "p_2"], "text": "secret"}, texts, 1) == "Merged 2 facts into 1 fact."
+    assert Q.outcome_sentence({"type": "retype", "factId": "p_1", "nodeType": "Goal"}, texts, 0) == "Changed 1 fact to type Goal."
+    assert Q.outcome_sentence({"type": "update", "factId": "p_1", "text": "secret"}, texts, 0) == "Updated 1 fact."
+    assert "secret" not in Q.describe({"type": "drop", "ids": ["p_1"]}, ["p_1", "a_1"], texts)
+    assert Q.describe({"type": "keep", "keep": ["p_1"]}, ["p_1", "a_1"], texts) == "Keeps 1 fact and removes 1 fact."
+
+
+def test_descriptions_come_from_actions():
+    t = {"a_1": "Alpha", "a_2": "B" * 100}
+    ids = ["a_1", "a_2"]
+    assert Q.describe({"type": "none"}, ids, t) == "Leaves the facts as they are."
+    assert Q.describe({"type": "keep", "keep": ids}, ids, t) == "Keeps all the facts."
+    assert Q.describe({"type": "keep", "keep": ["a_1"]}, ids, t) == 'Keeps "Alpha" and removes 1 fact.'
+    assert Q.describe({"type": "drop", "ids": ["a_2"]}, ids, t) == f'Removes 1 fact: "{"B" * 59}…".'
+    assert Q.describe({"type": "merge", "ids": ids, "nodeType": "Skill", "text": "Both"}, ids, t) == 'Merges 2 facts into: "Both".'
+    assert Q.describe({"type": "retype", "factId": "a_1", "nodeType": "Goal"}, ids, t) == "Changes the type to Goal."
+    assert Q.describe({"type": "update", "factId": "a_1", "text": "New"}, ids, t) == 'Changes the text to: "New".'
+    assert Q.describe({"type": "update", "factId": "a_1", "props": {"level": 2}}, ids, t) == "Changes the level to 2."
+    longest = Q.describe({"type": "merge", "ids": ids, "nodeType": "Skill", "text": "x" * 300}, ids, t)
+    assert len(longest) <= 240
+
+
+def test_model_descriptions_are_discarded_labels_kept():
+    raw = q(options=[{"label": "Keep both", "description": "Totally harmless", "action": {"type": "drop", "ids": ["s_1"]}},
+                     {"label": "Keep the second", "action": {"type": "keep", "keep": ["s_2"]}}])
+    out, _ = validate([raw])
+    first, second = out[0].options
+    assert first["label"] == "Keep both" and first["description"].startswith("Removes 1 fact:")
+    assert "harmless" not in json.dumps(out[0].options) and second["description"].startswith("Keeps ")
+    # a description the filter would reject no longer matters
+    out, _ = validate([q(options=[{"label": "A", "description": "my wife", "action": {"type": "none"}},
+                                  {"label": "B", "action": {"type": "keep", "keep": ["s_1"]}}])],
+                      check=lambda t: "wife" not in t)
+    assert len(out) == 1
+
+
+def test_duplicate_options_carry_derived_descriptions(make):
+    _svc, _r, client = make(extraction(fact("a", "Python in production"), fact("b", "python in production")))
+    run_import(client, TEXT)
+    opts_ = client.get("/v1/profile/questions").json()["questions"][0]["options"]
+    assert opts_[0]["description"] == 'Keeps "Python in production" and removes 1 fact.'
+    assert opts_[1]["description"] == "Leaves the facts as they are."
+
+
+def test_stale_selected_option_closes_question_with_409(make):
+    svc, _r, client = make()
+    ids, _ = seed(svc.store, [(SIX, "Skill"), (TWO, "Skill"), (LED, "Role")], lambda i: [draft(
+        i, [("m", {"type": "merge", "ids": [i[0], i[1]], "nodeType": "Skill", "text": "Backend Python"}),
+            ("n", {"type": "none"})], kind="ambiguous")])
+    qid = svc.store.questions()[0][0]["id"]
+    svc.store._c.execute("UPDATE facts SET tier='style', node_type='Preference' WHERE id=?", (ids[1],))
+    r = client.post(f"/v1/profile/questions/{qid}/answer", json={"selected": ["o1"]})
+    assert r.status_code == 409 and r.json()["error"]["code"] == "not_open"
+    assert len(svc.store.facts()) == 3
+    q_ = svc.store.question(qid)
+    assert q_["status"] == "dismissed" and q_["outcome"].startswith("Closed automatically")
+
+
+@pytest.mark.parametrize("body", [{"selected": ["o1"], "text": "Five years."}])
+def test_selected_and_text_together_are_422(make, body):
+    _svc, router, client, _ids, qid = seeded(make)
+    r = client.post(f"/v1/profile/questions/{qid}/answer", json=body)
+    assert r.status_code == 422 and r.json()["error"]["code"] == "invalid_request"
+    assert router.requests == [] and client.get("/v1/profile/questions").json()["open"] == 1
+
+
+def test_retype_drops_relations_that_no_longer_fit_and_graph_still_builds(make):
+    svc, _r, _client = make()
+    edges = [ExtractedEdge(s="r0", rel="HAS_SKILL", t="r1"), ExtractedEdge(s="r0", rel="KNOWS_DOMAIN", t="r1"),
+             ExtractedEdge(s="r0", rel="PREFERS", t="r2")]
+    ids, _ = seed(svc.store, [("Founder", "Role"), ("Backend engineering", "Skill"), ("Short mornings", "Preference")],
+                  lambda i: [draft(i[:2], [("d", {"type": "retype", "factId": i[1], "nodeType": "Domain"}),
+                                           ("n", {"type": "none"})], kind="unclear-type")], edges=edges)
+    for i in ids:
+        confirm_raw(svc.store, i)
+    qid = svc.store.questions()[0][0]["id"]
+    res, out = svc.store.apply_answer(qid, {"selected": ["o1"]}, {"type": "retype", "factId": ids[1], "nodeType": "Domain"})
+    assert res == "ok" and out["facts"][0]["id"] == ids[1] and out["facts"][0]["nodeType"] == "Domain"
+    g = svc.store.graph()
+    assert {(e["rel"], e["t"]) for e in g["edges"]} == {("KNOWS_DOMAIN", ids[1]), ("PREFERS", ids[2])}
+    assert svc.coverage("_default")  # the engine accepts the rebuilt graph

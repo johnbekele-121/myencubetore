@@ -31,6 +31,14 @@ KINDS = ("conflict", "duplicate", "ambiguous", "unclear-type", "missing-detail")
 NODE_TYPES: tuple[str, ...] = NodeType.__args__  # type: ignore[attr-defined]
 QUOTE = 80
 
+# Which fact types a relation may point at; when a fact is retyped, relations to it that no longer fit are removed.
+REL_TARGETS: dict[str, frozenset[str]] = {
+    "HAS_SKILL": frozenset({"Skill"}), "WORKED_AT": frozenset({"Org"}), "WORKED_IN": frozenset({"Domain"}),
+    "BUILT": frozenset({"Asset", "Idea"}), "KNOWS_DOMAIN": frozenset({"Domain"}), "HAS_ASSET": frozenset({"Asset"}),
+    "TARGETS": frozenset({"Goal", "Idea", "Domain"}), "CONSTRAINED_BY": frozenset({"Constraint"}),
+    "PREFERS": frozenset({"Preference"}), "STUDIED_AT": frozenset({"Education", "Org"}),
+}
+
 FactIdStr = Annotated[str, Field(pattern=r"^[a-z0-9_]{2,48}$")]
 Text = Annotated[str, Field(min_length=2, max_length=MAX_FACT_TEXT)]
 
@@ -204,7 +212,8 @@ def validate_action(
         return a.model_dump(exclude_none=True)
     if isinstance(a, Retype):
         f = qfacts.get(a.factId)
-        if f is None or f["tier"] == "private" or a.nodeType == "Finance" or a.nodeType == f["nodeType"]:
+        if (f is None or f["tier"] == "private" or a.nodeType == "Finance" or a.nodeType == f["nodeType"]
+                or tier_for(a.nodeType) != f["tier"]):  # a type change never moves a fact between tiers
             return None
         return a.model_dump(exclude_none=True)
     if isinstance(a, Update):
@@ -274,16 +283,11 @@ def validate_review(
         options: list[dict[str, Any]] = []
         for o in q.options:
             action = validate_action(o.action, qfacts, check)
-            if (
-                action is None
-                or not check(o.label)
-                or (o.description is not None and not check(o.description))
-            ):
+            if action is None or not check(o.label):
                 continue
-            opt: dict[str, Any] = {"value": f"o{len(options) + 1}", "label": o.label, "action": action}
-            if o.description:
-                opt["description"] = o.description
-            options.append(opt)
+            # the description comes from the action, never from the model: a label cannot misstate what happens
+            options.append({"value": f"o{len(options) + 1}", "label": o.label,
+                            "description": describe(action, ids, texts_of(qfacts)), "action": action})
         if len(options) < 2 and not q.allowOther:
             st.drop("few_options")
             continue
@@ -329,10 +333,12 @@ def duplicate_drafts(
                     {
                         "value": "o1",
                         "label": "Same thing: keep one",
-                        "description": "Keeps the earlier fact and removes the repeat.",
+                        "description": describe({"type": "keep", "keep": [g["id"]]}, [g["id"], f["id"]],
+                                                texts_of({g["id"]: g, f["id"]: f})),
                         "action": {"type": "keep", "keep": [g["id"]]},
                     },
-                    {"value": "o2", "label": "Different: keep both", "action": {"type": "none"}},
+                    {"value": "o2", "label": "Different: keep both", "description": describe({"type": "none"}, [], {}),
+                     "action": {"type": "none"}},
                 ],
                 False,
                 "The same wording was found twice.",
@@ -411,26 +417,71 @@ def fake_answer(payload: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-# ---------- outcome sentences ----------
+# ---------- sentences derived from actions ----------
 def _n(count: int) -> str:
     return f"{count} fact" + ("" if count == 1 else "s")
 
 
+def texts_of(facts: dict[str, dict[str, Any]]) -> dict[str, str]:
+    """Quotable text by fact id. Private-tier facts are left out, so no sentence ever quotes them."""
+    return {i: f["text"] for i, f in facts.items() if f["tier"] != "private"}
+
+
 def outcome_sentence(action: dict[str, Any], texts: dict[str, str], removed: int) -> str:
+    """What changed, in one sentence. An id missing from `texts` is private: it is counted, never quoted."""
     t = action["type"]
     if t == "keep":
         kept = action["keep"]
-        what = f'"{quote(texts[kept[0]])}"' if len(kept) == 1 else _n(len(kept))
+        what = f'"{quote(texts[kept[0]])}"' if len(kept) == 1 and kept[0] in texts else _n(len(kept))
         return f"Kept {what} and removed {_n(removed)}." if removed else f"Kept {what}; nothing was removed."
     if t == "drop":
         return f"Removed {_n(removed)}."
     if t == "merge":
+        if action["ids"][0] not in texts:
+            return f"Merged {_n(len(action['ids']))} into 1 fact."
         return f'Merged {_n(len(action["ids"]))} into "{quote(action["text"])}".'
     if t == "retype":
-        return f'Changed "{quote(texts[action["factId"]])}" to type {action["nodeType"]}.'
+        what = f'"{quote(texts[action["factId"]])}"' if action["factId"] in texts else "1 fact"
+        return f"Changed {what} to type {action['nodeType']}."
     if t == "update":
+        if action["factId"] not in texts:
+            return "Updated 1 fact."
         return f'Updated "{quote(action.get("text") or texts[action["factId"]])}".'
     return "Left the facts as they are."
+
+
+def describe(action: dict[str, Any], qids: list[str], texts: dict[str, str]) -> str:
+    """The option description, from the stored action (deterministic). `qids`: the question's facts."""
+    t = action["type"]
+    if t == "keep":
+        kept = action["keep"]
+        gone = [i for i in qids if i not in kept]
+        if not gone:
+            return "Keeps all the facts."
+        if len(kept) == 1 and kept[0] in texts:
+            return f'Keeps "{quote(texts[kept[0]], 60)}" and removes {_n(len(gone))}.'
+        return f"Keeps {_n(len(kept))} and removes {_n(len(gone))}."
+    if t == "drop":
+        ids = action["ids"]
+        if len(ids) == 1 and ids[0] in texts:
+            return f'Removes 1 fact: "{quote(texts[ids[0]], 60)}".'
+        return f"Removes {_n(len(ids))}."
+    if t == "merge":
+        if action["ids"][0] not in texts:
+            return f"Merges {_n(len(action['ids']))} into one."
+        return f'Merges {_n(len(action["ids"]))} into: "{quote(action["text"], 60)}".'
+    if t == "retype":
+        return f"Changes the type to {action['nodeType']}."
+    if t == "update":
+        if action["factId"] not in texts:
+            return "Changes the details of 1 fact."
+        if action.get("text"):
+            return f'Changes the text to: "{quote(action["text"], 60)}".'
+        p = action.get("props") or {}
+        bits = ([f"the level to {p['level']:g}"] if "level" in p else []) + (
+            [f"the blocking flag to {'yes' if p['blocking'] else 'no'}"] if "blocking" in p else [])
+        return "Changes " + " and ".join(bits) + "."
+    return "Leaves the facts as they are."
 
 
 DISMISSED = "Dismissed; the facts were left as they are."

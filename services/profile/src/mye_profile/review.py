@@ -182,6 +182,8 @@ async def map_answer(
     fake: bool,
 ) -> dict[str, Any]:
     """One action for a free-text answer (already filtered). Raises ClarifyFailed on any failure."""
+    if any(f["tier"] == "private" for f in facts):  # private facts never reach a model
+        raise ClarifyFailed("private facts cannot be mapped")
     qfacts = {f["id"]: f for f in facts}
     payload = {
         "question": {"kind": question["kind"], "text": question["text"]},
