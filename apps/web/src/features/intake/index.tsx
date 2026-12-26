@@ -14,7 +14,7 @@ import { keys, onIntakeChanged, onRunStarted } from "../../state/invalidate";
 import { trackRun } from "../../state/runWatcher";
 import { useDraft } from "../../state/useDraft";
 import { useQuery } from "../../state/useQuery";
-import { BriefSummary } from "./BriefSummary";
+import { BriefSummary, ReadyConfirm } from "./BriefSummary";
 import { IntakeQuestion } from "./IntakeQuestion";
 import {
   answeredOf,
@@ -289,18 +289,6 @@ function Brief({ ideaId }: { ideaId: string }) {
       <PageHeader
         title="Idea brief"
         description="A few questions so the assessment starts from the right facts. Skip what you cannot answer yet."
-        actions={
-          state && state.exchanges.length > 0 && !hardLimit ? (
-            <Button
-              variant="ghost"
-              disabled={busy}
-              onClick={() => setConfirmRestart(true)}
-              {...anchorProps("btn", "intake-restart")}
-            >
-              Start over
-            </Button>
-          ) : undefined
-        }
       />
       <div className="sr-only" role="status" aria-live="polite">
         {announce}
@@ -313,7 +301,10 @@ function Brief({ ideaId }: { ideaId: string }) {
       ) : !state && problem ? (
         <ErrorState title={problem.title} message={problem.message} onRetry={problem.retry} />
       ) : state ? (
-        <div className="ib-layout">
+        <div className="ib-layout" data-ready={ready && idea.data ? "true" : undefined}>
+          {ready && idea.data ? (
+            <ReadyConfirm hasReport={hasReport} starting={starting} onStart={() => void startRun()} onRerun={() => void rerunAsCopy()} />
+          ) : null}
           <div className="ib-convo">
             <div className="ib-msg" data-from="you">
               <p className="ib-msg-who">Your idea</p>
@@ -405,12 +396,6 @@ function Brief({ ideaId }: { ideaId: string }) {
               </div>
             ) : null}
 
-            {ready && !busy ? (
-              <p className="ib-ready">
-                The brief is ready. Check the summary, change anything you need, then start due diligence.
-              </p>
-            ) : null}
-
             {(pending.length > 0 || editing) && !busy ? (
               <div className="ib-actions">
                 <Button
@@ -436,6 +421,19 @@ function Brief({ ideaId }: { ideaId: string }) {
                 ) : null}
               </div>
             ) : null}
+            {state.exchanges.length > 0 && !hardLimit ? (
+              <div className="ib-foot">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  disabled={busy}
+                  onClick={() => setConfirmRestart(true)}
+                  {...anchorProps("btn", "intake-restart")}
+                >
+                  Start over
+                </Button>
+              </div>
+            ) : null}
           </div>
 
           <BriefSummary
@@ -446,17 +444,6 @@ function Brief({ ideaId }: { ideaId: string }) {
             busy={busy || savingScenario}
             onMarket={(market) => void saveScenario({ ...state.scenario, market })}
             onFunding={(funding) => void saveScenario({ ...state.scenario, funding })}
-            {...(ready && idea.data
-              ? {
-                  confirm: {
-                    ideaId,
-                    hasReport,
-                    starting,
-                    onStart: () => void startRun(),
-                    onRerun: () => void rerunAsCopy(),
-                  },
-                }
-              : {})}
           />
         </div>
       ) : null}

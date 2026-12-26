@@ -15,8 +15,6 @@ export interface BriefSummaryProps {
   onMarket: (code: string) => void;
   onFunding: (f: (typeof FUNDING)[number]) => void;
   busy?: boolean;
-  /** Ready: this card is the confirmation step. */
-  confirm?: { ideaId: string; hasReport: boolean; starting: boolean; onStart: () => void; onRerun: () => void };
 }
 
 function Value({ v }: { v: string | undefined }) {
@@ -26,23 +24,9 @@ function Value({ v }: { v: string | undefined }) {
 }
 
 /** The brief so far: read-only fields, editable market and funding, progress, and (when ready) the start step. */
-export function BriefSummary({ brief, scenario, filled, asked, onMarket, onFunding, busy = false, confirm }: BriefSummaryProps) {
+export function BriefSummary({ brief, scenario, filled, asked, onMarket, onFunding, busy = false }: BriefSummaryProps) {
   return (
     <Card as="section" aria-label="Brief summary" title="Brief" className="ib-summary">
-      {confirm ? (
-        <div className="ib-confirm">
-          <p className="ib-confirm-text">{confirm.hasReport ? "This idea already has a report. Re-running starts a new idea with the same brief, so the first report stays as it is." : "The brief is ready. Check the brief below, then start due diligence."}</p>
-          {confirm.hasReport ? (
-            <Button variant="primary" loading={confirm.starting} onClick={confirm.onRerun} {...anchorProps("btn", "rerun-copy")}>
-              Re-run as a new idea
-            </Button>
-          ) : (
-            <Button variant="primary" loading={confirm.starting} onClick={confirm.onStart} {...anchorProps("btn", "start-run")}>
-              Start due diligence
-            </Button>
-          )}
-        </div>
-      ) : null}
       <div className="ib-progress">
         <p className="ib-progress-text">
           {filled} of {TOTAL_ITEMS} brief items filled
@@ -118,5 +102,30 @@ export function BriefSummary({ brief, scenario, filled, asked, onMarket, onFundi
         </div>
       ) : null}
     </Card>
+  );
+}
+
+export interface ReadyConfirmProps {
+  hasReport: boolean;
+  starting: boolean;
+  onStart: () => void;
+  onRerun: () => void;
+}
+
+/** The confirmation step once the brief is ready. Rendered first in the layout so it is the top of the page on a phone. */
+export function ReadyConfirm({ hasReport, starting, onStart, onRerun }: ReadyConfirmProps) {
+  return (
+    <section className="ib-confirm" aria-label="Start due diligence">
+      <p className="ib-confirm-text">{hasReport ? "This idea already has a report. Re-running starts a new idea with the same brief, so the first report stays as it is." : "The brief is ready. Check the summary, change anything you need, then start due diligence."}</p>
+      {hasReport ? (
+        <Button variant="primary" loading={starting} onClick={onRerun} {...anchorProps("btn", "rerun-copy")}>
+          Re-run as a new idea
+        </Button>
+      ) : (
+        <Button variant="primary" loading={starting} onClick={onStart} {...anchorProps("btn", "start-run")}>
+          Start due diligence
+        </Button>
+      )}
+    </section>
   );
 }

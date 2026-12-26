@@ -267,6 +267,23 @@ describe("Brief page: starting and answering", () => {
     expect(screen.getByLabelText("Country")).toBe(anchor("intake:q1:country"));
   });
 
+  it("shows an optional free-text question with only the unknown choice as a field first, choice below", async () => {
+    const user = userEvent.setup();
+    const q = makeQuestion({ id: "q7", field: "traction", text: "Any traction yet?", options: [{ value: "unknown", label: "I don't know yet" }], allowOther: true });
+    const f = boot({ [`GET ${INTAKE}`]: () => makeIntake({ exchanges: [makeExchange(q)] }), [`POST ${INTAKE}`]: () => makeIntake({ status: "ready", exchanges: [], missing: [] }) });
+    await screen.findByText("Any traction yet?");
+    const input = screen.getByLabelText("Your answer");
+    expect(input).toBe(anchor("intake:q7:other"));
+    expect(input.compareDocumentPosition(anchor("intake:q7:unknown")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    await user.type(input, "Two pilot users");
+    await user.click(anchor("intake:q7:unknown"));
+    expect(input).toHaveValue("");
+    await user.type(input, "Ten");
+    expect(anchor("intake:q7:unknown")).not.toBeChecked();
+    await user.click(anchor("btn:intake-next"));
+    await waitFor(() => expect(posts(f)).toEqual([{ answers: [{ questionId: "q7", text: "Ten" }] }]));
+  });
+
   it("records the unknown option", async () => {
     const user = userEvent.setup();
     const q = makeQuestion({
@@ -571,6 +588,10 @@ describe("Brief page: ready", () => {
     expect(within(summary).getAllByText("Not answered yet").length).toBeGreaterThan(0);
     expect(screen.queryByText(/Question \d+ of up to/)).toBeNull();
     expect(anchor("btn:rerun-copy")).toBeNull();
+    expect(document.querySelectorAll('[data-anchor="btn:start-run"]')).toHaveLength(1);
+    // the confirmation comes before the transcript in the DOM, so it is first on a phone
+    const confirm = screen.getByRole("region", { name: "Start due diligence" });
+    expect(confirm.compareDocumentPosition(screen.getByText(BRIEF_RAW)) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     await user.click(anchor("btn:start-run"));
     await waitFor(() =>
       expect(screen.getByTestId("where")).toHaveTextContent(`/ideas/${ID}/desk?run=${FIXTURE_RUN_ID}`),
