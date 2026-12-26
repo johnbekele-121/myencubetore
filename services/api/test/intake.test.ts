@@ -246,6 +246,45 @@ describe.each(repos)("guided intake routes (%s)", (_n, mkRepo) => {
     expect(((await res.json()) as IntakeState).scenario).toMatchObject({ market: "US", funding: "bootstrapped" });
   });
 
+  it("stores and returns the hard-limit reply (unclear, no questions) with its note", async () => {
+    const note = "That is a lot of questions; please start over with a clearer idea.";
+    const s = stub(ask(["q1"]), { status: "unclear", questions: [], brief: {}, scenario: {}, missing: ["problem"], note });
+    const t = await make(s);
+    await t.send("POST", "/ideas/cargobike/intake", {});
+    const res = await t.send("POST", "/ideas/cargobike/intake", { answers: [{ questionId: "q1", selected: ["US"] }] });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ status: "unclear", note, asked: 1 });
+    expect(await t.state()).toMatchObject({ status: "unclear", note });
+    await t.send("POST", "/ideas/cargobike/intake", {});
+    expect(s.calls).toHaveLength(2); // not dirty: resume does not call the model
+  });
+
+  it("a scenario patch rewrites the latest answered exchange of that field; the next turn carries the new value", async () => {
+    const s = stub(ask(["q1", "q2"]), ask(["q3"]), ask(["q3"]));
+    const t = await make(s);
+    await t.send("POST", "/ideas/cargobike/intake", {});
+    await t.send("POST", "/ideas/cargobike/intake", { answers: [{ questionId: "q1", selected: ["US"] }, { questionId: "q2", selected: ["vc"] }] });
+    await t.send("PATCH", "/ideas/cargobike", { scenario: { market: "DE", funding: "grant" } });
+    const st = await t.state();
+    expect(st.exchanges.filter((e) => e.answer).map((e) => e.answer)).toEqual([{ questionId: "q1", selected: ["DE"] }, { questionId: "q2", selected: ["grant"] }]);
+    await t.send("POST", "/ideas/cargobike/intake", { answers: [{ questionId: "q3", text: "Rent is high" }] });
+    expect(s.calls[2]!.exchanges.slice(0, 2).map((e) => e.answer)).toEqual([{ questionId: "q1", selected: ["DE"] }, { questionId: "q2", selected: ["grant"] }]);
+    expect(s.calls[2]!.scenario).toMatchObject({ market: "DE", funding: "grant" });
+  });
+
+  it("409 for a scenario patch while an intake turn is running", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const t = await make({ turn: async () => (await gate, ask(["q1"])) });
+    const first = t.send("POST", "/ideas/cargobike/intake", {});
+    await new Promise((r) => setTimeout(r, 10));
+    expect((await t.send("PATCH", "/ideas/cargobike", { scenario: { market: "DE" } })).status).toBe(409);
+    expect((await t.send("PATCH", "/ideas/cargobike", { title: "Cargo bikes" })).status).toBe(200);
+    release();
+    await first;
+    expect((await t.send("PATCH", "/ideas/cargobike", { scenario: { market: "DE" } })).status).toBe(200);
+  });
+
   describe("PATCH /ideas/:id with a scenario", () => {
     it("merges values, drops pending market/funding questions that are now set and marks the intake dirty", async () => {
       const s = stub(ask(["q1", "q2"]), ask(["q3"], { scenario: { market: "DE" } }));
@@ -456,5 +495,74 @@ describe("httpIdeaIntake", () => {
     const fetchFn = (async (_u: string, init: RequestInit) => ((auth = new Headers(init.headers).get("authorization")), new Response(JSON.stringify(ready()), { status: 200 }))) as unknown as typeof fetch;
     await httpIdeaIntake({ agentsUrl: "http://127.0.0.1:4600", internalToken: undefined, fetch: fetchFn }).turn(REQ);
     expect(auth).toBeNull();
+  });
+});
+
+describe("edit on a ready idea", () => {
+  const H = { host: "127.0.0.1:4500", "content-type": "application/json" };
+  afterEach(() => vi.restoreAllMocks());
+
+  it("a failed turn leaves status ask and dirty; runs are refused until a turn completes", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const repo = new SqliteRepo(":memory:");
+    const s = stub(new IdeaIntakeError(503, "no model provider available"), ready());
+    const fetchFn = (async () => new Response(JSON.stringify({ runId: "run-1" }), { status: 202, headers: JSON_H })) as unknown as typeof fetch;
+    const { app, relay } = createServer({ repo, engine: fakeEngine, internalToken: TOKEN, fetch: fetchFn, port: 4500, webDist: "/nonexistent-dir-xyz", api: { intake: s } });
+    try {
+      const send = (method: string, path: string, body?: unknown) => app.request(path, { method, headers: H, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+      await repo.createIdea(
+        { id: "ready-idea", userId: "local", raw: READY_RAW, stage: "dd", currentVersion: 0, createdAt: "2026-12-22T00:00:00.000Z", intakeStatus: "ready", brief: READY_BRIEF, scenario: READY_SCENARIO },
+        { exchanges: [{ question: q("q3"), answer: { questionId: "q3", text: "old answer" } }] },
+      );
+      expect((await send("POST", "/v1/runs", { ideaId: "ready-idea" })).status).toBe(202);
+      const edit = await send("POST", "/v1/ideas/ready-idea/intake", { answers: [{ questionId: "q3", text: "new answer" }] });
+      expect(edit.status).toBe(503);
+      expect((await repo.getIdea("local", "ready-idea"))?.intakeStatus).toBe("ask");
+      expect((await repo.getIntake("local", "ready-idea"))?.dirty).toBe(true);
+      const blocked = await send("POST", "/v1/runs", { ideaId: "ready-idea" });
+      expect(blocked.status).toBe(409);
+      expect(await blocked.json()).toMatchObject({ error: "brief_incomplete" });
+      const again = await send("POST", "/v1/ideas/ready-idea/intake", {});
+      expect(((await again.json()) as IntakeState).status).toBe("ready");
+      expect((await send("POST", "/v1/runs", { ideaId: "ready-idea" })).status).toBe(202);
+    } finally {
+      relay.close();
+      repo.close();
+    }
+  });
+
+  it("a dirty record blocks a run even when the status is still ready", async () => {
+    const repo = new SqliteRepo(":memory:");
+    const { app, relay } = createServer({ repo, engine: fakeEngine, internalToken: TOKEN, port: 4500, webDist: "/nonexistent-dir-xyz" });
+    try {
+      await seedReadyIdea(repo, "ready-idea");
+      await repo.saveIntake("local", "ready-idea", { status: "ready", brief: READY_BRIEF, scenario: READY_SCENARIO, record: { exchanges: [], dirty: true } });
+      expect((await app.request("/v1/runs", { method: "POST", headers: H, body: JSON.stringify({ ideaId: "ready-idea" }) })).status).toBe(409);
+    } finally {
+      relay.close();
+      repo.close();
+    }
+  });
+});
+
+describe("corrupt intake columns", () => {
+  it("are treated as absent, logging only the column name", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const repo = new SqliteRepo(":memory:");
+    await seedReadyIdea(repo, "broken-idea");
+    repo.db.prepare("UPDATE ideas SET brief_json = ?, scenario_json = ?, intake_json = ?").run("{not json SECRET-TEXT", "[oops", "nope");
+    const idea = await repo.getIdea("local", "broken-idea");
+    expect(idea).toMatchObject({ id: "broken-idea", intakeStatus: "ready" });
+    expect(idea).not.toHaveProperty("brief");
+    expect(idea).not.toHaveProperty("scenario");
+    expect(await repo.listIdeas("local")).toHaveLength(1);
+    expect(await repo.getIntake("local", "broken-idea")).toBeNull();
+    expect((await repo.updateIdea("local", "broken-idea", { scenario: { market: "DE" } }))?.scenario).toEqual({ market: "DE" });
+    const logged = JSON.stringify(warn.mock.calls);
+    expect(logged).toContain("brief_json");
+    expect(logged).toContain("intake_json");
+    expect(logged).not.toContain("SECRET-TEXT");
+    repo.close();
+    warn.mockRestore();
   });
 });

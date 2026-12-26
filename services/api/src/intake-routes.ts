@@ -21,6 +21,8 @@ export interface IntakeCtx {
   readOptionalBody: (c: { req: { text: () => Promise<string> } }) => Promise<unknown>;
   fail: (status: 400 | 403 | 409 | 422 | 502, message: string, violations?: string[]) => never;
   error: (status: number, message: string) => Response;
+  /** Idea ids with a model turn in flight (shared with the scenario patch). */
+  running: Set<string>;
 }
 
 const answered = (r: IntakeRecord): IntakeExchange[] => r.exchanges.filter((e) => e.answer !== undefined);
@@ -64,8 +66,7 @@ export function stateOf(idea: Idea, rec: (IntakeRecord & { missing?: IntakeField
 type Rec = IntakeRecord & { missing?: IntakeField[] };
 
 export function registerIntakeRoutes(app: Hono<IntakeEnv, any, any>, ctx: IntakeCtx): void {
-  const { repo, fail } = ctx;
-  const running = new Set<string>(); // idea ids with a model turn in flight
+  const { repo, fail, running } = ctx;
 
   app.get("/ideas/:id/intake", async (c) => {
     const idea = await ctx.ideaOr404(c.get("userId"), c.req.param("id"));
@@ -116,6 +117,8 @@ export function registerIntakeRoutes(app: Hono<IntakeEnv, any, any>, ctx: Intake
         if (v) scenario = { market: v.report.scenario.market, funding: v.report.scenario.funding };
       }
       rec = { ...rec, dirty: true };
+      // Edited answers invalidate a ready brief until the turn completes: a failed turn must not leave it startable.
+      if (answersIn.length > 0) status = "ask";
       await repo.saveIntake(userId, idea.id, { status, brief, scenario, record: rec });
 
       let res;
@@ -129,7 +132,8 @@ export function registerIntakeRoutes(app: Hono<IntakeEnv, any, any>, ctx: Intake
       const done = answered(rec);
       const ids = new Set(done.map((e) => e.question.id));
       const next = res.status === "ready" ? [] : res.questions;
-      if ((res.status !== "ready" && next.length === 0) || next.some((q) => ids.has(q.id))) {
+      // `unclear` without questions is the hard limit: the note tells the founder to start over.
+      if ((res.status === "ask" && next.length === 0) || next.some((q) => ids.has(q.id))) {
         console.warn(JSON.stringify({ level: "warn", msg: "idea intake failed", status: 502, reason: "bad question set" }));
         return ctx.error(502, "idea intake failed");
       }
@@ -145,13 +149,24 @@ export function registerIntakeRoutes(app: Hono<IntakeEnv, any, any>, ctx: Intake
 }
 
 /** After a scenario patch: drops pending market/funding questions that are now answered; a non-ready intake left without a question is marked dirty. */
-export async function reconcileIntake(repo: Repo, idea: Idea): Promise<void> {
+export async function reconcileIntake(repo: Repo, idea: Idea, patched: PartialScenario = {}): Promise<void> {
   const rec = (await repo.getIntake(idea.userId, idea.id)) as Rec | null;
   if (!rec) return;
   const set = (f: string) => (f === "market" ? idea.scenario?.market : f === "funding" ? idea.scenario?.funding : undefined) !== undefined;
+  // The latest answered exchange of a patched field must agree with the patch, or the next turn would re-apply the old answer.
+  let rewrote = false;
+  for (const f of ["market", "funding"] as const) {
+    const value = patched[f];
+    if (value === undefined) continue;
+    const ex = [...rec.exchanges].reverse().find((e) => e.answer !== undefined && e.question.field === f);
+    if (ex) {
+      ex.answer = { questionId: ex.question.id, selected: [value] };
+      rewrote = true;
+    }
+  }
   const keep = rec.exchanges.filter((e) => e.answer !== undefined || !(e.question.field === "market" || e.question.field === "funding") || !set(e.question.field));
-  if (keep.length === rec.exchanges.length) return;
+  if (keep.length === rec.exchanges.length && !rewrote) return;
   const next: Rec = { ...rec, exchanges: keep };
-  if (idea.intakeStatus !== "ready" && pendingOnly(next).length === 0) next.dirty = true;
+  if (keep.length !== rec.exchanges.length && idea.intakeStatus !== "ready" && pendingOnly(next).length === 0) next.dirty = true;
   await repo.saveIntake(idea.userId, idea.id, { status: idea.intakeStatus ?? null, brief: idea.brief ?? null, scenario: idea.scenario ?? null, record: next });
 }

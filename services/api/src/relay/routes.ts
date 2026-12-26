@@ -144,7 +144,9 @@ export function relayRoutes(deps: RelayRoutesDeps) {
       ...(["problem", "customer", "payer"] as const).filter((k) => !idea.brief?.[k]),
       ...(["market", "funding"] as const).filter((k) => !idea.scenario?.[k]),
     ];
-    if (idea.intakeStatus !== "ready" || missing.length) {
+    // An edit whose model turn has not completed leaves the stored brief stale.
+    const dirty = (await deps.repo.getIntake(userId, idea.id))?.dirty === true;
+    if (idea.intakeStatus !== "ready" || dirty || missing.length) {
       return new Response(JSON.stringify({ error: "brief_incomplete", missing }), { status: 409, headers: { "content-type": "application/json" } });
     }
     const start: RunStartRequest = {

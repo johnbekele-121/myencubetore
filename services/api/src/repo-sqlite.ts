@@ -27,13 +27,28 @@ export interface StoredEvent {
 interface IdeaRow { user_id: string; id: string; raw: string; stage: Stage; current_version: number; created_at: string; title?: string | null; summary?: string | null;
   intake_status?: string | null; brief_json?: string | null; scenario_json?: string | null; intake_json?: string | null }
 
-const toIdea = (r: IdeaRow): Idea => ({ id: r.id, userId: r.user_id, raw: r.raw, stage: r.stage, currentVersion: r.current_version, createdAt: r.created_at,
+/** A corrupt JSON column is treated as absent; only the column name is logged. */
+function parseCol<T>(text: string | null | undefined, column: string): T | undefined {
+  if (!text) return undefined;
+  try {
+    return JSON.parse(text) as T;
+  } catch {
+    console.warn(JSON.stringify({ level: "warn", msg: "unparsable idea column ignored", column }));
+    return undefined;
+  }
+}
+
+const toIdea = (r: IdeaRow): Idea => {
+  const brief = parseCol<IdeaBrief>(r.brief_json, "brief_json");
+  const scenario = parseCol<PartialScenario>(r.scenario_json, "scenario_json");
+  return { id: r.id, userId: r.user_id, raw: r.raw, stage: r.stage, currentVersion: r.current_version, createdAt: r.created_at,
   ...(r.title ? { title: r.title } : {}),
   ...(r.summary ? { summary: r.summary } : {}),
   ...(r.intake_status ? { intakeStatus: r.intake_status as NonNullable<Idea["intakeStatus"]> } : {}),
-  ...(r.brief_json ? { brief: JSON.parse(r.brief_json) as IdeaBrief } : {}),
-  ...(r.scenario_json ? { scenario: JSON.parse(r.scenario_json) as PartialScenario } : {}),
-});
+  ...(brief ? { brief } : {}),
+  ...(scenario ? { scenario } : {}),
+  };
+};
 const json = (v: unknown): string | null => (v === undefined || v === null ? null : JSON.stringify(v));
 
 export class SqliteRepo implements Repo {
@@ -87,7 +102,7 @@ export class SqliteRepo implements Repo {
       if (fields.scenario !== undefined) {
         const r = this.q("SELECT scenario_json FROM ideas WHERE user_id = ? AND id = ?").get(userId, ideaId) as { scenario_json: string | null } | undefined;
         if (r) {
-          const merged = { ...(r.scenario_json ? (JSON.parse(r.scenario_json) as PartialScenario) : {}), ...fields.scenario };
+          const merged = { ...parseCol<PartialScenario>(r.scenario_json, "scenario_json"), ...fields.scenario };
           this.q("UPDATE ideas SET scenario_json = ? WHERE user_id = ? AND id = ?").run(JSON.stringify(merged), userId, ideaId);
         }
       }
@@ -98,7 +113,7 @@ export class SqliteRepo implements Repo {
 
   async getIntake(userId: string, ideaId: string) {
     const r = this.q("SELECT intake_json FROM ideas WHERE user_id = ? AND id = ?").get(userId, ideaId) as { intake_json: string | null } | undefined;
-    return r?.intake_json ? (JSON.parse(r.intake_json) as IntakeRecord) : null;
+    return parseCol<IntakeRecord>(r?.intake_json, "intake_json") ?? null;
   }
 
   async saveIntake(userId: string, ideaId: string, s: IntakeSnapshot) {

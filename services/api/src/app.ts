@@ -138,18 +138,21 @@ export function createApp(deps: ApiDeps) {
     }
     return c.json(idea, 201);
   });
+  const intakeRunning = new Set<string>(); // ideas with an intake model turn in flight
   app.patch("/ideas/:id", async (c) => {
     const body = await objectBody(c);
     const checked = checkIdeaUpdate(body);
     if (!checked.ok) throw new Rejection(422, `invalid idea update: ${checked.violations.join("; ")}`, checked.violations);
+    if (checked.value.scenario && intakeRunning.has(c.req.param("id"))) throw new Rejection(409, "an intake turn is running for this idea; try again when it finishes");
     const updated = await deps.repo.updateIdea(c.get("userId"), c.req.param("id"), checked.value);
     if (!updated) throw new HTTPException(404, { message: `idea ${c.req.param("id")} not found` });
-    if (checked.value.scenario) await reconcileIntake(deps.repo, updated);
+    if (checked.value.scenario) await reconcileIntake(deps.repo, updated, checked.value.scenario);
     return c.json(updated);
   });
   registerIntakeRoutes(app, {
     repo: deps.repo,
     intake: deps.intake,
+    running: intakeRunning,
     ideaOr404,
     readOptionalBody: async (c) => {
       const t = await c.req.text();
