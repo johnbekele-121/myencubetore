@@ -150,12 +150,12 @@ def parse_json_object(text: str) -> dict[str, Any]:
 
 
 def parse_review(text: str) -> list[Any]:
-    """Top-level shape: {"questions": [...]} with at most MAX_REVIEW_QUESTIONS entries and no other keys."""
+    """Top-level shape: {"questions": [...]} and no other keys. Extra questions are cut in `validate_review`."""
     data = parse_json_object(text)
     qs = data.get("questions")
     if set(data) != {"questions"} or not isinstance(qs, list):
         raise ValueError("expected an object with only a questions array")
-    if len(qs) > MAX_REVIEW_QUESTIONS:
+    if len(qs) > 50:  # bounded work on a runaway reply
         raise ValueError("too many questions")
     return qs
 
@@ -245,6 +245,9 @@ def validate_review(
     out: list[Draft] = []
     st = Stats()
     for raw in raw_questions:
+        if st.kept >= MAX_REVIEW_QUESTIONS:  # keep the first valid ones in the model's order
+            st.drop("over_limit")
+            continue
         try:
             q = QuestionDraft.model_validate(raw)
         except ValidationError:

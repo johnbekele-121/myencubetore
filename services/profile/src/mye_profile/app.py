@@ -159,7 +159,7 @@ def create_profile_app(service: ProfileService | None = None) -> Starlette:
         try:
             body = ProfileQuestionAnswer.model_validate_json(raw or b"")
         except ValidationError:  # field names only: never echo the answer
-            return _err(400, "invalid_request", "send one selected option value or text")
+            return _err(422, "invalid_request", "send one selected option value or text")
         try:
             result = await svc.answer_question(qid, body.selected[0] if body.selected else None, body.text)
         except QuestionProblem as e:
