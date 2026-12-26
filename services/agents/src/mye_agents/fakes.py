@@ -58,14 +58,25 @@ class FakeProvider:
         return ["fake-model"]
 
 
+def offline_score(dimension: str, evidence_id: str, score: int = 7) -> dict[str, Any]:
+    """A `setScore` op in the scoring-model-2 form: integer, rationale, evidenceIds, wouldChange."""
+    return {"op": "setScore", "dimension": dimension, "score": score,
+            "rationale": f"Synthetic offline rationale: the {dimension} band criteria are met here.",
+            "evidenceIds": [evidence_id],
+            "wouldChange": f"A cited source on {dimension} would raise confidence in this example."}
+
+
 def offline_scripts() -> dict[str, list[Step]]:
-    """Deterministic 3-step script per persona: read the report, propose a valid patch, summarise."""
+    """Deterministic script per persona: read the report (the committee also runs assess), propose a valid
+    patch (findings with explicit ids and, for owners, a scoring-model-2 `setScore`), summarise."""
     out: dict[str, list[Step]] = {}
     for pid, persona in load_all().items():
         spec = persona.spec
         steps: list[Step] = []
         if "report_read" in spec.tools:
             steps.append({"tool_calls": [{"name": "report_read", "input": {"section": "all"}}]})
+        if pid == "ic" and "engine_score" in spec.tools:
+            steps.append({"tool_calls": [{"name": "engine_score", "input": {"op": "assess"}}]})
         if "propose_patch" in spec.tools:
             if pid == "intake":
                 ops: list[dict[str, Any]] = [
@@ -76,13 +87,16 @@ def offline_scripts() -> dict[str, list[Step]]:
                 dims: list[str | None] = list(spec.owns) or [None]
                 ops = []
                 for d in dims:
+                    fid = f"f-{pid}-{d or ('verdict' if pid == 'ic' else 'note')}"
                     finding: dict[str, Any] = {
-                        "id": f"f-{pid}-{d}" if d else f"f-{pid}", "persona": pid,
+                        "id": fid, "persona": pid,
                         "text": f"Synthetic offline finding from {spec.name}.",
                         "grounding": {"kind": "estimate", "method": "offline fake"}}
                     if d:
                         finding["dimension"] = d
                     ops.append({"op": "addFinding", "finding": finding})
+                    if d:
+                        ops.append(offline_score(d, fid))
             steps.append({"tool_calls": [{"name": "propose_patch", "input": {
                 "reason": "offline fake run", "ops": ops}}]})
         steps.append({"text": f"{spec.name} summary: offline fake run."})
@@ -150,6 +164,36 @@ def _fake_coverage(inp: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _fake_assessment(inp: dict[str, Any]) -> dict[str, Any]:
+    """Shape-valid `score.assess` output (engine.schema Assessment) for builds without the PyO3 module.
+    Computes nothing: overall 0, verdict `incomplete`, low confidence, every dimension at its stored score."""
+    report = inp.get("report") if isinstance(inp.get("report"), dict) else {}
+    dims = report.get("dimensions", [])
+    funding = (report.get("scenario") or {}).get("funding", "bootstrapped")
+    rows = [{"key": d.get("key", "unknown"), "assessed": d.get("assessed") is not False,
+             "score": d.get("score", 0), "weightPoints": 1.0, "weightShare": 0.0, "core": False,
+             "confidence": "low",
+             "evidence": {"citedSources": 0, "graphFindings": 0, "estimates": 0, "acceptedAnswers": 0}}
+            for d in dims]
+    return {"model": 2 if report.get("scoringModel") == 2 else 1, "lens": funding,
+            "gate": report.get("gate", 6.5), "overall": 0.0, "verdict": "incomplete", "confidence": "low",
+            "assessed": sum(1 for r in rows if r["assessed"]), "total": len(rows), "dimensions": rows,
+            "dealbreakers": [], "reasons": [{"code": "incomplete"}], "missingEvidence": []}
+
+
+def _assess(inp: dict[str, Any]) -> dict[str, Any]:
+    """`score.assess` through the real in-process engine when it is installed, else the mirrored shape."""
+    from mye_kit.engine import EngineClient, EngineError, InProcessTransport
+
+    try:
+        out = EngineClient(InProcessTransport()).call("score.assess", inp)
+    except EngineError as e:
+        if str(e).startswith("engine_unavailable"):
+            return _fake_assessment(inp)
+        raise
+    return out
+
+
 def fake_engine(outputs: dict[str, Any] | None = None):
     outputs = outputs or {}
 
@@ -158,6 +202,8 @@ def fake_engine(outputs: dict[str, Any] | None = None):
             return outputs[op]
         if op == "graph.coverage":
             return _fake_coverage(inp)
+        if op == "score.assess":
+            return _assess(inp)
         return {"op": op, "ok": True}
 
     return run

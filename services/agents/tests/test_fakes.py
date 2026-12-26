@@ -82,7 +82,14 @@ def test_offline_scripts_cover_all_personas_and_validate():
                     if pid == "intake":
                         assert [o.op for o in patch.ops] == ["setThesis"] + ["setAssumption"] * 3
                     else:
-                        assert len(patch.ops) == max(1, len(spec.owns))
+                        assert len(patch.ops) == (2 * len(spec.owns) or 1)  # finding + setScore per dimension
+                        for op in patch.ops:
+                            if op.op == "setScore":
+                                assert float(op.score).is_integer() and len(op.rationale) >= 20
+                                assert op.evidence_ids and op.would_change
+                    if pid == "ic":
+                        assert any(c["name"] == "engine_score" and c["input"] == {"op": "assess"}
+                                   for st in steps for c in st.get("tool_calls", []))
 
 
 def test_fake_engine_coverage_is_shape_valid():

@@ -107,6 +107,25 @@ def format_event(ev: dict[str, Any], elapsed: float, *, stream_text: bool = Fals
     return None
 
 
+def format_assessment(a: dict[str, Any]) -> list[str]:
+    """Printable lines of an engine Assessment: every number and the verdict come from the engine."""
+    deal = ", ".join(f"{d['dimension']} (score {d['score']:g}, {d['confidence']} confidence)"
+                     for d in a.get("dealbreakers", [])) or "none"
+    lines = [
+        f"verdict: {a['verdict']}",
+        f"overall: {a['overall']:.1f} (gate {a['gate']:g}, {a['lens']} lens, model {a['model']})",
+        f"confidence: {a['confidence']}",
+        f"assessed: {a['assessed']} of {a['total']} dimensions",
+        f"dealbreakers: {deal}",
+        f"missing evidence: {', '.join(a.get('missingEvidence', [])) or 'none'}",
+    ]
+    reasons = [r["code"] + (f"({r['dimension']})" if r.get("dimension") else "")
+               for r in a.get("reasons", [])]
+    if reasons:
+        lines.append(f"reasons: {', '.join(reasons)}")
+    return lines
+
+
 def build_router(fake: bool) -> Router:
     if fake:
         cfg = ProviderConfig(id="fake", protocol="openai", base_url="http://fake", api_key=None,
@@ -191,6 +210,8 @@ async def _run(a: argparse.Namespace) -> int:
             f"cost: {cost}",
             f"output: {path or (a.api or 'none')}",
         ]
+        if bundle is not None and bundle.assessment is not None:
+            lines[1:1] = ["assessment:", *(f"  {x}" for x in format_assessment(bundle.assessment))]
         if result.error:
             lines.insert(1, f"error: {redact(result.error)}")
         if result.rejected:

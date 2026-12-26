@@ -174,8 +174,8 @@ class CitingLoop:
 
 async def test_source_dedup_across_personas():
     scripts = offline_scripts()
-    scripts["market"] = cited_script("market", "f-m")
-    scripts["tech"] = cited_script("tech", "f-t")
+    scripts["market"] = cited_script("market", "f-market-m")
+    scripts["tech"] = cited_script("tech", "f-tech-t")
     urls = {"market": "https://example.com/a", "tech": "https://example.com/a/"}
     pipe, _, sink = build(ScriptedProvider(scripts),
                           loop_factory=lambda r, p: CitingLoop(AgentLoop(r, p), urls))
@@ -185,8 +185,8 @@ async def test_source_dedup_across_personas():
     assert len(report["sources"]) == 1
     sid = report["sources"][0]["id"]
     by_id = {f["id"]: f for f in report["findings"]}
-    assert by_id["f-m"]["grounding"]["sourceIds"] == [sid]
-    assert by_id["f-t"]["grounding"]["sourceIds"] == [sid]
+    assert by_id["f-market-m"]["grounding"]["sourceIds"] == [sid]
+    assert by_id["f-tech-t"]["grounding"]["sourceIds"] == [sid]
 
 
 async def test_non_critical_failure_continues():

@@ -18,8 +18,11 @@ _DESCRIPTIONS = {
     "removeFinding": "remove a finding you wrote, by id",
     "setAssumption": "set an assumption's status; text only creates/renames (intake only)",
     "setThesis": "set the one-sentence thesis (intake only)",
-    "setScore": "set a dimension score 0-10 you own",
-    "adjustScore": "nudge a dimension score you own by delta (-2..2) with evidence",
+    "setScore": "set a dimension you own: integer score 1-10 against the rubric, with rationale (at least 20 "
+                "characters, rubric criteria), evidenceIds (ids of your findings on this dimension, "
+                "1-12) and wouldChange",
+    "adjustScore": "nudge a dimension you own by a non-zero integer delta (-2..2); same rationale and "
+                   "evidenceIds rules as setScore",
     "setScenario": "not available to personas",
 }
 
@@ -58,7 +61,10 @@ def build_ops_item_schema() -> dict[str, Any]:
             finding = variant["properties"]["finding"]
             finding["required"] = [r for r in finding["required"] if r not in ("id", "persona")]
             finding["properties"].pop("founderInput", None)
-            finding["properties"]["id"] = {"type": "string", "description": "optional; assigned for you"}
+            finding["properties"]["id"] = {
+                "type": "string",
+                "description": "f-<yourid>-<slug>; give one to every finding you cite as score evidence, "
+                               "otherwise assigned for you"}
             finding["properties"]["persona"] = {"type": "string", "description": "optional; set for you"}
         variant["properties"]["op"] = {"const": name}
     return {"oneOf": ops}
@@ -68,6 +74,11 @@ OPS_ITEM_SCHEMA = build_ops_item_schema()
 OPS_SCHEMA_BYTES = len(json.dumps(OPS_ITEM_SCHEMA, separators=(",", ":")))
 
 EXAMPLE_HINT = (
-    'Example op: {"op":"addFinding","finding":{"text":"...","dimension":"market",'
-    '"grounding":{"kind":"estimate","method":"..."}}}'
+    'Example ops: {"op":"addFinding","finding":{"id":"f-market-canteens","text":"...","dimension":"market",'
+    '"grounding":{"kind":"estimate","method":"..."}}} then {"op":"setScore","dimension":"market","score":6,'
+    '"rationale":"...","evidenceIds":["f-market-canteens"],"wouldChange":"..."}'
+)
+SCORE_HINT = (
+    "Score ops need an integer score, a rationale of at least 20 characters naming rubric criteria, and "
+    "evidenceIds of your own findings on that dimension; give those findings explicit ids f-<yourid>-<slug>"
 )

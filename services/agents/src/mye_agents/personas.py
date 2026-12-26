@@ -11,7 +11,7 @@ from functools import cache
 from pathlib import Path
 
 import yaml
-from mye_kit import schemas
+from mye_kit import rubrics, schemas
 from mye_kit.contracts import PERSONA_IDS, PersonaSpec
 
 from . import SERVICE_ROOT
@@ -45,6 +45,19 @@ def parse(text: str, source: str = "<string>") -> tuple[dict, str]:
     return meta, body.strip()
 
 
+def rubric_section(owns: list[str], source: str) -> str:
+    """"## Scoring rubric" for the dimensions a persona owns; fails if one has no rubric."""
+    if not owns:
+        return ""
+    parts = []
+    for key in owns:
+        try:
+            parts.append(rubrics.render(key))
+        except rubrics.RubricError as e:
+            raise PersonaError(f"{source}: owned dimension {key!r} has no valid rubric ({e})") from None
+    return "## Scoring rubric\n\n" + "\n\n".join(parts)
+
+
 @cache
 def load_all() -> dict[str, Persona]:
     root = personas_dir()
@@ -56,7 +69,9 @@ def load_all() -> dict[str, Persona]:
         meta, body = parse(path.read_text(), path.name)
         if meta["id"] != path.stem:
             raise PersonaError(f"{path.name}: id {meta['id']!r} must match filename")
-        out[meta["id"]] = Persona(PersonaSpec.model_validate(meta), f"{body}\n\n{shared}")
+        spec = PersonaSpec.model_validate(meta)
+        section = rubric_section(list(spec.owns), path.name)
+        out[meta["id"]] = Persona(spec, "\n\n".join(x for x in (body, section, shared) if x))
     missing = set(PERSONA_IDS) - set(out)
     if missing:
         raise PersonaError(f"missing persona specs: {sorted(missing)}")

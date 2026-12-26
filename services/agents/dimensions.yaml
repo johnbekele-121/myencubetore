@@ -1,7 +1,7 @@
 # Default dimension catalog for the report v1 skeleton built by the pipeline.
 # key: dimension key (matches persona `owns:`); owner: persona id; weight: 0 < w <= 3 (used by score-engine).
 # Every new report starts each dimension at the neutral prior `priorScore`; personas move it with
-# adjustScore/setScore ops, which only the score engine evaluates.
+# setScore ops (scoring model 2: integer, rationale, evidenceIds), which only the score engine evaluates.
 priorScore: 5.0
 gate: 6.5
 dimensions:
