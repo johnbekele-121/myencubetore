@@ -41,6 +41,13 @@ def body(**kw):
     return b
 
 
+def test_request_accepts_the_question_dimension_key_the_api_sends():
+    q = {**question(), "dimensionKey": "customer"}
+    req = EvaluateAnswerRequest.model_validate(body(question=q))
+    assert req.question.dimension_key == "customer"
+    assert schemas.def_errors("qa", "Question", q) == []
+
+
 def checks(*passed):
     return [{"passed": p, "note": "ok"} for p in passed]
 
