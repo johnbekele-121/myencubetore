@@ -306,7 +306,8 @@ async def test_option_normalisation_and_unknown_only_on_optional():
         request(scenario={"market": "PL", "funding": "vc"}, brief={"payer": "x"}),
         stub(ask_reply(questions=[q("traction", kind="text", options=())])),
     )
-    assert r2.questions[0].kind == "text" and r2.questions[0].options == []
+    assert r2.questions[0].kind == "single" and r2.questions[0].allow_other
+    assert [(o.value, o.label) for o in r2.questions[0].options] == [("unknown", "I don't know yet")]
 
 
 async def test_brief_cleaning_and_answers_win():
@@ -707,7 +708,8 @@ async def test_option_filter_falls_through_to_text_under_two_options():
     r = await run_turn(
         request(scenario=SC, brief={"problem": "p x", "customer": "c x", "payer": "pay x"}), stub(reply)
     )
-    assert r.questions[0].kind == "text" and r.questions[0].options == []
+    assert r.questions[0].kind == "single" and r.questions[0].allow_other
+    assert [(o.value, o.label) for o in r.questions[0].options] == [("unknown", "I don't know yet")]
     keep = ask_reply(
         questions=[{**q("stage"), "options": [{"label": "Other markets expansion"}, {"label": "Idea"}]}]
     )
@@ -750,7 +752,7 @@ async def test_model_unknown_for_unasked_optional_is_treated_as_absent_and_asked
         request(exchanges=ex[:3], scenario=SC, brief=FULL),
         stub(ask_reply(brief={**FULL, "traction": "unknown"})),
     )
-    assert r.questions[0].kind == "text" and "traction" in r.missing  # fixed fallback question
+    assert r.questions[0].kind == "single" and "traction" in r.missing  # fixed fallback question
 
 
 async def test_model_unknown_kept_when_the_exchange_was_answered_unknown():
@@ -845,3 +847,50 @@ async def test_delimiters_cannot_be_assembled_from_founder_text(evil):
     state = json.loads(user[len(OPEN) : user.rindex(CLOSE)])
     assert evil in state["idea"] and evil in state["exchanges"][0]["text"]
     assert evil[:60] in state["exchanges"][0]["selected"][0]
+
+
+# ---------- polish: optional text questions offer "I don't know yet"; prompt rules ----------
+KNOWN = {"problem": "p x", "customer": "c x", "payer": "pay x"}
+UNKNOWN_OPT = [("unknown", "I don't know yet")]
+
+
+def test_system_prompt_separates_payer_and_revenue_model_options():
+    s = idea_intake._SYSTEM.replace("\\\n", "")
+    assert "Payer options name only WHO pays" in s and "revenueModel options name only HOW" in s
+    assert "Do not ask two questions in one turn" in s
+    assert s.splitlines()[0] == "You run the guided intake of a founder's startup idea for myencubetore."
+
+
+async def test_optional_text_questions_become_single_with_unknown_option():
+    text_kind = {**q("traction", kind="text", options=())}
+    one_option = {**q("stage"), "options": [{"label": "Idea"}, {"label": "Not sure"}]}
+    r = await run_turn(request(scenario=SC, brief=KNOWN), stub(ask_reply(questions=[text_kind, one_option])))
+    assert [x.field for x in r.questions] == ["traction", "stage"]
+    for x in r.questions:
+        assert x.kind == "single" and x.allow_other is True
+        assert [(o.value, o.label) for o in x.options] == UNKNOWN_OPT
+    # the fixed fallback for an optional field has the same shape
+    r = await run_turn(request(scenario=SC, brief=KNOWN), stub(ask_reply()))
+    assert r.questions[0].kind == "single" and r.questions[0].allow_other is True
+    assert [(o.value, o.label) for o in r.questions[0].options] == UNKNOWN_OPT
+
+
+async def test_required_and_idea_text_questions_stay_text():
+    r = await run_turn(
+        request(scenario=SC), stub(ask_reply(questions=[q("problem", kind="text", options=())]))
+    )
+    assert r.questions[0].kind == "text" and r.questions[0].options == []
+    r = await run_turn(request(raw="aaaaaaaaaa bb"), stub(ask_reply()))
+    assert r.questions[0].field == "idea" and r.questions[0].kind == "text"
+
+
+async def test_answering_optional_text_question_unknown_or_text():
+    base = await run_turn(request(scenario=SC, brief=KNOWN), stub(ask_reply()))
+    qd = base.questions[0].dump()
+    f = base.questions[0].field
+    ex_unknown = [{"question": qd, "answer": {"questionId": qd["id"], "selected": ["unknown"]}}]
+    r = await run_turn(request(exchanges=ex_unknown, scenario=SC, brief=KNOWN), stub(ask_reply()))
+    assert r.brief.dump()[f] == "unknown"
+    ex_text = [{"question": qd, "answer": {"questionId": qd["id"], "text": "A short typed answer."}}]
+    r = await run_turn(request(exchanges=ex_text, scenario=SC, brief=KNOWN), stub(ask_reply()))
+    assert r.brief.dump()[f] == "A short typed answer."
