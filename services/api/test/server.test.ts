@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createServer } from "../src/server.js";
 import { SqliteRepo } from "../src/repo-sqlite.js";
+import { READY_BRIEF, READY_RAW, READY_SCENARIO, seedReadyIdea } from "./ready-idea.js";
 import { fakeEngine } from "./fixtures.js";
 
 const TOKEN = "fake-token-0000000000000000000000000000";
@@ -172,7 +173,8 @@ describe("run proxy", () => {
     await new Promise<void>((r) => python!.listen(0, "127.0.0.1", r));
     return `http://127.0.0.1:${(python!.address() as AddressInfo).port}`;
   };
-  const startBody = { ideaId: "shiftplate", raw: "Hospital canteens sell surplus meals.", scenario: { market: "US", funding: "bootstrapped" } };
+  const startBody = { ideaId: "shiftplate" };
+  beforeEach(() => seedReadyIdea(repo, "shiftplate"));
 
   it("forwards POST /v1/runs with the bearer token and records the run", async () => {
     const seen: { auth?: string; url?: string; body: string }[] = [];
@@ -182,15 +184,15 @@ describe("run proxy", () => {
     expect(res.status).toBe(202);
     expect(await res.json()).toEqual({ runId: "run-9", ideaId: "shiftplate" });
     expect(seen[0]).toMatchObject({ auth: `Bearer ${TOKEN}`, url: "/v1/runs" });
-    expect(JSON.parse(seen[0]!.body)).toEqual(startBody);
+    expect(JSON.parse(seen[0]!.body)).toEqual({ ideaId: "shiftplate", raw: READY_RAW, scenario: READY_SCENARIO, brief: READY_BRIEF });
     expect(repo.getRun("run-9")).toMatchObject({ ideaId: "shiftplate", state: "queued" });
   });
 
-  it("422 on a body that is not a RunStartRequest (Python not called)", async () => {
+  it("422 on a body that is not a RunCreateRequest (Python not called)", async () => {
     let called = false;
     const agentsUrl = await startPython(() => ((called = true), { status: 200, body: {} }));
     const { app } = mk({ agentsUrl });
-    const res = await app.request("/v1/runs", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ideaId: "x" }) });
+    const res = await app.request("/v1/runs", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ideaId: "shiftplate", raw: "client text" }) });
     expect(res.status).toBe(422);
     expect(called).toBe(false);
   });

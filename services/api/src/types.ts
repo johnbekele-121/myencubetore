@@ -1,4 +1,4 @@
-import type { Report, ReportPatch } from "@mye/contracts";
+import type { Idea, IdeaBrief, IntakeExchange, IntakeStatus, PartialScenario, Report, ReportPatch } from "@mye/contracts";
 
 export const STAGES = ["dd", "prototype", "plan", "launch"] as const;
 export type Stage = (typeof STAGES)[number];
@@ -6,16 +6,22 @@ export type Stage = (typeof STAGES)[number];
 /** Gate used when a report carries none (report.schema default). */
 export const DEFAULT_GATE = 6.5;
 
-export interface Idea {
-  id: string;
-  userId: string;
-  raw: string;
-  /** Clean title and one-sentence summary produced from `raw`; absent on old ideas or when the digest failed. */
-  title?: string;
-  summary?: string;
-  stage: Stage;
-  currentVersion: number; // 0 until the pipeline writes version 1
-  createdAt: string;
+/** The stored idea, as the contract defines it (title/summary come from the digest, intake fields from the guided intake). */
+export type { Idea };
+
+/** The intake transcript kept beside the idea; never part of an Idea payload. `dirty`: answers saved but the model turn has not completed. */
+export interface IntakeRecord {
+  exchanges: IntakeExchange[];
+  note?: string;
+  dirty?: boolean;
+}
+
+/** All intake columns of an idea, written together. */
+export interface IntakeSnapshot {
+  status: IntakeStatus | null;
+  brief: IdeaBrief | null;
+  scenario: PartialScenario | null;
+  record: IntakeRecord | null;
 }
 
 export interface VersionSummary {

@@ -13,10 +13,12 @@ import { MAX_ANSWER_ATTEMPTS, type QaRepo } from "./qa-repo.js";
 import { sanitizeEvaluatorPatch } from "./qa-rules.js";
 import { ConflictError, type Repo } from "./repo.js";
 import { IdeaDigestError, type IdeaDigester } from "./idea-digest.js";
+import type { IdeaIntake } from "./idea-intake.js";
+import { reconcileIntake, registerIntakeRoutes } from "./intake-routes.js";
 import { registerStageRoutes, type StageGenerator } from "./stages.js";
 import type { StageRepo } from "./stage-repo.js";
-import { DEFAULT_GATE, type Idea } from "./types.js";
-import { checkAnswerRequest, checkIdeaUpdate, checkPatch, checkReport } from "./validate.js";
+import { DEFAULT_GATE, type Idea, type IntakeRecord } from "./types.js";
+import { checkAnswerRequest, checkIdeaCreate, checkIdeaUpdate, checkPatch, checkReport } from "./validate.js";
 
 export interface ApiDeps {
   repo: Repo;
@@ -31,6 +33,8 @@ export interface ApiDeps {
   generator?: StageGenerator;
   /** Produces an idea title and summary from the raw text. Unset: ideas are stored without them. */
   digester?: IdeaDigester;
+  /** One turn of the guided idea intake (services/agents). Unset: the intake routes answer 501. */
+  intake?: IdeaIntake;
   now?: () => Date;
   newId?: () => string;
   /** Bearer token of the trusted local processes (Python agents). Unset: nobody is internal. */
@@ -96,19 +100,28 @@ export function createApp(deps: ApiDeps) {
   /* ---------- ideas ---------- */
   app.post("/ideas", async (c) => {
     const body = await objectBody(c);
+    const checked = checkIdeaCreate(body);
+    if (!checked.ok) throw new Rejection(400, `invalid idea: ${checked.violations.join("; ")}`, checked.violations);
+    const copyOf = typeof body.copyOf === "string" ? body.copyOf : undefined;
     const violations: string[] = [];
-    if (typeof body.raw !== "string") violations.push("raw must be a string");
+    if (copyOf !== undefined && body.raw !== undefined) violations.push("send raw or copyOf, not both");
     const raw = typeof body.raw === "string" ? body.raw.trim() : "";
-    if (typeof body.raw === "string" && (raw.length < IDEA_RAW_MIN || raw.length > IDEA_RAW_MAX)) {
+    if (copyOf === undefined && (raw.length < IDEA_RAW_MIN || raw.length > IDEA_RAW_MAX)) {
       violations.push(`raw must be ${IDEA_RAW_MIN}..${IDEA_RAW_MAX} characters after trimming`);
     }
-    if (body.id !== undefined && (typeof body.id !== "string" || !IDEA_ID.test(body.id))) violations.push("id must match ^[a-z0-9-]{3,64}$");
     if (violations.length) throw new Rejection(400, `invalid idea: ${violations.join("; ")}`, violations);
     const id = typeof body.id === "string" ? body.id : newId();
     if (!IDEA_ID.test(id)) throw new Rejection(400, "id must match ^[a-z0-9-]{3,64}$", ["id must match ^[a-z0-9-]{3,64}$"]);
     const idea: Idea = { id, userId: c.get("userId"), raw, stage: "dd", currentVersion: 0, createdAt: now().toISOString() };
-    // The digest is best effort: any failure still creates the idea. Only the status or error type is logged, never the text.
-    if (deps.digester) {
+    let transcript: IntakeRecord | undefined;
+    if (copyOf !== undefined) {
+      // A copy keeps the text, digest, brief, scenario and intake of the source; it starts at stage dd without a report, and skips the digest call.
+      const src = await ideaOr404(idea.userId, copyOf);
+      idea.raw = src.raw;
+      for (const k of ["title", "summary", "intakeStatus", "brief", "scenario"] as const) if (src[k] !== undefined) Object.assign(idea, { [k]: structuredClone(src[k]) });
+      transcript = (await deps.repo.getIntake(src.userId, src.id)) ?? undefined;
+    } else if (deps.digester) {
+      // The digest is best effort: any failure still creates the idea. Only the status or error type is logged, never the text.
       try {
         const d = await deps.digester.digest(raw);
         idea.title = d.title;
@@ -118,7 +131,7 @@ export function createApp(deps: ApiDeps) {
       }
     }
     try {
-      await deps.repo.createIdea(idea);
+      await deps.repo.createIdea(idea, transcript);
     } catch (e) {
       if (e instanceof ConflictError) throw new Rejection(409, "idea exists");
       throw e;
@@ -131,7 +144,26 @@ export function createApp(deps: ApiDeps) {
     if (!checked.ok) throw new Rejection(422, `invalid idea update: ${checked.violations.join("; ")}`, checked.violations);
     const updated = await deps.repo.updateIdea(c.get("userId"), c.req.param("id"), checked.value);
     if (!updated) throw new HTTPException(404, { message: `idea ${c.req.param("id")} not found` });
+    if (checked.value.scenario) await reconcileIntake(deps.repo, updated);
     return c.json(updated);
+  });
+  registerIntakeRoutes(app, {
+    repo: deps.repo,
+    intake: deps.intake,
+    ideaOr404,
+    readOptionalBody: async (c) => {
+      const t = await c.req.text();
+      if (t.trim() === "") return null;
+      try {
+        return JSON.parse(t) as unknown;
+      } catch {
+        throw new Rejection(400, "body must be valid JSON", ["body is not valid JSON"]);
+      }
+    },
+    fail: (status, message, violations) => {
+      throw new Rejection(status, message, violations);
+    },
+    error: (status, message) => jsonError(status, message),
   });
   /** Regenerates the title and summary from the stored raw text. */
   app.post("/ideas/:id/digest", async (c) => {

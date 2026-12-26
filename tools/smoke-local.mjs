@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { startPlatform, treeRssKb } from "./dev.mjs";
 import { startMockLlm } from "./mock-llm.mjs";
+import { completeIntake } from "./lib/intake.mjs";
 
 const settingsMode = process.argv.includes("--settings");
 const TEST_KEY = "sk-test-0000000000000000";
@@ -88,8 +89,9 @@ async function settingsSmoke() {
   const ideaId = `smoke-${Date.now().toString(36)}`;
   const raw = "Surplus restaurant meals delivered to night-shift workers";
   await json(await send("POST", "/v1/ideas", { id: ideaId, raw }), "create idea");
+  await completeIntake(base, ideaId);
   const t0 = Date.now();
-  const started = await json(await send("POST", "/v1/runs", { ideaId, raw, scenario: { market: "US", funding: "bootstrapped" }, personas: ["intake", "market"] }), "start run");
+  const started = await json(await send("POST", "/v1/runs", { ideaId, personas: ["intake", "market"] }), "start run");
   const runId = started.runId ?? fail("no runId in start response");
   const done = await readRun(base, runId, 120_000);
   timings.run = Date.now() - t0;
@@ -132,11 +134,12 @@ try {
     const raw = "Surplus restaurant meals delivered to night-shift workers";
     const jh = { "content-type": "application/json" };
     await json(await fetch(`${base}/v1/ideas`, { method: "POST", headers: jh, body: JSON.stringify({ id: ideaId, raw }) }), "create idea");
+    await completeIntake(base, ideaId);
 
     const t0 = Date.now();
     const started = await json(await fetch(`${base}/v1/runs`, {
       method: "POST", headers: jh,
-      body: JSON.stringify({ ideaId, raw, scenario: { market: "US", funding: "bootstrapped" } }),
+      body: JSON.stringify({ ideaId }),
     }), "start run");
     const runId = started.runId ?? fail("no runId in start response");
     const done = await readRun(base, runId, 120_000);

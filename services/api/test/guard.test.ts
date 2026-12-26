@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createServer } from "../src/server.js";
 import { SqliteRepo } from "../src/repo-sqlite.js";
 import { agentsUrlFromEnv, dbPathFromEnv, hardenDbFiles } from "../src/config.js";
+import { seedReadyIdea } from "./ready-idea.js";
 import { fakeEngine } from "./fixtures.js";
 
 const TOKEN = "fake-token-0000000000000000000000000000";
@@ -151,7 +152,8 @@ describe("relay limits", () => {
     const app = mk({ fetch: fetchFn });
     await ingest(app, [ev("run-1", 0, "run.started", { mode: "agent", agents: [] })]);
     expect(repo.getRun("run-1")?.ideaId).toBe("unknown");
-    const body = { ideaId: "shiftplate", raw: "Hospital canteens sell surplus meals.", scenario: { market: "US", funding: "bootstrapped" } };
+    await seedReadyIdea(repo, "shiftplate");
+    const body = { ideaId: "shiftplate" };
     expect((await app.request("/v1/runs", { method: "POST", headers: H, body: JSON.stringify(body) })).status).toBe(202);
     seen.ideaId = repo.getRun("run-1")!.ideaId;
     expect(seen.ideaId).toBe("shiftplate");
