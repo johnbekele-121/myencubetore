@@ -128,7 +128,8 @@ async def test_fake_sequence_turn_by_turn():
     assert t3.brief.customer == "Small businesses"
     assert t3.brief.payer == "Courier agencies"
     assert t3.brief.stage == "unknown"
-    assert t3.brief.solution == t3.brief.traction == t3.brief.why_now == "unknown"
+    assert t3.brief.solution == idea_intake.FAKE_FILLER["solution"]
+    assert t3.brief.why_now == idea_intake.FAKE_FILLER["whyNow"]
 
 
 async def test_fake_finish_after_required_answered():
@@ -324,8 +325,8 @@ async def test_brief_cleaning_and_answers_win():
     r = await run_turn(request(), stub(reply))
     d = r.brief.dump()
     assert len(d["problem"]) == 400 and "customer" not in d and "payer" not in d
-    assert d["stage"] == "unknown" and d["solution"] == "A bike pool." and "bogus" not in d
-    assert "customer" in r.missing and "stage" not in r.missing
+    assert "stage" not in d and d["solution"] == "A bike pool." and "bogus" not in d
+    assert "customer" in r.missing and "stage" in r.missing
 
 
 async def test_ids_continue_after_highest_request_id():
@@ -349,7 +350,7 @@ async def test_ready_when_everything_is_set_and_questions_empty():
         brief={
             **brief,
             **{
-                f: "unknown"
+                f: "A made-up sentence."
                 for f in ("solution", "revenueModel", "stage", "traction", "differentiation", "whyNow")
             },
         },
@@ -730,3 +731,51 @@ def test_system_prompt_has_field_definitions_and_rules():
     ):
         assert needle in s.replace("\\\n", "")
     assert s.splitlines()[0] == "You run the guided intake of a founder's startup idea for myencubetore."
+
+
+# ---------- the model may not mark un-asked optional fields unknown ----------
+FULL = {"problem": "p x", "customer": "c x", "payer": "pay x"}
+
+
+async def test_model_unknown_for_unasked_optional_is_treated_as_absent_and_asked():
+    ex = [_ex(i + 1, "idea", txt="more words here") for i in range(6)]
+    reply = ask_reply(
+        brief={**FULL, "traction": "unknown", "whyNow": "unknown"},
+        questions=[q("traction"), q("whyNow"), q("stage")],
+    )
+    r = await run_turn(request(exchanges=ex, scenario=SC, brief=FULL), stub(reply))
+    assert r.status == "ask" and "traction" in r.missing and "whyNow" in r.missing
+    assert [x.field for x in r.questions] == ["traction", "whyNow"]  # two left in the budget
+    r = await run_turn(
+        request(exchanges=ex[:3], scenario=SC, brief=FULL),
+        stub(ask_reply(brief={**FULL, "traction": "unknown"})),
+    )
+    assert r.questions[0].kind == "text" and "traction" in r.missing  # fixed fallback question
+
+
+async def test_model_unknown_kept_when_the_exchange_was_answered_unknown():
+    ex = [_ex(1, "traction", ["unknown"])]
+    r = await run_turn(
+        request(exchanges=ex, scenario=SC, brief=FULL),
+        stub(ask_reply(brief={"traction": "unknown"}, questions=[q("stage")])),
+    )
+    assert r.brief.traction == "unknown" and "traction" not in r.missing
+
+
+async def test_model_unknown_becomes_unknown_at_the_cap_and_on_finish():
+    ex = [_ex(i + 1, "idea", txt="more words here") for i in range(8)]
+    reply = ask_reply(brief={**FULL, "traction": "unknown"})
+    r = await run_turn(request(exchanges=ex, scenario=SC, brief=FULL), stub(reply))
+    assert r.status == "ready" and r.brief.traction == "unknown" and r.brief.why_now == "unknown"
+    r = await run_turn(request(scenario=SC, brief=FULL, finish=True), stub(reply))
+    assert r.status == "ready" and r.brief.traction == "unknown"
+
+
+async def test_fake_sequence_ends_ready_with_filler_not_unknown():
+    t1 = await fake_turn()
+    ex = answered(t1, {"selected": ["PL"]}, "vc", 0)
+    t2 = await fake_turn(exchanges=ex)
+    ex += answered(t2, 0, 0, 0)
+    t3 = await fake_turn(exchanges=ex, scenario=t2.scenario.dump(), brief=t2.brief.dump())
+    assert t3.status == "ready" and t3.brief.stage == "Just an idea"
+    assert t3.brief.traction == idea_intake.FAKE_FILLER["traction"]
