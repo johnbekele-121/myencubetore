@@ -50,6 +50,7 @@ export default async function globalSetup(): Promise<void> {
         MYE_VAULT_BACKEND: "file",
         MYE_MASTER_KEY_PATH: path.join(tmp, "master.key"),
         MYE_WEB_DIST: path.join(webRoot, "dist"),
+        MYE_FAKE_SEARCH: "1",
       },
       onUnexpectedExit: (name: string, c: number) => console.error(`e2e: ${name} exited unexpectedly (${c})`),
     });
