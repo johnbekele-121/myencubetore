@@ -66,7 +66,16 @@ You fill an idea brief by asking short questions with choices. Reply with one JS
 Brief fields: problem, customer, payer (required); solution, revenueModel, stage, traction, differentiation, \
 whyNow (optional). Scenario fields: market (the launch country) and funding.
 
+Field meanings:
+- problem: the pain being solved. customer: who has the problem and uses the product. payer: who pays for it \
+(may differ from the customer). solution: what the product does. revenueModel: how it charges (subscription, \
+commission, per use, licence...). stage: how far along the product is today (idea, prototype, pilot, live with \
+revenue). traction: evidence of demand so far (interviews, waitlist, pilots, paying customers). differentiation: \
+why it wins against the alternatives customers use today. whyNow: what has changed that makes now the right time.
+
 Rules:
+- When the founder's text already states a field, fill it and do not ask about it. Never ask about a field \
+that has already been answered.
 - Fill every brief field you can from the founder's own words and answers. Write each as one clear, correctly \
 spelled sentence. Never invent facts, numbers or features. Keep a field out of "brief" when you cannot fill it \
 yet. Use "unknown" only for an optional field the founder said they do not know.
@@ -77,7 +86,8 @@ most for an investment decision. Ask at most {MAX_QUESTIONS_PER_TURN} questions,
 already filled. The market and funding questions are asked by the app, not by you.
 - Each question is one short sentence with 2 to {MAX_OPTIONS} concrete options specific to this idea and its \
 market. Never use generic placeholders such as "Option A" or "Other". Use kind "single" when one option fits, \
-"multi" when several can apply, and "text" only when choices make no sense.
+"multi" when several can apply, and "text" only when choices make no sense. Do not add a not-sure, \
+don't-know, none or other option: the app adds those itself.
 - Never ask about the founder's identity (nationality, age, health, religion, family, appearance) or anything \
 personal. Ask only about the business.
 - Do not compute numbers.
@@ -159,12 +169,15 @@ def apply_answers(req: IntakeTurnRequest) -> tuple[dict[str, str], dict[str, str
             first = ex.answer.selected[0] if ex.answer.selected else None
             if first in FUNDING:
                 scenario["funding"] = first
-        elif field in BRIEF_FIELDS and ex.answer.selected == [UNKNOWN] and not ex.answer.text:
-            if field in REQUIRED_BRIEF:
-                if brief.get(field) == UNKNOWN:
-                    del brief[field]
-            else:
-                brief[field] = UNKNOWN
+        elif field in BRIEF_FIELDS:
+            if ex.answer.selected == [UNKNOWN] and not ex.answer.text:
+                if field in REQUIRED_BRIEF:
+                    if brief.get(field) == UNKNOWN:
+                        del brief[field]
+                else:
+                    brief[field] = UNKNOWN
+            elif brief.get(field) == UNKNOWN:  # a later, real answer replaces an earlier "I don't know"
+                del brief[field]
     return brief, scenario
 
 
@@ -405,6 +418,31 @@ def _country_options(model_questions: list[dict[str, Any]]) -> list[dict[str, An
     return [{"value": c, "label": COUNTRY_NAMES.get(c, c)} for c in codes[:MAX_OPTIONS]]
 
 
+_NON_ANSWER = re.compile(
+    r"(i\s+)?(am\s+)?(not\s+sure|unsure|not\s+decided|not\s+yet\s+clear|don[\u2019']?t\s+know|do\s+not\s+know"
+    r"|unknown|none(\s+of\s+the\s+above)?|other|others)(\s+yet)?\s*[.!?]*",
+    re.I,
+)
+
+
+def _is_non_answer(label: str) -> bool:
+    return _NON_ANSWER.fullmatch(label.strip()) is not None
+
+
+def _answered_fields(req: IntakeTurnRequest) -> dict[str, str | None]:
+    """Brief fields with an answered exchange -> the founder's own answer text (None when it was only the
+    `unknown` option). The later exchange wins."""
+    out: dict[str, str | None] = {}
+    for ex in req.exchanges:
+        field = ex.question.field
+        if field not in BRIEF_FIELDS or ex.answer is None:
+            continue
+        labels = [x for x in _labels(ex) if x != UNKNOWN_LABEL]
+        parts = [*labels, *([ex.answer.text] if ex.answer.text else [])]
+        out[field] = _clip("; ".join(parts), TEXT_MAX) or None
+    return out
+
+
 def _normalise_model_question(q: dict[str, Any], field: str, optional: bool) -> dict[str, Any] | None:
     text = _clip(q["text"], 300)
     if len(text) < 5:
@@ -415,7 +453,7 @@ def _normalise_model_question(q: dict[str, Any], field: str, optional: bool) -> 
         seen: set[str] = set()
         for o in q.get("options", []):
             label = _clip(o["label"], 80)
-            if not label or label.lower() in seen:
+            if not label or label.lower() in seen or _is_non_answer(label):
                 continue
             seen.add(label.lower())
             opt: dict[str, Any] = {"value": f"o{len(options) + 1}", "label": label}
@@ -501,6 +539,10 @@ def finalize(
         scenario["market"] = _valid_market(inferred.get("market")) or ""
     if "funding" not in scenario and inferred.get("funding") in FUNDING:
         scenario["funding"] = inferred["funding"]
+    answered = _answered_fields(req)
+    for field, own in answered.items():  # the founder's own answer, when the model left the field empty
+        if own is not None and field not in brief:
+            brief[field] = own
     if capped and not unclear:
         for f in OPTIONAL_BRIEF:
             brief.setdefault(f, UNKNOWN)
@@ -521,20 +563,27 @@ def finalize(
         if "funding" in missing:
             drafts.append(_fixed_funding())
         seen: set[str] = set()
-        if capped:
-            for f in REQUIRED_BRIEF:
-                if f in missing:
-                    drafts.append(_fallback(f))
-        else:
+        for f in REQUIRED_BRIEF:  # asked and answered "unknown": one fixed text question, past the cap
+            if f in missing and (f in answered or capped):
+                drafts.append(_fallback(f))
+                seen.add(f)
+        if not capped:
+            limit = max(0, min(MAX_QUESTIONS_PER_TURN, EXCHANGE_CAP - len(req.exchanges)))
+            asked = 0
             for q in model_questions:
+                if asked >= limit:
+                    break
                 field = q["field"]
                 if field not in missing or field in ("market", "funding", "idea") or field in seen:
+                    continue
+                if field in answered:  # each field is asked at most once per idea
                     continue
                 if field not in BRIEF_FIELDS:
                     continue
                 norm = _normalise_model_question(q, field, field in OPTIONAL_BRIEF)
                 if norm is not None:
                     seen.add(field)
+                    asked += 1
                     drafts.append(norm)
         drafts = drafts[:MAX_QUESTIONS_PER_TURN]
         if not missing:
