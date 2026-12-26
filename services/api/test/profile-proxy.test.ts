@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Hono } from "hono";
 import { createServer } from "../src/server.js";
 import { SqliteRepo } from "../src/repo-sqlite.js";
-import { profileProxy, PROFILE_TIMEOUT_MS } from "../src/profile-proxy.js";
+import { profileProxy, PROFILE_ANSWER_TIMEOUT_MS, PROFILE_TIMEOUT_MS } from "../src/profile-proxy.js";
 import { fakeEngine } from "./fixtures.js";
 
 const TOKEN = "fake-token-0000000000000000000000000000";
@@ -251,6 +251,10 @@ describe("profile proxy", () => {
     expect(PROFILE_TIMEOUT_MS).toBe(15_000);
   });
 
+  it("answer default timeout is 60 s, above the 45 s upstream model cap", () => {
+    expect(PROFILE_ANSWER_TIMEOUT_MS).toBe(60_000);
+  });
+
   it("422 for a malformed question id on answer and dismiss, without forwarding", async () => {
     const call = mk(await startPython());
     for (const [method, path, body] of [
@@ -342,7 +346,7 @@ describe("profile proxy", () => {
   it("504 on timeout for the question routes", async () => {
     delayMs = 300;
     const url = await startPython();
-    const app = new Hono().route("/", profileProxy({ agentsUrl: url, internalToken: TOKEN, timeoutMs: 50 }));
+    const app = new Hono().route("/", profileProxy({ agentsUrl: url, internalToken: TOKEN, timeoutMs: 50, answerTimeoutMs: 50 }));
     const list = await app.request("/v1/profile/questions");
     expect(list.status).toBe(504);
     expect(await list.json()).toMatchObject({ error: { code: "upstream_timeout" } });
@@ -354,6 +358,35 @@ describe("profile proxy", () => {
     expect(answer.status).toBe(504);
     const dismiss = await app.request("/v1/profile/questions/q_0a1b2c3d/dismiss", { method: "POST" });
     expect(dismiss.status).toBe(504);
+  });
+
+  it("answers get the longer timeout; other question routes keep the short one", async () => {
+    delayMs = 150;
+    const url = await startPython();
+    const app = new Hono().route("/", profileProxy({ agentsUrl: url, internalToken: TOKEN, timeoutMs: 50, answerTimeoutMs: 1000 }));
+    const answer = await app.request("/v1/profile/questions/q_0a1b2c3d/answer", {
+      method: "POST",
+      body: JSON.stringify({ text: "I led the team for two years" }),
+      headers: { "content-type": "application/json" },
+    });
+    expect(answer.status).toBe(200);
+    expect(await answer.json()).toMatchObject({ marker: "from-python" });
+    const dismiss = await app.request("/v1/profile/questions/q_0a1b2c3d/dismiss", { method: "POST" });
+    expect(dismiss.status).toBe(504);
+    expect(await dismiss.json()).toMatchObject({ error: { code: "upstream_timeout" } });
+  });
+
+  it("a small answer timeout still gives 504 upstream_timeout for answers", async () => {
+    delayMs = 300;
+    const url = await startPython();
+    const app = new Hono().route("/", profileProxy({ agentsUrl: url, internalToken: TOKEN, timeoutMs: 50, answerTimeoutMs: 50 }));
+    const res = await app.request("/v1/profile/questions/q_0a1b2c3d/answer", {
+      method: "POST",
+      body: JSON.stringify({ selected: ["o1"] }),
+      headers: { "content-type": "application/json" },
+    });
+    expect(res.status).toBe(504);
+    expect(await res.json()).toMatchObject({ error: { code: "upstream_timeout" } });
   });
 
   it("sends no authorization header without an internal token", async () => {

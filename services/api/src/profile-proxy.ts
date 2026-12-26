@@ -6,6 +6,8 @@ import { problem } from "./relay/routes.js";
 export const PROFILE_IMPORT_BODY_LIMIT = 256 * 1024;
 export const PROFILE_BODY_LIMIT = 16 * 1024;
 export const PROFILE_TIMEOUT_MS = 15_000;
+/** Answers can call a model upstream, which is capped at 45 s. */
+export const PROFILE_ANSWER_TIMEOUT_MS = 60_000;
 export const PROFILE_UPSTREAM_MAX_BYTES = 2 * 1024 * 1024;
 const FACT_ID = /^[a-z0-9_]{2,48}$/;
 const DOCUMENT_ID = /^d_[a-f0-9]{8,32}$/;
@@ -41,6 +43,8 @@ export interface ProfileProxyDeps {
   internalToken: string | undefined;
   fetch?: typeof fetch;
   timeoutMs?: number;
+  /** Timeout for POST .../answer (a typed answer may call a model upstream). Defaults to PROFILE_ANSWER_TIMEOUT_MS. */
+  answerTimeoutMs?: number;
 }
 
 const noStore = (r: Response): Response => {
@@ -93,6 +97,7 @@ export function profileProxy(deps: ProfileProxyDeps) {
   const doFetch = deps.fetch ?? fetch;
   const base = deps.agentsUrl.replace(/\/$/, "");
   const timeout = deps.timeoutMs ?? PROFILE_TIMEOUT_MS;
+  const answerTimeout = deps.answerTimeoutMs ?? PROFILE_ANSWER_TIMEOUT_MS;
   const onError = () => noStore(problem(413, "payload too large"));
   const importLimit = bodyLimit({ maxSize: PROFILE_IMPORT_BODY_LIMIT, onError });
   const smallLimit = bodyLimit({ maxSize: PROFILE_BODY_LIMIT, onError });
@@ -158,7 +163,7 @@ export function profileProxy(deps: ProfileProxyDeps) {
   app.get("/v1/profile/questions", (c) => forward("GET", "/v1/profile/questions", query(c), undefined, timeout));
   app.post("/v1/profile/questions/:id/answer", smallLimit, async (c) => {
     const id = questionId(c);
-    return typeof id === "string" ? forward("POST", `/v1/profile/questions/${id}/answer`, "", await bodyText(c), timeout) : id;
+    return typeof id === "string" ? forward("POST", `/v1/profile/questions/${id}/answer`, "", await bodyText(c), answerTimeout) : id;
   });
   app.post("/v1/profile/questions/:id/dismiss", (c) => {
     const id = questionId(c);
