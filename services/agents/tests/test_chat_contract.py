@@ -72,7 +72,7 @@ def _sample(shape: str) -> str:
     """A concrete anchor for a registry shape such as `btn:edit-score-<key>` or `finding:<persona>:<n>`."""
     prefix = shape.split(":", 1)[0]
     s = shape.replace("<CC>", "PL").replace("<f>", "seed").replace("<providerId>", "anthropic")
-    s = s.replace("<persona>", "market").replace("<n>", "1")
+    s = s.replace("<persona>", "market").replace("<n>", "1").replace("<qid>", "q_0a1b2c3d")
     if prefix == "stage":
         s = "stage:report"
     if prefix == "persona":
