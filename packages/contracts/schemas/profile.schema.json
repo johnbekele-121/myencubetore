@@ -33,7 +33,12 @@
         "status": { "enum": ["pending", "confirmed"] },
         "source": { "type": "string", "maxLength": 40 },
         "level": { "type": "number", "minimum": 0, "maximum": 3 },
-        "props": { "$ref": "#/$defs/FactProps" }
+        "props": { "$ref": "#/$defs/FactProps" },
+        "openQuestionIds": {
+          "type": "array", "uniqueItems": true, "maxItems": 20,
+          "items": { "type": "string", "pattern": "^q_[a-f0-9]{8,32}$" },
+          "description": "Present and non-empty while an open ProfileQuestion involves this fact."
+        }
       }
     },
     "DroppedCounts": {
@@ -71,6 +76,7 @@
         "kept": { "type": "integer", "minimum": 0, "description": "Sentences kept after the sensitivity filter" },
         "dropped": { "$ref": "#/$defs/DroppedCounts" },
         "facts": { "type": "integer", "minimum": 0, "description": "Facts proposed when processing finished" },
+        "questions": { "type": "integer", "minimum": 0, "description": "Open questions raised by this document" },
         "invalid": { "type": "integer", "minimum": 0 },
         "attempts": { "type": "integer", "minimum": 0 },
         "error": {
@@ -98,6 +104,7 @@
         "kept": { "type": "integer", "minimum": 0, "description": "Sentences kept after the sensitivity filter" },
         "dropped": { "$ref": "#/$defs/DroppedCounts" },
         "facts": { "type": "integer", "minimum": 0, "description": "Facts proposed when processing finished" },
+        "questions": { "type": "integer", "minimum": 0, "description": "Open questions raised by this document" },
         "invalid": { "type": "integer", "minimum": 0 },
         "attempts": { "type": "integer", "minimum": 0 },
         "error": {
@@ -150,6 +157,74 @@
       "properties": {
         "facts": { "type": "array", "maxItems": 500, "items": { "$ref": "#/$defs/Fact" } },
         "imports": { "type": "array", "maxItems": 10, "items": { "$ref": "#/$defs/ImportLogEntry" } }
+      }
+    },
+    "ProfileQuestionKind": {
+      "enum": ["conflict", "duplicate", "ambiguous", "unclear-type", "missing-detail"],
+      "description": "Why the profile service is asking: facts contradict, repeat, are vague, have an uncertain type, or lack a detail."
+    },
+    "ProfileQuestionStatus": { "enum": ["open", "resolved", "dismissed"] },
+    "ProfileQuestionOption": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["value", "label"],
+      "description": "One choice. How it changes facts is stored inside the profile service and is not part of the payload.",
+      "properties": {
+        "value": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,39}$" },
+        "label": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "description": { "type": "string", "minLength": 1, "maxLength": 240 }
+      }
+    },
+    "ProfileQuestionAnswer": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "POST /v1/profile/questions/:id/answer body: one option value, free text, or both.",
+      "properties": {
+        "selected": { "type": "array", "minItems": 1, "maxItems": 1, "items": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,39}$" } },
+        "text": { "type": "string", "minLength": 1, "maxLength": 1000 }
+      },
+      "anyOf": [{ "required": ["selected"] }, { "required": ["text"] }]
+    },
+    "ProfileQuestion": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "A clarification question about imported facts, answered by the builder. Owned by the profile service.",
+      "required": ["id", "kind", "text", "factIds", "options", "allowOther", "status", "createdAt"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^q_[a-f0-9]{8,32}$" },
+        "kind": { "$ref": "#/$defs/ProfileQuestionKind" },
+        "text": { "type": "string", "minLength": 5, "maxLength": 300 },
+        "factIds": { "type": "array", "minItems": 1, "maxItems": 6, "uniqueItems": true, "items": { "type": "string", "pattern": "^[a-z0-9_]{2,48}$" } },
+        "options": { "type": "array", "maxItems": 5, "items": { "$ref": "#/$defs/ProfileQuestionOption" } },
+        "allowOther": { "type": "boolean" },
+        "status": { "$ref": "#/$defs/ProfileQuestionStatus" },
+        "createdAt": { "type": "string", "maxLength": 40, "description": "ISO-8601 UTC timestamp" },
+        "documentId": { "type": "string", "pattern": "^d_[a-f0-9]{8,32}$" },
+        "why": { "type": "string", "minLength": 1, "maxLength": 240 },
+        "answer": { "$ref": "#/$defs/ProfileQuestionAnswer" },
+        "answeredAt": { "type": "string", "maxLength": 40, "description": "ISO-8601 UTC timestamp" },
+        "outcome": { "type": "string", "minLength": 1, "maxLength": 400, "description": "Plain sentence saying what changed, e.g. which fact was kept." }
+      }
+    },
+    "ProfileQuestionList": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "GET /v1/profile/questions.",
+      "required": ["questions", "open"],
+      "properties": {
+        "questions": { "type": "array", "maxItems": 200, "items": { "$ref": "#/$defs/ProfileQuestion" } },
+        "open": { "type": "integer", "minimum": 0, "description": "Number of open questions" }
+      }
+    },
+    "ProfileQuestionResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Response of POST /v1/profile/questions/:id/answer and /dismiss.",
+      "required": ["question", "facts", "removed"],
+      "properties": {
+        "question": { "$ref": "#/$defs/ProfileQuestion" },
+        "facts": { "type": "array", "maxItems": 50, "items": { "$ref": "#/$defs/Fact" }, "description": "Facts changed or created by the answer, in their new state" },
+        "removed": { "type": "array", "maxItems": 50, "items": { "type": "string", "pattern": "^[a-z0-9_]{2,48}$" }, "description": "Fact ids that no longer exist" }
       }
     },
     "MergeRequest": {

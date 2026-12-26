@@ -566,3 +566,65 @@ def test_run_start_request_brief_optional():
     assert RunStartRequest.model_validate(base).brief is None
     assert IdeaBrief(problem="unknown").dump() == {"problem": "unknown"}
     assert _runs_errors("RunStartRequest", {**base, "brief": {"nope": "x"}})
+
+
+# ---------- profile clarification questions ----------
+def _profile_errors(name: str, payload):
+    return schemas.def_errors("profile", name, payload)
+
+
+def test_profile_question_models_agree_with_schema():
+    import pytest
+    from mye_kit.contracts import (
+        Fact,
+        ProfileQuestion,
+        ProfileQuestionAnswer,
+        ProfileQuestionList,
+        ProfileQuestionOption,
+        ProfileQuestionResult,
+    )
+    from pydantic import ValidationError
+
+    opts = [ProfileQuestionOption(value="keep_first", label="Six years of backend engineering in Python",
+                                  description="Keep this one"),
+            ProfileQuestionOption(value="keep_both", label="Keep both")]
+
+    def mk(kind, **kw):
+        base = dict(id="q_0a1b2c3d", kind=kind, text="Which describes your team experience?",
+                    fact_ids=["team_lead", "team_four"], options=opts, allow_other=True, status="open",
+                    created_at="2026-12-22T10:00:00.000Z", document_id="d_0a1b2c3d", why="Two facts overlap")
+        return ProfileQuestion(**{**base, **kw})
+
+    for kind in ("conflict", "duplicate", "ambiguous", "unclear-type", "missing-detail"):
+        q = mk(kind)
+        assert _profile_errors("ProfileQuestion", q.dump()) == []
+        assert ProfileQuestion.model_validate(q.dump()) == q
+    assert mk("conflict").dump()["factIds"] == ["team_lead", "team_four"]
+
+    assert _profile_errors("ProfileQuestionAnswer", {}) != []
+    assert _profile_errors("ProfileQuestionAnswer", {"selected": ["a", "b"]}) != []
+    with pytest.raises(ValidationError):
+        ProfileQuestionAnswer()
+    with pytest.raises(ValidationError):
+        ProfileQuestionAnswer(selected=["a", "b"])
+    with pytest.raises(ValidationError):
+        mk("conflict", fact_ids=[f"fact_{i}" for i in range(7)])
+    too_many = mk("conflict").dump() | {"factIds": [f"fact_{i}" for i in range(7)]}
+    assert _profile_errors("ProfileQuestion", too_many) != []
+
+    plain = Fact(id="python_prod", text="Six years of backend engineering in Python", node_type="Skill",
+                 tier="profile", confidence="high", status="pending", source="paste", level=3)
+    flagged = plain.model_copy(update={"open_question_ids": ["q_0a1b2c3d"]})
+    assert "openQuestionIds" not in plain.dump()
+    for f in (plain, flagged):
+        assert _profile_errors("Fact", f.dump()) == []
+        assert Fact.model_validate(f.dump()) == f
+    assert flagged.dump()["openQuestionIds"] == ["q_0a1b2c3d"]
+
+    answered = mk("conflict", status="resolved", answer=ProfileQuestionAnswer(selected=["keep_first"]),
+                  answered_at="2026-12-22T10:05:00.000Z", outcome="Kept the Python backend fact.")
+    res = ProfileQuestionResult(question=answered, facts=[plain], removed=["team_four"])
+    assert _profile_errors("ProfileQuestionResult", res.dump()) == []
+    assert ProfileQuestionResult.model_validate(res.dump()) == res
+    lst = ProfileQuestionList(questions=[mk("duplicate"), answered], open=1)
+    assert _profile_errors("ProfileQuestionList", lst.dump()) == []

@@ -231,6 +231,99 @@ class BuilderGraph(Model):
     edges: list[Edge] = Field(default_factory=list)
 
 
+# ---------- profile facts and clarification questions ----------
+FactNodeType = Literal[
+    "Skill", "Domain", "Role", "Org", "Education", "Asset", "Finance", "Constraint", "Goal",
+    "Idea", "Preference", "Unknown",
+]
+FactId = Annotated[str, Field(pattern=r"^[a-z0-9_]{2,48}$")]
+ProfileQuestionId = Annotated[str, Field(pattern=r"^q_[a-f0-9]{8,32}$")]
+ProfileDocumentId = Annotated[str, Field(pattern=r"^d_[a-f0-9]{8,32}$")]
+ProfileQuestionKind = Literal["conflict", "duplicate", "ambiguous", "unclear-type", "missing-detail"]
+ProfileQuestionStatus = Literal["open", "resolved", "dismissed"]
+
+
+class FactProps(Model):
+    value: Annotated[float, Field(ge=0, le=1_000_000_000)] | None = None
+    metric: Literal["net_monthly", "expenses_monthly", "startup_budget", "reserve"] | None = None
+    blocking: bool | None = None
+    capabilities: Annotated[list[Annotated[str, Field(max_length=64)]], Field(max_length=3)] | None = None
+
+
+class Fact(Model):
+    id: FactId
+    text: Annotated[str, Field(min_length=2, max_length=300)]
+    node_type: FactNodeType
+    tier: Tier
+    confidence: Literal["low", "med", "high"]
+    status: Literal["pending", "confirmed"]
+    source: Annotated[str, Field(max_length=40)]
+    level: Annotated[float, Field(ge=0, le=3)] | None = None
+    props: FactProps | None = None
+    open_question_ids: Annotated[list[ProfileQuestionId], Field(max_length=20)] | None = None
+
+    @field_validator("open_question_ids")
+    @classmethod
+    def _unique_questions(cls, v: list[str] | None) -> list[str] | None:
+        if v is not None and len(set(v)) != len(v):
+            raise ValueError("openQuestionIds must be unique")
+        return v
+
+
+class ProfileQuestionOption(Model):
+    value: Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,39}$")]
+    label: Annotated[str, Field(min_length=1, max_length=120)]
+    description: Annotated[str, Field(min_length=1, max_length=240)] | None = None
+
+
+class ProfileQuestionAnswer(Model):
+    selected: Annotated[
+        list[Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,39}$")]],
+        Field(min_length=1, max_length=1),
+    ] | None = None
+    text: Annotated[str, Field(min_length=1, max_length=1000)] | None = None
+
+    @model_validator(mode="after")
+    def _has_answer(self) -> ProfileQuestionAnswer:
+        if self.selected is None and self.text is None:
+            raise ValueError("at least one of selected, text is required")
+        return self
+
+
+class ProfileQuestion(Model):
+    id: ProfileQuestionId
+    kind: ProfileQuestionKind
+    text: Annotated[str, Field(min_length=5, max_length=300)]
+    fact_ids: Annotated[list[FactId], Field(min_length=1, max_length=6)]
+    options: Annotated[list[ProfileQuestionOption], Field(max_length=5)]
+    allow_other: bool
+    status: ProfileQuestionStatus
+    created_at: Annotated[str, Field(max_length=40)]
+    document_id: ProfileDocumentId | None = None
+    why: Annotated[str, Field(min_length=1, max_length=240)] | None = None
+    answer: ProfileQuestionAnswer | None = None
+    answered_at: Annotated[str, Field(max_length=40)] | None = None
+    outcome: Annotated[str, Field(min_length=1, max_length=400)] | None = None
+
+    @field_validator("fact_ids")
+    @classmethod
+    def _unique_facts(cls, v: list[str]) -> list[str]:
+        if len(set(v)) != len(v):
+            raise ValueError("factIds must be unique")
+        return v
+
+
+class ProfileQuestionList(Model):
+    questions: list[ProfileQuestion]
+    open: Annotated[int, Field(ge=0)]
+
+
+class ProfileQuestionResult(Model):
+    question: ProfileQuestion
+    facts: list[Fact]
+    removed: list[FactId]
+
+
 # ---------- persona ----------
 ToolName = Literal[
     "web_search", "fetch_source", "cite", "graph_query", "engine_score", "engine_unit_economics",
