@@ -10,6 +10,18 @@ import type {
   CoverageRow,
   DroppedCounts,
   GraphEdge as ContractGraphEdge,
+  Idea as ContractIdea,
+  IdeaBrief,
+  IdeaCreate,
+  IdeaUpdate,
+  IntakeAnswer,
+  IntakeAnswerRequest,
+  IntakeExchange,
+  IntakeField,
+  IntakeOption,
+  IntakeQuestion,
+  IntakeState,
+  PartialScenario,
   GraphNode as ContractGraphNode,
   ProfileAgentContext,
   StageState,
@@ -36,7 +48,7 @@ import type {
   Report,
   ReportDiff,
   ReportPatch,
-  RunStartRequest,
+  RunCreateRequest,
   RunStartResponse,
   RunStatus,
   Finding,
@@ -46,6 +58,7 @@ import type {
 } from "@mye/contracts";
 
 export type { ReportDiff, CoverageRow, PrototypeSpec, BuildPlan, LaunchBundle, StageState };
+export type { IdeaBrief, IdeaCreate, IdeaUpdate, IntakeAnswer, IntakeAnswerRequest, IntakeExchange, IntakeField, IntakeOption, IntakeQuestion, IntakeState, PartialScenario, RunCreateRequest };
 
 /** POST /v1/ideas/:id/answers response. */
 export interface AnswerResult {
@@ -59,18 +72,8 @@ export interface AnswerResult {
 
 export type Stage = "dd" | "prototype" | "plan" | "launch";
 
-export interface Idea {
-  id: string;
-  raw: string;
-  /** Short model-written title (3..80 chars); absent until the digest ran. */
-  title?: string;
-  /** One-sentence model-written summary (10..280 chars). */
-  summary?: string;
-  stage: Stage;
-  /** 0 until the pipeline wrote version 1. */
-  currentVersion: number;
-  createdAt: string;
-}
+/** The stored idea (contract). `intakeStatus` is absent until the guided intake was started. */
+export type Idea = ContractIdea;
 
 export interface VersionSummary {
   version: number;
@@ -263,14 +266,20 @@ export function createApi(opts: ApiOptions = {}) {
     ideas: {
       list: (o: Sig = {}) => request<Idea[]>("GET", "/v1/ideas", o),
       get: (id: string, o: Sig = {}) => request<Idea>("GET", `/v1/ideas/${e(id)}`, o),
-      /** `raw` 10..4000 chars. `id` optional (^[a-z0-9-]{3,64}$). */
-      create: (body: { raw: string; id?: string }) => request<Idea>("POST", "/v1/ideas", { body }),
-      /** PATCH: at least one of `title` (3..80) and `summary` (10..280). */
-      update: (id: string, patch: { title?: string; summary?: string }) => request<Idea>("PATCH", `/v1/ideas/${e(id)}`, { body: patch }),
+      /** `{ raw }` (10..4000 chars, optional `id`) or `{ copyOf: ideaId }` (copies text, title, brief and scenario). */
+      create: (body: IdeaCreate) => request<Idea>("POST", "/v1/ideas", { body }),
+      /** PATCH: at least one of `title` (3..80), `summary` (10..280) and `scenario` ({ market?, funding? }). */
+      update: (id: string, patch: IdeaUpdate) => request<Idea>("PATCH", `/v1/ideas/${e(id)}`, { body: patch }),
       /** Regenerate title and summary (model call). 429 budget, 502, 503 no provider, 504. */
       digest: (id: string) => request<Idea>("POST", `/v1/ideas/${e(id)}/digest`, { body: {} }),
       /** Move to the next stage. Rejects with ApiError 409 (body has overall/gate) when below the gate. */
       setStage: (id: string, to: Stage) => request<StageResult>("POST", `/v1/ideas/${e(id)}/stage`, { body: { to } }),
+    },
+    intake: {
+      /** Current intake state; `status: "none"` means it was never started (POST `{}` starts it). */
+      get: (ideaId: string, o: Sig = {}) => request<IntakeState>("GET", `/v1/ideas/${e(ideaId)}/intake`, o),
+      /** `{}` starts or resumes; `answers`, `finish`, `restart` advance it. A model call: may take seconds. 409 turn running, 422 invalid answer, 429 budget, 502/503/504 model. */
+      answer: (ideaId: string, body: IntakeAnswerRequest = {}, o: Sig = {}) => request<IntakeState>("POST", `/v1/ideas/${e(ideaId)}/intake`, { ...o, body }),
     },
     stages: {
       /** Current stage and the gate for the next move. */
@@ -302,7 +311,8 @@ export function createApi(opts: ApiOptions = {}) {
       submit: (ideaId: string, patch: ReportPatch) => request<PatchResult>("POST", `/v1/reports/${e(ideaId)}/patches`, { body: patch }),
     },
     runs: {
-      start: (body: RunStartRequest) => request<RunStartResponse>("POST", "/v1/runs", { body }),
+      /** The server fills raw, scenario and brief from the idea. 409 `brief_incomplete` when the brief is not ready. */
+      start: (body: RunCreateRequest) => request<RunStartResponse>("POST", "/v1/runs", { body }),
       status: (runId: string, o: Sig = {}) => request<RunStatus>("GET", `/v1/runs/${e(runId)}`, o),
       cancel: (runId: string) => request<unknown>("POST", `/v1/runs/${e(runId)}/cancel`, { body: {} }),
       list: (ideaId: string, o: Sig = {}) => request<RunStatus[]>("GET", "/v1/runs", { ...o, query: { ideaId } }),

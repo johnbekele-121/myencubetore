@@ -6,14 +6,23 @@ const TEST_KEY = "sk-test-0000000000000000";
 test.skip(!process.env.MYE_E2E, "set MYE_E2E=1 to run the browser end-to-end tests");
 test.use({ baseURL: process.env.MYE_E2E_BASE_URL });
 
+/** The seeded ideas: `main` has a report, `pending` waits on its first questions, `ready` has a ready brief and no run. */
+interface Ids {
+  main: string;
+  pending: string;
+  ready: string;
+}
 interface Route {
   name: string;
-  path: (ideaId: string) => string;
+  path: (ids: Ids) => string;
   tab?: string; // profile tab anchor to click after load
 }
-const idea = (p: string) => (id: string) => `/ideas/${id}/${p}`;
+const idea = (p: string) => (ids: Ids) => `/ideas/${ids.main}/${p}`;
 const ROUTES: Route[] = [
   { name: "workspace", path: () => "/" },
+  { name: "brief-questions", path: (ids) => `/ideas/${ids.pending}/brief` },
+  { name: "brief-ready", path: (ids) => `/ideas/${ids.ready}/brief` },
+  { name: "brief-rerun", path: idea("brief") },
   { name: "desk", path: idea("desk") },
   { name: "report", path: idea("report") },
   { name: "versions", path: idea("versions") },
@@ -31,7 +40,7 @@ const VIEWPORTS = [
 ];
 const THEMES = ["light", "dark"] as const;
 
-let ideaId = "";
+const ids: Ids = { main: "", pending: "", ready: "" };
 
 /** Seeds once for the whole spec (the single test below), so a failing run does not re-seed per combination. */
 async function seed(playwright: PlaywrightTestArgs["playwright"], baseURL: string | undefined): Promise<void> {
@@ -48,13 +57,31 @@ async function seed(playwright: PlaywrightTestArgs["playwright"], baseURL: strin
   const route = { providerId: "mock", model: "mock-small", fallbacks: [] };
   await ok(await api.put("/v1/settings/tiers", { data: { fast: route, standard: route, deep: route } }), "tiers");
   await ok(await api.put("/v1/settings/search", { data: { backend: "off" } }), "search");
+  // Drives the guided intake like the web does: answer every open question with its first option (the market with GB) until the brief is ready.
+  type Question = { id: string; kind: string; options: { value: string }[] };
+  type Exchange = { question: Question; answer?: unknown };
+  const readyIdea = async (raw: string): Promise<string> => {
+    const created = await ok(await api.post("/v1/ideas", { data: { raw } }), "idea");
+    let state = await ok(await api.post(`/v1/ideas/${created.id}/intake`, { data: {} }), "intake start");
+    for (let turn = 0; turn < 8 && state.status !== "ready"; turn++) {
+      const answers = (state.exchanges as Exchange[])
+        .filter((x) => !x.answer)
+        .map(({ question: q }) => (q.kind === "country" ? { questionId: q.id, selected: ["GB"] } : q.options.length ? { questionId: q.id, selected: [q.options[0]?.value] } : { questionId: q.id, text: "A short example answer" }));
+      state = await ok(await api.post(`/v1/ideas/${created.id}/intake`, { data: answers.length ? { answers } : {} }), "intake answer");
+    }
+    expect(state.status, "the brief should be ready").toBe("ready");
+    return created.id;
+  };
   const raw = "A generic example service that matches surplus goods with nearby buyers.";
-  const created = await ok(await api.post("/v1/ideas", { data: { raw } }), "idea");
-  ideaId = created.id;
-  const run = await ok(await api.post("/v1/runs", { data: { ideaId, raw, scenario: { market: "GB", funding: "angel" } } }), "run");
+  ids.main = await readyIdea(raw);
+  const run = await ok(await api.post("/v1/runs", { data: { ideaId: ids.main } }), "run");
   await expect
     .poll(async () => (await (await api.get(`/v1/runs/${run.runId}`)).json()).state, { timeout: 120_000, intervals: [1000] })
     .not.toBe("running");
+  ids.ready = await readyIdea("A generic example marketplace for spare studio time.");
+  const pending = await ok(await api.post("/v1/ideas", { data: { raw: "A generic example tool for tracking shared bicycle repairs." } }), "idea");
+  await ok(await api.post(`/v1/ideas/${pending.id}/intake`, { data: {} }), "intake start");
+  ids.pending = pending.id;
   await ok(await api.post("/v1/profile/import", { data: { text: "I build backend software in Python. I know logistics and marketplace operations.", source: "paste" } }), "profile import");
   await api.dispose();
 }
@@ -72,7 +99,7 @@ const allowedStatus = (method: string, url: URL, status: number): boolean =>
   status < 500 && EMPTY_STATES.some((e) => e.method === method && e.status === status && e.path.test(url.pathname));
 
 async function visit(page: Page, r: Route): Promise<void> {
-  await page.goto(r.path(ideaId));
+  await page.goto(r.path(ids));
   await page.locator("h1").first().waitFor({ state: "attached", timeout: 5_000 }).catch(() => undefined); // a missing h1 is reported by the check
   if (r.tab) await page.locator(`[data-anchor="${r.tab}"]`).click();
   await page.waitForLoadState("networkidle");

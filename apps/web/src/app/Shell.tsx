@@ -189,7 +189,7 @@ export function Shell() {
   }, [chatOpen, chatLayout]);
 
   const seg = pathname.split("/")[3];
-  const switchTo = (id: string) => navigate(`/ideas/${encodeURIComponent(id)}/${routeIdea && seg ? seg : "report"}`);
+  const switchTo = (id: string) => navigate(`/ideas/${encodeURIComponent(id)}/${routeIdea && seg && seg !== "brief" ? seg : "report"}`);
   const sorted = ideaList ? [...ideaList].sort((a, b) => (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : 0)) : [];
   const switcherItems: MenuItem[] = [
     ...sorted.slice(0, MAX_SWITCHER_IDEAS).map((i): MenuItem => ({ id: i.id, label: ideaTitle(i), ...(i.id === ideaId ? { icon: "check" as const } : {}), onSelect: () => switchTo(i.id) })),

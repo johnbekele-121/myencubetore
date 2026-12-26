@@ -62,7 +62,7 @@ describe("workspace", () => {
     </ToastProvider>
   );
 
-  it("keeps the new-idea draft across a remount and clears it once the run started, refreshing runs:<id>", async () => {
+  it("keeps the new-idea draft across a remount and clears it once the idea exists", async () => {
     const f = stub(routes());
     const first = render(ui());
     await userEvent.click((await screen.findAllByRole("button", { name: "New idea" }))[0] as HTMLElement);
@@ -71,10 +71,10 @@ describe("workspace", () => {
     render(ui());
     await userEvent.click((await screen.findAllByRole("button", { name: "New idea" }))[0] as HTMLElement);
     expect(screen.getByLabelText("Your idea")).toHaveValue("A fresh example idea text");
-    await waitFor(() => expect(hits(f, "GET", "/v1/runs?")).toBe(1));
-    await userEvent.click(screen.getByRole("button", { name: "Start due diligence" }));
-    await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent("/desk?run=run-9"));
-    expect(hits(f, "GET", "/v1/runs?")).toBeGreaterThanOrEqual(2); // the Desk's newest-run list is not stale
+    await userEvent.click(screen.getByRole("button", { name: "Continue" }));
+    await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent("/ideas/new-example/brief"));
+    expect(hits(f, "POST", "/v1/ideas")).toBe(1);
+    expect(hits(f, "POST", "/v1/runs")).toBe(0); // the run starts only from the ready brief
     expect(sessionStorage.length).toBe(0);
   });
 });

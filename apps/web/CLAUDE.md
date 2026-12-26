@@ -5,7 +5,7 @@ Static SPA (React 19 + Vite + TS strict + react-router). Built to `apps/web/dist
 ## Layout
 
 - `src/app/**`: shell, routes, nav, theme. Owned by the shell worker. Feature workers do not edit it.
-- `src/features/<workspace|desk|report|versions|settings>/index.tsx`: ONE default export per feature (lazy-loaded). A feature worker edits only its own folder.
+- `src/features/<workspace|intake|desk|report|versions|settings>/index.tsx`: ONE default export per feature (lazy-loaded). A feature worker edits only its own folder.
 - `src/api/client.ts`: typed fetch client (`api`, `createApi({fetch})`, `ApiError`). Never log request bodies (settings calls carry keys).
 - `src/state/runStore.ts`: `useRun(runId)` + pure `runReducer`. SSE comes from `@mye/events` `subscribeRun` (reorder by seq, Last-Event-ID reconnect); do not write another SSE parser.
 - `src/state/useQuery.ts`: cached fetch hook (`useQuery(key, fetcher)`, `invalidate`, `invalidatePrefix`).

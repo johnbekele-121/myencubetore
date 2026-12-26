@@ -113,57 +113,83 @@ describe("Workspace", () => {
     const f = setup({ "GET /v1/ideas": [] });
     await openForm();
     await userEvent.type(screen.getByLabelText("Your idea"), "short");
-    await userEvent.click(screen.getByRole("button", { name: "Start due diligence" }));
+    await userEvent.click(screen.getByRole("button", { name: "Continue" }));
     expect(screen.getByRole("alert")).toHaveTextContent(/at least 10 characters/);
     expect(f.calls.some((c) => c.method === "POST")).toBe(false);
   });
 
-  it("creates an idea and starts a run with the chosen scenario", async () => {
+  it("asks only for the idea text: no market or funding in the dialog", async () => {
+    setup({ "GET /v1/ideas": [] });
+    await openForm();
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByLabelText("Your idea")).toBeInTheDocument();
+    expect(within(dialog).queryByText("Launch market")).toBeNull();
+    expect(within(dialog).queryByRole("button", { name: "Angel" })).toBeNull();
+    expect(dialog.querySelector('[data-anchor="btn:create-idea"]')).not.toBeNull();
+  });
+
+  it("creates the idea from its text only and opens its brief", async () => {
     const f = setup({
       "GET /v1/ideas": [],
-      "POST /v1/ideas": () => json(makeIdea({ id: "new-example", raw: "A fresh example idea text" }), 201),
-      "POST /v1/runs": { runId: "run-9", ideaId: "new-example" },
+      "POST /v1/ideas": () => json(makeIdea({ id: "new-example", raw: "A fresh example idea text", currentVersion: 0 }), 201),
     });
     await openForm();
     await userEvent.type(screen.getByLabelText("Your idea"), "A fresh example idea text");
-    await userEvent.click(screen.getByRole("button", { name: "Other" }));
-    await userEvent.selectOptions(screen.getByLabelText("Country"), "NL");
-    expect(screen.getByText("Launching in Netherlands.")).toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: "Angel" }));
-    expect(screen.getByRole("button", { name: "Angel" })).toHaveAttribute("aria-pressed", "true");
-    await userEvent.click(screen.getByRole("button", { name: "Start due diligence" }));
-    await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent("/ideas/new-example/desk?run=run-9"));
-    const start = f.calls.find((c) => c.method === "POST" && c.url === "/v1/runs");
-    expect(start?.body).toEqual({ ideaId: "new-example", raw: "A fresh example idea text", scenario: { market: "NL", funding: "angel" } });
-  });
-
-  it("offers every country under Other and requires a choice", async () => {
-    const f = setup({ "GET /v1/ideas": [] });
-    await openForm();
-    await userEvent.type(screen.getByLabelText("Your idea"), "A fresh example idea text");
-    await userEvent.click(screen.getByRole("button", { name: "Other" }));
-    const select = screen.getByLabelText("Country");
-    expect(select.querySelectorAll("option").length).toBeGreaterThan(240);
-    expect(screen.getByRole("option", { name: "Poland (PL)" })).toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: "Start due diligence" }));
-    expect(screen.getByRole("alert")).toHaveTextContent("Choose a launch market country.");
-    expect(f.calls.some((c) => c.method === "POST")).toBe(false);
+    await userEvent.click(document.querySelector('[data-anchor="btn:create-idea"]') as HTMLElement);
+    await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent("/ideas/new-example/brief"));
+    expect(f.calls.find((c) => c.method === "POST" && c.url === "/v1/ideas")?.body).toEqual({ raw: "A fresh example idea text" });
+    expect(f.calls.some((c) => c.url.startsWith("/v1/runs") && c.method === "POST")).toBe(false);
   });
 
   it("shows API errors and does not re-create the idea on retry", async () => {
     let attempts = 0;
     const f = setup({
       "GET /v1/ideas": [],
-      "POST /v1/ideas": () => json(makeIdea({ id: "new-example", raw: "A fresh example idea text" }), 201),
-      "POST /v1/runs": () => (++attempts === 1 ? json({ error: "run rejected", messages: ["no provider configured"] }, 400) : { runId: "run-2", ideaId: "new-example" }),
+      "POST /v1/ideas": () => (++attempts === 1 ? json({ error: "idea rejected", messages: ["storage is read-only"] }, 400) : json(makeIdea({ id: "new-example", raw: "A fresh example idea text" }), 201)),
     });
     await openForm();
     await userEvent.type(screen.getByLabelText("Your idea"), "A fresh example idea text");
-    await userEvent.click(screen.getByRole("button", { name: "Start due diligence" }));
-    expect((await screen.findAllByText("no provider configured")).length).toBeGreaterThan(0);
-    await userEvent.click(screen.getByRole("button", { name: "Start due diligence" }));
-    await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent("run=run-2"));
-    expect(f.calls.filter((c) => c.method === "POST" && c.url === "/v1/ideas")).toHaveLength(1);
+    await userEvent.click(screen.getByRole("button", { name: "Continue" }));
+    expect((await screen.findAllByText("storage is read-only")).length).toBeGreaterThan(0);
+    await userEvent.click(screen.getByRole("button", { name: "Continue" }));
+    await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent("/ideas/new-example/brief"));
+    expect(f.calls.filter((c) => c.method === "POST" && c.url === "/v1/ideas")).toHaveLength(2);
+  });
+
+  describe("draft ideas", () => {
+    const DRAFT = { id: "draft-idea", raw: "Cargo-bike rental for city couriers", currentVersion: 0, intakeStatus: "ask" as const };
+
+    it("shows Draft and Continue brief instead of run status, and the action opens the brief", async () => {
+      setup({ "GET /v1/ideas": [makeIdea(DRAFT)], "GET /v1/runs": [] });
+      expect(await screen.findByText("Draft")).toBeInTheDocument();
+      expect(screen.queryByText("No runs")).toBeNull();
+      const btn = await screen.findByRole("button", { name: /Continue brief of/ });
+      expect(btn).toHaveAttribute("data-anchor", "btn:open-brief:draft-idea");
+      await userEvent.click(btn);
+      expect(screen.getByTestId("where")).toHaveTextContent("/ideas/draft-idea/brief");
+    });
+
+    it("opening the row goes to the brief, not the report", async () => {
+      setup({ "GET /v1/ideas": [makeIdea(DRAFT)], "GET /v1/runs": [] });
+      await userEvent.click(await screen.findByRole("button", { name: /^Cargo-bike rental/ }));
+      await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent("/ideas/draft-idea/brief"));
+    });
+
+    it("a ready idea, an idea with a report and a draft with a run keep the run status", async () => {
+      setup({
+        "GET /v1/ideas": [makeIdea({ ...DRAFT, id: "ready-idea", intakeStatus: "ready" }), makeIdea({ id: "reported-idea", currentVersion: 1 }), makeIdea({ ...DRAFT, id: "ran-idea" })],
+        "GET /v1/runs": [makeRunStatus({ state: "running" })],
+      });
+      await screen.findAllByText("Running");
+      expect(screen.queryByText("Draft")).toBeNull();
+      expect(screen.queryByRole("button", { name: /Continue brief/ })).toBeNull();
+    });
+
+    it("a ready idea without a run says No runs, not Draft", async () => {
+      setup({ "GET /v1/ideas": [makeIdea({ ...DRAFT, intakeStatus: "ready" })], "GET /v1/runs": [] });
+      expect(await screen.findByText("No runs")).toBeInTheDocument();
+      expect(screen.queryByText("Draft")).toBeNull();
+    });
   });
 
   describe("digested title and summary", () => {
@@ -274,20 +300,40 @@ describe("Workspace", () => {
       expect(screen.getByRole("button", { name: "Tidy up title" })).not.toBeDisabled();
     });
 
-    it("shows a busy label on the create button while the digest runs", async () => {
+    it("shows a busy label on the create button while the idea is saved", async () => {
       let release: (() => void) | undefined;
       setup({
         "GET /v1/ideas": [],
         "POST /v1/ideas": () => new Promise<Response>((r) => (release = () => r(json(makeIdea({ id: "new-example", ...TITLED }), 201)))) as unknown as object,
-        "POST /v1/runs": { runId: "run-9", ideaId: "new-example" },
       });
       await openForm();
       await userEvent.type(screen.getByLabelText("Your idea"), "A fresh example idea text");
-      await userEvent.click(screen.getByRole("button", { name: "Start due diligence" }));
-      const busy = await screen.findByRole("button", { name: /Reading your idea/ });
+      await userEvent.click(screen.getByRole("button", { name: "Continue" }));
+      const busy = await screen.findByRole("button", { name: /Saving your idea/ });
       expect(busy).toHaveAttribute("aria-busy", "true");
       release?.();
-      await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent("/ideas/new-example/desk"));
+      await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent("/ideas/new-example/brief"));
+    });
+
+    it("shows the brief read-only with Edit brief when the idea has one", async () => {
+      setupPanel({ ...TITLED, brief: { problem: "Couriers lose time parking", payer: "unknown" }, scenario: { market: "GB", funding: "angel" }, intakeStatus: "ready" });
+      const panel = await screen.findByRole("region", { name: "Selected idea" });
+      const brief = panel.querySelector("dl") as HTMLElement;
+      expect(brief).toHaveAttribute("aria-label", "Brief");
+      expect(within(brief).getByText("Couriers lose time parking")).toBeInTheDocument();
+      expect(within(brief).getByText("Unknown")).toBeInTheDocument();
+      expect(within(brief).getByText("United Kingdom")).toBeInTheDocument();
+      expect(within(brief).getByText("Angel")).toBeInTheDocument();
+      expect(within(panel).queryByText("Solution")).toBeNull(); // empty fields are not listed
+      const edit = within(panel).getByRole("button", { name: "Edit brief" });
+      expect(edit).toHaveAttribute("data-anchor", "btn:open-brief:example-tool-library");
+    });
+
+    it("offers Complete the brief for an idea without one", async () => {
+      setupPanel({});
+      const panel = await screen.findByRole("region", { name: "Selected idea" });
+      expect(panel.querySelector("dl")).toBeNull();
+      expect(within(panel).getByRole("button", { name: "Complete the brief" })).toHaveAttribute("data-anchor", "btn:open-brief:example-tool-library");
     });
   });
 });

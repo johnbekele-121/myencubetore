@@ -5,13 +5,13 @@ import { parseAnchor, type AnchorArea, type UiAction } from "@mye/contracts";
 type Kind = UiAction["kind"];
 
 /** Areas whose elements only show or reveal things (click / focus / navigate). */
-const VIEW_AREAS: ReadonlySet<AnchorArea> = new Set<AnchorArea>(["stage", "tab", "persona", "dim", "kpi", "finding", "flag", "source", "assumption", "graph-node", "coverage", "qa", "qa-input", "verdict", "alt", "feat"]);
+const VIEW_AREAS: ReadonlySet<AnchorArea> = new Set<AnchorArea>(["stage", "tab", "persona", "dim", "kpi", "finding", "flag", "source", "assumption", "graph-node", "coverage", "qa", "qa-input", "verdict", "alt", "feat", "intake"]);
 
 /** Buttons that only open, close or preview. */
-const READ_ONLY_BTN = [/^new-idea$/, /^show-change$/, /^edit-score-[A-Za-z0-9_.-]+$/, /^merge-facts$/, /^edit-(prototype|plan)$/, /^open-chat$/, /^close-chat$/, /^export-pdf$/, /^edit-idea$/, /^cancel-edit-idea$/, /^show-original$/];
+const READ_ONLY_BTN = [/^new-idea$/, /^show-change$/, /^edit-score-[A-Za-z0-9_.-]+$/, /^merge-facts$/, /^edit-(prototype|plan)$/, /^open-chat$/, /^close-chat$/, /^export-pdf$/, /^edit-idea$/, /^cancel-edit-idea$/, /^show-original$/, /^intake-cancel$/];
 
 /** Read-only buttons that carry a sub segment (the row id), e.g. `btn:show-document:d_0a1b2c3d`. */
-const READ_ONLY_BTN_WITH_SUB = [/^show-document$/, /^show-idea$/];
+const READ_ONLY_BTN_WITH_SUB = [/^show-document$/, /^show-idea$/, /^intake-edit$/, /^open-brief$/];
 
 /** Chat's own controls: the executor never acts on them (it must not allow itself, or send a message for you). */
 const REFUSED = new Set(["btn:chat-allow", "btn:chat-skip", "btn:chat-stop-steps", "btn:chat-input", "btn:send-chat", "btn:cancel-chat"]);
@@ -50,6 +50,11 @@ const BTN_LABELS: Record<string, string> = {
   "delete-document": "Delete an imported document",
   "show-document": "Show the kept text of an imported document",
   "new-idea": "Open the new-idea form",
+  "create-idea": "Create the idea and open its brief",
+  "intake-next": "Send the answers and get the next questions (model call)",
+  "intake-finish": "Skip the remaining brief questions (model call)",
+  "intake-restart": "Clear the brief and start the questions over",
+  "rerun-copy": "Create a copy of the idea for a new run",
   "save-idea": "Save the idea title and summary",
   "tidy-idea": "Regenerate the idea title and summary (model call)",
 };

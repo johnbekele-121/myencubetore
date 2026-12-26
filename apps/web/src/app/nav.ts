@@ -54,6 +54,7 @@ export function pageName(pathname: string): string {
   if (seg.length === 0) return "Workspace";
   if (seg[0] === "profile") return "Profile";
   if (seg[0] === "settings") return "Settings";
+  if (seg[0] === "ideas" && seg[2] === "brief") return "Brief";
   if (seg[0] === "ideas" && seg[2]) return STAGE_NAV.find((i) => i.id === seg[2])?.label ?? "Page not found";
   if (seg[0] === "ideas") return "Agent desk";
   return "Page not found";

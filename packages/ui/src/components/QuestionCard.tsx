@@ -50,7 +50,7 @@ export interface QuestionCardProps {
   /** Display text of a selected value that is not one of `options` (answered mode). */
   formatValue?: (value: string) => string;
   className?: string;
-  ref?: Ref<HTMLElement>;
+  ref?: Ref<HTMLElement> | undefined;
 }
 
 /**
