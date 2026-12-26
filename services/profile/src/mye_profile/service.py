@@ -305,6 +305,8 @@ class ProfileService:
 
     async def answer_question(self, qid: str, selected: str | None, text: str | None) -> dict[str, Any]:
         """Apply a choice or a free-text answer. Returns {question, facts, removed}; raises QuestionProblem."""
+        if (selected is None) == (text is None):  # exactly one of them
+            raise QuestionProblem(422, "invalid_request", "send either one selected option or text")
         raw = await self._io(self.store.question_raw, qid)
         if raw is None:
             raise QuestionProblem(404, "not_found", "no such question")
@@ -318,13 +320,15 @@ class ProfileService:
                 raise QuestionProblem(422, "invalid_request", "the selected value is not one of the options")
             answer, action = {"selected": [selected]}, opt["action"]
         else:
+            facts = [f for i in raw["factIds"] if (f := await self._io(self.store.fact, i)) is not None]
+            if any(f["tier"] == "private" for f in facts):  # private facts never go to a model, so no typed answer
+                raise QuestionProblem(422, "invalid_request", "this question has no free-text answer")
             res = await asyncio.to_thread(filter_text, text or "", self.filter_engine())
             kept = "\n".join(res.kept).strip()
             log.info("profile answer: %d chars, %d sentences kept, dropped %s", len(text or ""), len(res.kept),
                      dict(sorted(res.dropped.items())))
             if not kept:
                 raise QuestionProblem(422, "nothing_to_store", "nothing in the answer can be stored")
-            facts = [f for i in raw["factIds"] if (f := await self._io(self.store.fact, i)) is not None]
             try:
                 router = self._router() if self._router is not None else None
                 action = await map_answer(router, raw, facts, kept, user_id=self._user, check=self.text_ok,
@@ -343,8 +347,9 @@ class ProfileService:
             raise QuestionProblem(404, "not_found", "no such question")
         if outcome == "not_open":
             raise QuestionProblem(409, "not_open", "the question is no longer open")
-        if selected is not None:
-            raise QuestionProblem(422, "invalid_request", "the selected value is not one of the options")
+        if selected is not None:  # the option can no longer be applied: close or trim the question
+            await self._io(self.store.reconcile_question, qid)
+            raise QuestionProblem(409, "not_open", "the question can no longer be answered this way")
         raise QuestionProblem(502, "clarify_failed", "the answer could not be applied")
 
     async def dismiss_question(self, qid: str) -> dict[str, Any]:
@@ -354,11 +359,6 @@ class ProfileService:
         if outcome == "not_open" or result is None:
             raise QuestionProblem(409, "not_open", "the question is no longer open")
         return result
-
-    def confirm_many(self, ids: list[str]) -> dict[str, Any]:
-        """Bulk confirm; facts with an open question are skipped and counted."""
-        facts, skipped, missing = self.store.confirm_many(ids)
-        return {"facts": facts, "skipped": skipped, "missing": missing}
 
     # ---------- derived numbers ----------
     def _finance_derived(self, private_nodes: list[dict[str, Any]]) -> dict[str, Any]:

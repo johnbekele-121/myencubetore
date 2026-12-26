@@ -521,29 +521,6 @@ class ProfileStore:
             return self._dec(c, [self._fact(self._fact_row(c, fid))])[0]  # type: ignore[arg-type]
         return self._tx(run)
 
-    def confirm_many(self, ids: Iterable[str]) -> tuple[list[dict[str, Any]], int, int]:
-        """Bulk confirm: facts with an open question are skipped. Returns (confirmed now, skipped, missing)."""
-        def run(c: sqlite3.Connection) -> tuple[list[dict[str, Any]], int, int]:
-            omap = self._open_map(c)
-            done: list[str] = []
-            skipped = missing = 0
-            for fid in dict.fromkeys(ids):
-                r = self._fact_row(c, fid)
-                if r is None:
-                    missing += 1
-                elif r["status"] == "confirmed":
-                    continue
-                elif fid in omap:
-                    skipped += 1
-                else:
-                    self._confirm_row(c, r)
-                    done.append(fid)
-            if done:
-                self._bump(c)
-            facts = [self._fact(self._fact_row(c, i)) for i in done]  # type: ignore[arg-type]
-            return self._dec(c, facts), skipped, missing
-        return self._tx(run)
-
     def _confirm_row(self, c: sqlite3.Connection, r: sqlite3.Row) -> None:
         c.execute("UPDATE facts SET status='confirmed' WHERE user_id=? AND id=?", (self.user, r["id"]))
         self._put_node(c, r, r["text"])
@@ -712,26 +689,55 @@ class ProfileStore:
             return None if a["factId"] in gone else a
         return a
 
+    def _shrink(self, c: sqlite3.Connection, r: sqlite3.Row, left: list[str], opts: list[dict[str, Any]]) -> None:
+        """Store a question's reduced facts and options (descriptions re-derived from the actions); close it when
+        it can no longer be answered: no facts, too few facts for a conflict or duplicate, or too few options."""
+        if opts:
+            facts = {i: self._fact(row) for i in left if (row := self._fact_row(c, i)) is not None}
+            texts = Q.texts_of(facts)
+            opts = [{**o, "description": Q.describe(o["action"], left, texts)} for o in opts]
+        if (not left or (r["kind"] in ("conflict", "duplicate") and len(left) < 2)
+                or (len(opts) < 2 and not r["allow_other"])):
+            c.execute("UPDATE questions SET status='dismissed', outcome=?, fact_ids=?, options=?"
+                      " WHERE user_id=? AND id=?", (Q.AUTO_DISMISSED, json.dumps(left or json.loads(r["fact_ids"])),
+                                                     json.dumps(opts), self.user, r["id"]))
+        else:
+            c.execute("UPDATE questions SET fact_ids=?, options=? WHERE user_id=? AND id=?",
+                      (json.dumps(left), json.dumps(opts), self.user, r["id"]))
+
     def _prune(self, c: sqlite3.Connection, gone: set[str], skip_q: str | None = None) -> None:
         """Facts are gone: take them out of open questions; a question left without enough facts or options closes."""
         for r in c.execute("SELECT * FROM questions WHERE user_id=? AND status='open'", (self.user,)).fetchall():
             fids = json.loads(r["fact_ids"])
             if r["id"] == skip_q or not gone & set(fids):
                 continue
-            left = [i for i in fids if i not in gone]
             opts = []
             for o in json.loads(r["options"]):
                 a = self._prune_action(o["action"], gone)
                 if a is not None:
                     opts.append({**o, "action": a})
-            if (not left or (r["kind"] in ("conflict", "duplicate") and len(left) < 2)
-                    or (len(opts) < 2 and not r["allow_other"])):
-                c.execute("UPDATE questions SET status='dismissed', outcome=?, fact_ids=?, options=?"
-                          " WHERE user_id=? AND id=?", (Q.AUTO_DISMISSED, json.dumps(left or fids), json.dumps(opts),
-                                                         self.user, r["id"]))
-            else:
-                c.execute("UPDATE questions SET fact_ids=?, options=? WHERE user_id=? AND id=?",
-                          (json.dumps(left), json.dumps(opts), self.user, r["id"]))
+            self._shrink(c, r, [i for i in fids if i not in gone], opts)
+
+    def reconcile_question(self, qid: str) -> None:
+        """Drop what an open question can no longer do (missing facts, options whose action is stale) and close it
+        when nothing answerable is left."""
+        def run(c: sqlite3.Connection) -> None:
+            r = self._q_row(c, qid)
+            if r is None or r["status"] != "open":
+                return
+            fids = json.loads(r["fact_ids"])
+            left = [i for i in fids if self._fact_row(c, i) is not None]
+            opts = []
+            for o in json.loads(r["options"]):
+                a = self._prune_action(o["action"], set(fids) - set(left))
+                try:
+                    if a is not None:
+                        self._precheck(c, a, left)
+                        opts.append({**o, "action": a})
+                except StaleAction:
+                    continue
+            self._shrink(c, r, left, opts)
+        self._tx(run)
 
     def _refresh(self, c: sqlite3.Connection, fid: str) -> None:
         r = self._fact_row(c, fid)
@@ -744,6 +750,8 @@ class ProfileStore:
             raise StaleAction("fact is gone")
         props = json.loads(r["props"])
         tier = tier_for(node_type)  # type: ignore[arg-type]
+        if tier != r["tier"] or tier == "private":  # a type change never moves a fact between tiers
+            raise StaleAction("type change would change the tier")
         if node_type != "Constraint":
             props.pop("blocking", None)
         if tier != "profile":
@@ -753,6 +761,11 @@ class ProfileStore:
             props.pop("metric", None)
         c.execute("UPDATE facts SET node_type=?, tier=?, level=?, props=? WHERE user_id=? AND id=?",
                   (node_type, tier, r["level"] if node_type == "Skill" else None, json.dumps(props), self.user, fid))
+        # relations that only make sense for the old type go with it (ids stay: they are opaque)
+        for s_, rel, t_ in c.execute("SELECT s, rel, t FROM edges WHERE user_id=? AND t=?", (self.user, fid)).fetchall():
+            allowed = Q.REL_TARGETS.get(rel)
+            if allowed is not None and node_type not in allowed:
+                c.execute("DELETE FROM edges WHERE user_id=? AND s=? AND rel=? AND t=?", (self.user, s_, rel, t_))
         self._refresh(c, fid)
 
     def _set_text_props(self, c: sqlite3.Connection, fid: str, text: str | None, p: dict[str, Any] | None) -> None:
@@ -769,15 +782,30 @@ class ProfileStore:
                   (text if text is not None else r["text"], level, json.dumps(props), self.user, fid))
         self._refresh(c, fid)
 
-    def _apply(self, c: sqlite3.Connection, a: dict[str, Any], qfacts: list[str], qid: str
-               ) -> tuple[list[str], list[str], str]:
-        """Apply one stored action. Returns (changed ids, removed ids, outcome sentence).
-        Raises StaleAction (before any write) when its facts are gone or outside the question."""
+    def _precheck(self, c: sqlite3.Connection, a: dict[str, Any], qfacts: list[str]) -> dict[str, sqlite3.Row | None]:
+        """Re-validate an action against the facts as they are now (an earlier answer may have changed them).
+        Raises StaleAction; writes nothing."""
         refs = Q.action_ids(a)
         rows = {i: self._fact_row(c, i) for i in dict.fromkeys([*refs, *qfacts])}
         if not set(refs) <= set(qfacts) or any(rows[i] is None for i in refs):
             raise StaleAction("facts changed")
-        texts = {i: r["text"] for i, r in rows.items() if r is not None}
+        t = a["type"]
+        if t == "merge":
+            tiers = {rows[i]["tier"] for i in a["ids"]}  # type: ignore[index]
+            if len(tiers) != 1 or "private" in tiers or tier_for(a["nodeType"]) not in tiers:
+                raise StaleAction("facts of different tiers cannot be merged")
+        elif t in ("retype", "update"):
+            row = rows[a["factId"]]
+            if row["tier"] == "private" or (t == "retype" and tier_for(a["nodeType"]) != row["tier"]):  # type: ignore[index]
+                raise StaleAction("tier changed")
+        return rows
+
+    def _apply(self, c: sqlite3.Connection, a: dict[str, Any], qfacts: list[str], qid: str
+               ) -> tuple[list[str], list[str], str]:
+        """Apply one stored action. Returns (changed ids, removed ids, outcome sentence).
+        Raises StaleAction (before any write) when its facts are gone or outside the question."""
+        rows = self._precheck(c, a, qfacts)
+        texts = {i: r["text"] for i, r in rows.items() if r is not None and r["tier"] != "private"}
         t = a["type"]
         changed: list[str] = []
         removed: list[str] = []
