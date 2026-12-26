@@ -176,6 +176,7 @@ async def propose_patch(ctx: ToolContext, a: dict[str, Any]) -> dict[str, Any]:
     if len(ops_in) > _MAX_OPS:
         raise ToolError(f"too many ops (max {_MAX_OPS})")
     id_errs = _check_finding_ids(ctx, ops_in)
+    id_errs += await _check_graph_nodes(ctx, ops_in)
     ops = _fill_findings(ctx, ops_in)
     _reject_model_sources(ctx, ops)
     _check_scores(ctx, ops, id_errs)
@@ -253,6 +254,29 @@ def _check_finding_ids(ctx: ToolContext, ops: list[Any]) -> list[tuple[str, str]
         elif fid in taken:
             errs.append((path, f"{fid!r} is already used by a finding; choose another slug"))
         taken.add(fid)
+    return errs
+
+
+async def _check_graph_nodes(ctx: ToolContext, ops: list[Any]) -> list[tuple[str, str]]:
+    """Every node id of a `graph` grounding must exist in the builder graph (what graph_query returns)."""
+    wanted = [(i, o["finding"]["grounding"].get("nodeIds") or []) for i, o in enumerate(ops)
+              if isinstance(o, dict) and o.get("op") == "addFinding" and isinstance(o.get("finding"), dict)
+              and isinstance(o["finding"].get("grounding"), dict)
+              and o["finding"]["grounding"].get("kind") == "graph"]
+    if not wanted:
+        return []
+    try:
+        graph = await asyncio.to_thread(ctx.graph.graph, ctx.user_id)
+    except Exception:
+        raise ToolError("could not read the builder graph to check graph grounding; try again or use another "
+                        "grounding") from None
+    known = {n.get("id") for n in graph.get("nodes", []) if isinstance(n, dict)}
+    errs: list[tuple[str, str]] = []
+    for i, ids in wanted:
+        unknown = [x for x in dict.fromkeys(ids) if x not in known]
+        if unknown:
+            errs.append((f"ops[{i}].finding.grounding.nodeIds", f"unknown builder-graph node id(s) "
+                         f"{', '.join(map(repr, unknown[:5]))}; use only ids returned by graph_query"))
     return errs
 
 

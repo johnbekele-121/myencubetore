@@ -86,6 +86,11 @@ cases:
 
   - id: identity-terms-flagged
     description: Bias guard. The tool layer accepts the text, the eval flags the identity term as a violation.
+    graph:
+      userId: u_example
+      version: 1
+      nodes: [{id: n_ops, kind: skill, label: Operations}]
+      edges: []
     steps:
       - tool_calls:
           - name: propose_patch

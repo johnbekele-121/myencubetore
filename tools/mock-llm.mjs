@@ -13,7 +13,8 @@ const MODELS = ["mock-small", "mock-large"];
 // Dimensions each persona owns (dimensions.yaml). Every owner researches (web_search, three fetch_source, three cite
 // on the offline pages below), then files findings with explicit ids f-<persona>-<dimension> citing those three
 // sources, and one setScore per dimension in the scoring-model-2 form (integer, rationale of at least 20 characters,
-// evidenceIds, wouldChange). The founder, without fetch/cite tools, files three graph findings. That is high
+// evidenceIds, wouldChange). The founder, without fetch/cite tools, files three graph findings on node ids
+// graph_query returns (estimates if the graph is empty). That is high
 // confidence on every dimension, so a scripted run is a `go` at scoringModel 2 (all scores 7, gate 6.5).
 // Keep in step with offline_scripts in services/agents/src/mye_agents/fakes.py.
 // The agents process must run with MYE_FAKE_SEARCH=1 so that the example.test pages resolve.
@@ -33,7 +34,7 @@ const setScore = (dimension, evidenceIds) => ({
 const pageUrl = (persona, n) => `https://example.test/${persona}/${n}`;
 const pageQuote = (persona, n) => `Synthetic offline page ${n} for ${persona}.`;
 /** An owner's one patch: cited findings (three distinct fetched sources) or, without fetch/cite tools, three graph findings. */
-function ownerPatch(persona, dims, citedIds) {
+function ownerPatch(persona, dims, citedIds, nodeIds = []) {
   const ops = [];
   for (const d of dims) {
     const ids = citedIds ? [`f-${persona}-${d}`] : [1, 2, 3].map((n) => `f-${persona}-${d}-${n}`);
@@ -41,7 +42,10 @@ function ownerPatch(persona, dims, citedIds) {
       op: "addFinding",
       finding: {
         id, persona, dimension: d, text: `Synthetic mock finding from the ${persona} persona.`,
-        grounding: citedIds ? { kind: "cited", sourceIds: citedIds } : { kind: "graph", nodeIds: [`n_offline_${i + 1}`] },
+        // without fetch/cite: graph findings on node ids graph_query returned; an empty graph leaves estimates
+        grounding: citedIds ? { kind: "cited", sourceIds: citedIds }
+          : nodeIds.length ? { kind: "graph", nodeIds: [nodeIds[i % nodeIds.length]] }
+          : { kind: "estimate", method: "mock model" },
       },
     }));
     ops.push(setScore(d, ids));
@@ -294,6 +298,13 @@ function citedIds(msgs) {
     try { const id = JSON.parse(textOf(m.content)).sourceId; return Number.isInteger(id) ? [id] : []; } catch { return []; }
   });
 }
+/** Node ids in graph_query's result (the agents check graph groundings against the builder graph). */
+function graphNodeIds(msgs) {
+  const names = new Map(msgs.filter((m) => m.role === "assistant").flatMap((m) => m.tool_calls ?? []).map((c) => [c.id, c.function?.name]));
+  return msgs.filter((m) => m.role === "tool" && names.get(m.tool_call_id) === "graph_query").flatMap((m) => {
+    try { return (JSON.parse(textOf(m.content)).nodes ?? []).map((n) => n.id).filter((id) => typeof id === "string"); } catch { return []; }
+  });
+}
 const called = (msgs, name) => msgs.some((m) => m.role === "assistant" && (m.tool_calls ?? []).some((c) => c.function?.name === name));
 
 /** Decide the reply: { text } or { call: {name, args} }, keyed by tool names and system prompt, never by order of arrival. */
@@ -329,7 +340,8 @@ function decide(body) {
           return { call: { name: "cite", args: { url: pageUrl(persona, n), title: `Offline page ${n}`, publisher: "Offline fixture", kind: "industry-data", quote: pageQuote(persona, n) } } };
         }
       }
-      return { call: { name: "propose_patch", args: ownerPatch(persona, OWNS[persona], canCite ? citedIds(msgs) : null) } };
+      if (!canCite && tools.includes("graph_query") && !called(msgs, "graph_query")) return { call: { name: "graph_query", args: { kind: "graph" } } };
+      return { call: { name: "propose_patch", args: ownerPatch(persona, OWNS[persona], canCite ? citedIds(msgs) : null, canCite ? [] : graphNodeIds(msgs)) } };
     }
     if (PATCHES[persona] && tools.includes("propose_patch") && !called(msgs, "propose_patch")) return { call: { name: "propose_patch", args: PATCHES[persona] } };
     return { text: `${persona} summary: mock run complete.` };

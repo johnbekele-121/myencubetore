@@ -5,6 +5,11 @@ cases:
     description: Cites a procurement rule, reads derived builder coverage, asks who signs, proposes gtm findings and a score nudge.
     live: true
     graph_context: {capabilities: [backend, operations], gaps: [sales]}
+    graph:
+      userId: u_example
+      version: 1
+      nodes: [{id: gap_sales, kind: unknown, label: Sales experience}]
+      edges: []
     dossiers:
       customer: "Office managers pick the vendor for shared kitchen supplies."
     search:

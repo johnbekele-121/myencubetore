@@ -24,6 +24,7 @@ from .fakes import (
     OfflineFetcher,
     OfflineSearch,
     fake_engine,
+    offline_graph,
     offline_scripts,
 )
 from .llm.config import ProviderConfig
@@ -171,7 +172,7 @@ async def _run(a: argparse.Namespace) -> int:
     note("web search is offline in phase 1")
     engine = EngineClient(LocalTransport(fake_engine())) if a.fake else default_engine()
     search, fetcher = (OfflineSearch(), OfflineFetcher()) if a.fake else (FakeSearch(), FakeFetcher())
-    tools = ToolDeps(engine=engine, search=search, fetcher=fetcher, graph=FakeGraph())
+    tools = ToolDeps(engine=engine, search=search, fetcher=fetcher, graph=FakeGraph(graph=offline_graph()))
 
     bundle: BundleSink | None = None
     if a.api:
@@ -203,7 +204,14 @@ async def _run(a: argparse.Namespace) -> int:
     pipe = Pipeline(router=router, publisher=bus, sink=sink, tools=tools, max_concurrency=a.concurrency)
     req = RunRequest(run_id=run_id, idea_id=a.idea_id, user_id="local", raw_idea=a.idea,
                      scenario={"market": a.market, "funding": a.funding}, personas=a.personas)
-    result = await pipe.run(req)
+    try:
+        result = await pipe.run(req)
+    except RuntimeError as e:
+        if "engine_unavailable" not in str(e):
+            raise
+        _err("the score engine module (mye_engine) is not installed: build it with "
+             "`uv sync --all-packages` (needs the Rust toolchain), then run again")
+        return 2
 
     path = bundle.write() if bundle is not None else None
     landed = len(bundle.bundle()["patches"]) if bundle is not None and bundle.view is not None else proposed

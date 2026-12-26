@@ -158,3 +158,16 @@ def test_short_idea_is_a_usage_error(capsys):
     err = capsys.readouterr().err
     assert "at least 10 characters" in err
     assert "Traceback" not in err
+
+
+def test_missing_engine_module_is_a_one_line_error_with_exit_2(monkeypatch, capsys):
+    from mye_kit.engine import EngineError, InProcessTransport
+
+    def gone(self, envelope):
+        raise EngineError("engine_unavailable: run `uv sync --all-packages`")
+
+    monkeypatch.setattr(InProcessTransport, "send", gone)
+    code = main(["Cargo-bike rental for small shops", "--fake", "--quiet"])
+    err = capsys.readouterr().err
+    assert code == 2 and "mye_engine" in err and "uv sync --all-packages" in err
+    assert "Traceback" not in err and len(err.strip().splitlines()) == 1

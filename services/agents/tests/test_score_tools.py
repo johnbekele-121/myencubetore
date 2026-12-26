@@ -254,11 +254,14 @@ GAP_RATIONALES = [
     "Every input is an assumption, so the economics are shaky.",
     "The unit price is unverified and the churn is unconfirmed.",
     "Insufficient data on buyers means a cautious mid score.",
-    "We lack sources for the competitor list, so this stays moderate.",
+    "We could not find any sources for the competitor list, so this stays moderate.",
     "Not enough information was found about the incumbents.",
     "Based solely on assumptions about buyer behaviour.",
-    "Could not find any cited statute for the licence.",
+    "I could not find any cited statute for the licence.",
     "The estimates are not verified by any registry.",
+    "The licence duty is not yet confirmed.",
+    "No data was found on buyer counts.",
+    "The shop count could not be verified.",
 ]
 OK_RATIONALES = [
     "Reachable buyers number in the low thousands and one paid alternative exists, matching the 5-6 band.",
@@ -266,6 +269,12 @@ OK_RATIONALES = [
     "No data protection regime applies to the product, which fits the light-touch band criteria.",
     "Nobody has paid for or built a workaround, so the problem fits the 1-2 band.",
     "LTV to CAC is between 1 and 3 and payback is 12 to 24 months, matching the 5-6 band.",
+    "Couriers cannot find a cheaper alternative within the city, matching the 3-4 band.",
+    "Customers did not find any substitute that handles returns, matching the 7-8 band.",
+    "Incumbents lack a data moat, so switching costs are low, matching the 5-6 band.",
+    "Buyers have little information advantage over sellers, matching the 5-6 band.",
+    "Fees are limited to research grants only, matching the 5-6 band.",
+    "No sources of competition exist in the city, matching the 7-8 band.",
 ]
 
 
@@ -284,6 +293,11 @@ def test_guard_does_not_flag_any_rubric_criterion_or_summary():
         texts = [b["summary"] for b in r["bands"]] + [c for b in r["bands"] for c in b["criteria"]]
         for t in texts:
             assert score_rules.evidence_gap_match(t) is None, f"{key}: {t!r} matched the guard"
+
+
+def test_guard_skips_text_over_the_contract_bound():
+    assert score_rules.evidence_gap_match("no evidence " + "x" * 600) is None
+    assert score_rules.evidence_gap_match("no evidence " + "x" * 580)
 
 
 def test_pattern_list_is_one_tuple_of_compilable_regexes():
@@ -435,3 +449,50 @@ def test_cli_fake_run_prints_the_assessment_and_writes_it_to_the_bundle(tmp_path
     bundle = json.loads(out.read_text())
     assert bundle["assessment"]["assessed"] == 9
     assert bundle["report"]["scoringModel"] == 2
+
+
+# ---------- graph grounding is checked against the builder graph ----------
+def graph_ctx(node_ids):
+    from mye_agents.fakes import FakeGraph
+
+    ctx = make_ctx("founder")
+    nodes = [{"id": n, "type": "Skill", "label": n, "tier": "profile", "conf": "high", "status": "confirmed",
+              "src": "t"} for n in node_ids]
+    ctx.graph = FakeGraph(graph={"userId": "u", "version": 1, "nodes": nodes, "edges": []})
+    return ctx
+
+
+def graph_finding(fid, node_ids, dim="founder"):
+    return {"op": "addFinding", "finding": {"id": fid, "dimension": dim, "text": "Operations is covered.",
+                                            "grounding": {"kind": "graph", "nodeIds": node_ids}}}
+
+
+async def test_known_graph_node_ids_are_accepted():
+    ctx = graph_ctx(["n_ops", "n_sales"])
+    ops = [graph_finding("f-founder-a", ["n_ops", "n_sales"])]
+    res = await run_tool("propose_patch", ctx, {"reason": "test", "ops": ops}, ALL)
+    assert res["findingIds"] == ["f-founder-a"]
+
+
+async def test_unknown_graph_node_ids_are_refused_with_the_list():
+    ctx = graph_ctx(["n_ops"])
+    msg = await refused(ctx, [graph_finding("f-founder-a", ["n_ghost", "n_phantom"])])
+    assert "ops[0].finding.grounding.nodeIds" in msg and "'n_ghost', 'n_phantom'" in msg
+    assert "ids returned by graph_query" in msg and not ctx.patches
+
+
+async def test_mixed_known_and_unknown_ids_name_only_the_unknown_ones():
+    ctx = graph_ctx(["n_ops"])
+    msg = await refused(ctx, [graph_finding("f-founder-a", ["n_ops", "n_ghost"])])
+    assert "'n_ghost'" in msg and "'n_ops'" not in msg
+
+
+async def test_graph_is_not_read_without_graph_grounding():
+    ctx = make_ctx()
+
+    class Boom:
+        def graph(self, user_id):
+            raise RuntimeError("must not be read")
+
+    ctx.graph = Boom()
+    await propose(ctx, [add("f-market-shops")])
