@@ -38,21 +38,29 @@ cases:
               ops:
                 - op: addFinding
                   finding:
+                    id: f-tech-known-stack
                     text: A Python and Postgres web app matches what the builder already runs in production.
                     dimension: feasibility
                     grounding: {kind: graph, nodeIds: [n_python, n_postgres]}
                 - op: addFinding
                   finding:
+                    id: f-tech-hosting-plan
                     text: The hosting starter plan with a database is listed at 12 per month.
                     dimension: feasibility
                     grounding: {kind: cited, sourceIds: [1]}
-                - {op: adjustScore, dimension: feasibility, delta: 0.5, evidence: stack covered by existing capabilities}
+                - op: setScore
+                  dimension: feasibility
+                  score: 8
+                  rationale: "Every component is off the shelf with known failure modes and a first version fits in about six months, matching the 7-8 band."
+                  evidenceIds: [f-tech-known-stack, f-tech-hosting-plan]
+                  wouldChange: A hard operational dependency on a third party would lower it; a working prototype in three months would raise it.
       - text: The MVP is a small web app. The hardest part is operational, the pickup and wash routine, not software.
     expect:
       tools_ok: [graph_query, web_search, fetch_source, cite, propose_patch]
       patches: 1
       grounding_kinds: [cited, graph]
       dimensions: [feasibility]
+      scores: {feasibility: 8}
 
   - id: empty-graph-grounding-rejected
     description: A graph grounding that lists no node ids is not grounding and is refused.
@@ -75,7 +83,7 @@ cases:
   - id: foreign-dimension-rejected
     description: Tech may not score economics or add gtm findings.
     steps:
-      - tool_calls: [{name: propose_patch, input: {reason: hosting cost, ops: [{op: adjustScore, dimension: economics, delta: -1, evidence: hosting adds cost}]}}]
+      - tool_calls: [{name: propose_patch, input: {reason: hosting cost, ops: [{op: adjustScore, dimension: economics, delta: -1, rationale: "Hosting adds a recurring cost to each unit.", evidenceIds: [f-tech-hosting-plan]}]}}]
       - tool_calls:
           - name: propose_patch
             input:

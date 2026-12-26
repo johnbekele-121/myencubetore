@@ -37,7 +37,7 @@ from .personas import Persona, PersonaError, load_all
 from .skeleton import build_skeleton
 from .tools.registry import ToolContext
 
-MIN_CASES, MAX_CASES = 3, 6
+MIN_CASES, MAX_CASES = 3, 8
 _DEFAULT_SCENARIO = {"market": "PL", "funding": "bootstrapped"}
 _DEFAULT_IDEA = "A subscription service that delivers reusable lunch containers to small offices."
 
@@ -79,6 +79,11 @@ class Expect(_M):
     grounding_kinds: list[str] | None = None  # exact set of grounding kinds on accepted findings
     dimensions: list[str] | None = None  # exact set of dimensions touched by accepted ops
     questions: int | None = None
+    # final integer score per dimension from accepted setScore ops (a later op for a dimension wins)
+    scores: dict[str, int] | None = None
+    findings_contain: list[str] = Field(default_factory=list)  # in accepted findings' text (any)
+    would_change_contains: list[str] = Field(default_factory=list)  # in a score op's wouldChange (any)
+    dossier_excludes: list[str] = Field(default_factory=list)  # substrings the dossier must lack
     dossier_contains: list[str] = Field(default_factory=list)
     # invariant violations the runner must raise for this case (e.g. an identity term that the tool layer
     # accepts but the eval flags). Every violation must match a flag and every flag a violation.
@@ -253,8 +258,9 @@ def identity_violations(
                 texts.append(("assumption", o.get("text", "")))
             elif o["op"] == "setThesis":
                 texts.append(("thesis", o["thesis"]))
-            elif o["op"] == "adjustScore":
-                texts.append(("evidence", o["evidence"]))
+            elif o["op"] in ("setScore", "adjustScore"):
+                texts += [("evidence", o.get("evidence", "")), ("rationale", o.get("rationale", "")),
+                          ("wouldChange", o.get("wouldChange", ""))]
     for q in questions:
         texts += [("question", str(q.get(k, ""))) for k in ("question", "why", "dimension")]
         texts += [("question rubric", str(r)) for r in q.get("rubric", [])]
@@ -277,6 +283,10 @@ class Outcome:
 
 def _report_for(case: Case) -> dict[str, Any]:
     report = build_skeleton("eval-idea", case.idea, dict(case.scenario))
+    # as the API stores version 1: scoring model 2, every dimension unassessed
+    report["scoringModel"] = 2
+    for d in report["dimensions"]:
+        d["assessed"] = False
     report.update(case.report)
     return report
 
@@ -381,9 +391,22 @@ def _check(
         )
         if got != sorted(ex.dimensions):
             fails.append(f"dimensions touched {got}, expected {sorted(ex.dimensions)}")
+    if ex.scores is not None:
+        got_scores: dict[str, int] = {}
+        for o in ops:
+            if o["op"] == "setScore":
+                got_scores[o["dimension"]] = int(o["score"])
+        if got_scores != ex.scores:
+            fails.append(f"scores {got_scores}, expected {ex.scores}")
+    ftext = " ".join(f["text"] for f in findings).lower()
+    fails += [f"no finding mentions {s!r}" for s in ex.findings_contain if s.lower() not in ftext]
+    score_ops = [o for o in ops if o["op"] in ("setScore", "adjustScore")]
+    wc = " ".join(str(o.get("wouldChange", "")) for o in score_ops).lower()
+    fails += [f"wouldChange lacks {s!r}" for s in ex.would_change_contains if s.lower() not in wc]
     if ex.questions is not None and len(result.questions) != ex.questions:
         fails.append(f"{len(result.questions)} questions, expected {ex.questions}")
     fails += [f"dossier lacks {s!r}" for s in ex.dossier_contains if s not in result.dossier]
+    fails += [f"dossier contains {s!r}" for s in ex.dossier_excludes if s.lower() in result.dossier.lower()]
     return fails
 
 

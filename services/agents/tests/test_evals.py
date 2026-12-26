@@ -27,11 +27,11 @@ def _edit(path: Path, fn) -> None:
 
 
 # ---------- the shipped evals ----------
-def test_every_persona_has_an_eval_file_of_3_to_6_cases():
+def test_every_persona_has_an_eval_file_of_3_to_8_cases():
     files = evals.load_all_files(evals.evals_dir())
     assert sorted(f.persona for f in files) == sorted(PERSONA_IDS)
     for f in files:
-        assert 3 <= len(f.cases) <= 6, f.persona
+        assert 3 <= len(f.cases) <= 8, f.persona
 
 
 def test_every_persona_covers_tool_discipline_and_a_rejection():
@@ -116,7 +116,7 @@ def test_malformed_yaml_syntax(evals_copy: Path, capsys):
     assert "tech.yaml: invalid YAML at line" in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("n", [2, 7])
+@pytest.mark.parametrize("n", [2, 9])
 def test_case_count_bounds(evals_copy: Path, n: int):
     def tweak(d):
         d["cases"] = (d["cases"] * 2)[:n]
@@ -124,7 +124,7 @@ def test_case_count_bounds(evals_copy: Path, n: int):
             c["id"] = f"c{i}"
 
     _edit(evals_copy / "cfo.yaml", tweak)
-    with pytest.raises(evals.EvalFileError, match="needs 3-6 cases"):
+    with pytest.raises(evals.EvalFileError, match="needs 3-8 cases"):
         evals.load_file(evals_copy / "cfo.yaml")
 
 
