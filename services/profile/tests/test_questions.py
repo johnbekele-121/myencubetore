@@ -182,10 +182,14 @@ def test_one_question_per_fact_pair():
     assert len(out) == 1 and st.dropped == {"pair_covered": 1}
 
 
-def test_more_than_six_questions_invalidates_review():
-    with pytest.raises(ValueError):
-        Q.parse_review(json.dumps({"questions": [q()] * 7}))
-    assert len(Q.parse_review(json.dumps({"questions": [q()] * 6}))) == 6
+def test_more_than_six_questions_keeps_the_first_six_valid():
+    facts = {f"s_{i}": {"id": f"s_{i}", "nodeType": "Skill", "tier": "profile", "text": f"Skill {i}"} for i in range(9)}
+    good = [q(factIds=[f"s_{i}", f"s_{i + 1}"], options=opts({"type": "keep", "keep": [f"s_{i}"]}, {"type": "none"}))
+            for i in range(8)]
+    raw = [good[0], {"kind": "bad"}, *good[1:]]  # 9 entries, one invalid
+    out, st = Q.validate_review(Q.parse_review(json.dumps({"questions": raw})), facts, set(facts), set(), okcheck)
+    assert [d.fact_ids for d in out] == [[f"s_{i}", f"s_{i + 1}"] for i in range(6)]
+    assert st.kept == 6 and st.dropped == {"shape": 1, "over_limit": 2}
     for bad in ("nope", "[]", '{"questions": 3}', '{"questions": [], "extra": 1}'):
         with pytest.raises(ValueError):
             Q.parse_review(bad)
@@ -306,17 +310,17 @@ def test_answer_by_option(make):
 
 @pytest.mark.parametrize("body", [{}, {"selected": []}, {"selected": ["o1", "o2"]}, {"selected": ["o9"]},
                                   {"selected": ["bad value"]}, {"nope": 1}, {"text": ""}])
-def test_answer_invalid_body_is_400(make, body):
+def test_answer_invalid_body_is_422(make, body):
     _svc, _r, client, _ids, qid = seeded(make)
     r = client.post(f"/v1/profile/questions/{qid}/answer", json=body)
-    assert r.status_code == 400 and r.json()["error"]["code"] == "invalid_request"
+    assert r.status_code == 422 and r.json()["error"]["code"] == "invalid_request"
     assert client.get("/v1/profile/questions").json()["open"] == 1
 
 
-def test_answer_text_not_allowed_is_400(make):
+def test_answer_text_not_allowed_is_422(make):
     _svc, router, client, _ids, qid = seeded(make, allow_other=False)
     r = client.post(f"/v1/profile/questions/{qid}/answer", json={"text": "Actually five years"})
-    assert r.status_code == 400 and router.requests == []
+    assert r.status_code == 422 and router.requests == []
 
 
 def test_unknown_question_is_404(make):

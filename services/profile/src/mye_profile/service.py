@@ -311,11 +311,11 @@ class ProfileService:
         if raw["status"] != "open":
             raise QuestionProblem(409, "not_open", "the question is no longer open")
         if text is not None and not raw["allowOther"]:
-            raise QuestionProblem(400, "invalid_request", "this question has no free-text answer")
+            raise QuestionProblem(422, "invalid_request", "this question has no free-text answer")
         if selected is not None:
             opt = next((o for o in raw["options"] if o["value"] == selected), None)
             if opt is None:
-                raise QuestionProblem(400, "invalid_request", "the selected value is not one of the options")
+                raise QuestionProblem(422, "invalid_request", "the selected value is not one of the options")
             answer, action = {"selected": [selected]}, opt["action"]
         else:
             res = await asyncio.to_thread(filter_text, text or "", self.filter_engine())
@@ -344,7 +344,7 @@ class ProfileService:
         if outcome == "not_open":
             raise QuestionProblem(409, "not_open", "the question is no longer open")
         if selected is not None:
-            raise QuestionProblem(400, "invalid_request", "the selected value is not one of the options")
+            raise QuestionProblem(422, "invalid_request", "the selected value is not one of the options")
         raise QuestionProblem(502, "clarify_failed", "the answer could not be applied")
 
     async def dismiss_question(self, qid: str) -> dict[str, Any]:
