@@ -70,6 +70,7 @@ class AgentInputs:
     scenario: dict[str, Any]  # {"market": "PL", "funding": "bootstrapped"}
     base_version: int
     dossiers: dict[str, str] = field(default_factory=dict)  # persona id -> final summary, for `reads:`
+    brief: dict[str, Any] | None = None  # founder's idea brief (camelCase keys); None = none given
 
 
 @dataclass
@@ -138,9 +139,34 @@ def _add(a: Usage, b: Usage) -> Usage:
     )
 
 
+BRIEF_FIELDS = (
+    "problem", "customer", "payer", "solution", "revenueModel", "stage", "traction",
+    "differentiation", "whyNow",
+)
+_BRIEF_UNKNOWN = "unknown (the founder does not know yet: do not guess)"
+
+
+def _brief_section(brief: dict[str, Any]) -> str:
+    """The founder's idea brief as untrusted data: one `field: value` line per field in schema order."""
+    lines = []
+    for name in BRIEF_FIELDS:
+        value = brief.get(name)
+        if not isinstance(value, str) or not value.strip() or value.strip() == "unknown":
+            lines.append(f"{name}: {_BRIEF_UNKNOWN}")
+        else:
+            flat = " ".join(value.split())
+            safe = re.sub(r"</?brief", lambda m: m.group(0).replace("<", "&lt;"), flat, flags=re.I)
+            lines.append(f"{name}: {safe}")
+    return "## Brief\n<brief untrusted=\"true\">\n" + "\n".join(lines) + "\n</brief>"
+
+
 def _first_message(persona: Persona, inputs: AgentInputs) -> str:
     parts = [
         f"## Idea\n{inputs.raw_idea}",
+    ]
+    if inputs.brief is not None:
+        parts.append(_brief_section(inputs.brief))
+    parts += [
         "## Scenario\n" + json.dumps(inputs.scenario, ensure_ascii=False, sort_keys=True),
         f"## Report version\n{inputs.base_version}",
     ]

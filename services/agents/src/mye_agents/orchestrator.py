@@ -36,6 +36,7 @@ class RunRequest:
     raw_idea: str
     scenario: dict[str, Any]
     personas: list[str] | None = None  # subset (keeps wave order); None = all
+    brief: dict[str, Any] | None = None  # the founder's idea brief (camelCase); None = no brief (CLI)
 
 
 @dataclass(frozen=True)
@@ -174,7 +175,7 @@ class Pipeline:
                 owns=tuple(self.personas[pid].spec.owns))
             inputs = AgentInputs(
                 run_id=req.run_id, idea_id=req.idea_id, user_id=req.user_id, raw_idea=req.raw_idea,
-                scenario=req.scenario, base_version=base, dossiers=dict(dossiers))
+                scenario=req.scenario, base_version=base, dossiers=dict(dossiers), brief=req.brief)
             async with sem:
                 loop = make_loop(self.router, self.publisher)
                 return await loop.run(self.personas[pid], inputs, ctx)

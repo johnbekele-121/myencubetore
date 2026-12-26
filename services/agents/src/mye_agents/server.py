@@ -574,6 +574,7 @@ def create_app(
             raw_idea=body.raw,
             scenario=body.scenario.dump(),
             personas=body.personas,
+            brief=body.brief.dump() if body.brief is not None else None,
         )
         state.track(rec)
         rec.task = asyncio.create_task(_execute(state, rec, req, concurrency), name=run_id)
@@ -659,6 +660,11 @@ def create_app(
         from .idea_digest import handle_digest_request
 
         return await handle_digest_request(request, state, settings.user_id, settings.fake_llm)
+
+    async def idea_intake_route(request: Request) -> Response:
+        from .idea_intake import handle_intake_request
+
+        return await handle_intake_request(request, state, settings.user_id, settings.fake_llm)
 
     # ---------- settings ----------
     def _validation_error(e: ValidationError) -> Response:
@@ -825,6 +831,7 @@ def create_app(
         Route("/internal/stages/prototype", stage_prototype_route, methods=["POST"]),
         Route("/internal/stages/plan", stage_plan_route, methods=["POST"]),
         Route("/internal/ideas/digest", idea_digest_route, methods=["POST"]),
+        Route("/internal/ideas/intake", idea_intake_route, methods=["POST"]),
         Route("/v1/settings", get_settings, methods=["GET"]),
         Route("/v1/settings/providers", create_provider, methods=["POST"]),
         Route("/v1/settings/providers/{provider_id}", update_provider, methods=["PUT"]),

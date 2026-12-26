@@ -173,6 +173,19 @@ ANCHOR_SHAPES: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
             "btn:show-idea:<ideaId>",
             rf"btn:(edit-idea|cancel-edit-idea|show-original|save-idea|tidy-idea|show-idea:{_SEG})",
         ),
+        (
+            "btn:create-idea | btn:intake-next | btn:intake-finish | btn:intake-restart | btn:rerun-copy",
+            r"btn:(create-idea|intake-next|intake-finish|intake-restart|rerun-copy)",
+        ),
+        (
+            "btn:intake-edit:<questionId> | btn:open-brief:<ideaId>",
+            rf"btn:(intake-edit|open-brief):{_SEG}",
+        ),
+        (
+            "intake:<questionId>:<optionValue> (choice chip) | intake:<questionId>:other (free-text input) | "
+            "intake:<questionId>:country (country select, value is the ISO code)",
+            rf"intake:{_SEG}:{_SEG}",
+        ),
         ("btn:test-connection:<providerId>", rf"btn:test-connection:{_SEG}"),
         ("btn:open-chat | btn:close-chat", r"btn:(open-chat|close-chat)"),
         (
@@ -219,7 +232,7 @@ _FREE_BTN = re.compile(
     r"new-idea|show-change|export-pdf|merge-facts|open-chat|close-chat|edit-(prototype|plan)|edit-idea|cancel-edit-idea|show-original|edit-score-[A-Za-z0-9_.-]+"
 )
 # Buttons with a sub segment (a row id) that only reveal something; every other button with a sub is a write.
-_FREE_BTN_WITH_SUB = re.compile(r"show-document|show-idea")
+_FREE_BTN_WITH_SUB = re.compile(r"show-document|show-idea|intake-edit|open-brief")
 _ANY_ANCHOR = re.compile(r"([a-z-]+):([A-Za-z0-9_.-]+)(?::([A-Za-z0-9_.-]+))?")
 _NAV_KINDS_WRITING = frozenset({"type", "select"})
 
