@@ -334,6 +334,18 @@ FAKE_QUESTIONS: dict[str, tuple[str, list[str]]] = {
 }
 
 
+# Leftover optional fields at the end of the scripted run (the model may not say `unknown` on its own).
+# tools/mock-llm.mjs uses the same sentences.
+FAKE_FILLER = {
+    "stage": "An example stage sentence for the offline demo.",
+    "solution": "An example solution sentence for the offline demo.",
+    "revenueModel": "An example revenue model sentence for the offline demo.",
+    "traction": "An example traction sentence for the offline demo.",
+    "differentiation": "An example differentiation sentence for the offline demo.",
+    "whyNow": "An example timing sentence for the offline demo.",
+}
+
+
 def fake_model_output(payload: dict[str, Any]) -> dict[str, Any]:
     """Deterministic reply for a normal idea: ask problem, customer, payer, then stage, then wrap up."""
     brief = dict(payload["brief"])
@@ -350,8 +362,11 @@ def fake_model_output(payload: dict[str, Any]) -> dict[str, Any]:
     missing_required = [f for f in REQUIRED_BRIEF if f not in brief]
     wanted = [*missing_required, *(["stage"] if "stage" not in brief else [])]
     if payload.get("final") or not wanted:
-        for f in OPTIONAL_BRIEF:
-            brief.setdefault(f, UNKNOWN)
+        for (
+            f
+        ) in OPTIONAL_BRIEF:  # final: finalize turns absent ones into unknown; else fixed made-up sentences
+            if not payload.get("final"):
+                brief.setdefault(f, FAKE_FILLER[f])
         return {"status": "ask", "brief": brief, "scenario": {}, "questions": []}
     questions = []
     for f in wanted[:MAX_QUESTIONS_PER_TURN]:
@@ -540,6 +555,9 @@ def finalize(
     if "funding" not in scenario and inferred.get("funding") in FUNDING:
         scenario["funding"] = inferred["funding"]
     answered = _answered_fields(req)
+    for field in OPTIONAL_BRIEF:  # the model may not mark an un-asked optional field `unknown` on its own
+        if brief.get(field) == UNKNOWN and field not in answered and field not in brief_applied:
+            del brief[field]
     for field, own in answered.items():  # the founder's own answer, when the model left the field empty
         if own is not None and field not in brief:
             brief[field] = own

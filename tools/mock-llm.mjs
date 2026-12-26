@@ -134,6 +134,13 @@ const INTAKE_QUESTIONS = {
   payer: ["Who pays for it?", ["The customer pays directly", "A business subscription", "A third-party sponsor"]],
   stage: ["How far along is it today?", ["Just an idea", "A working prototype", "Paying customers"]],
 };
+const INTAKE_FILLER = {
+  solution: "An example solution sentence for the offline demo.",
+  revenueModel: "An example revenue model sentence for the offline demo.",
+  traction: "An example traction sentence for the offline demo.",
+  differentiation: "An example differentiation sentence for the offline demo.",
+  whyNow: "An example timing sentence for the offline demo.",
+};
 const INTAKE_REQUIRED = ["problem", "customer", "payer"];
 const INTAKE_OPTIONAL = ["solution", "revenueModel", "stage", "traction", "differentiation", "whyNow"];
 
@@ -153,7 +160,8 @@ function intakeReply(body) {
   }
   const wanted = [...INTAKE_REQUIRED.filter((f) => !brief[f]), ...(brief.stage ? [] : ["stage"])];
   if (state.final || !wanted.length) {
-    for (const f of INTAKE_OPTIONAL) brief[f] ??= "unknown";
+    // final: the agents turn absent optional fields into `unknown`; otherwise fixed sentences (the model may not say unknown)
+    if (!state.final) for (const f of INTAKE_OPTIONAL) brief[f] ??= INTAKE_FILLER[f];
     return { status: "ask", brief, scenario: {}, questions: [] };
   }
   const questions = wanted.slice(0, 3).map((f) => ({
