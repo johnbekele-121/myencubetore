@@ -88,7 +88,9 @@ test("MVP flow: settings -> idea -> run -> report -> versions -> Q&A -> profile 
   await page.locator(anchor("intake:q3:other")).fill("Surplus goods are thrown away because nobody nearby knows they exist.");
   await expect(next).toHaveText("Save answer");
   await next.click();
-  await expect(page.getByText("Surplus goods are thrown away because nobody nearby knows they exist.").first()).toBeVisible({ timeout: 60_000 });
+  // the edit must change the brief itself, not only the transcript
+  const summary = page.getByRole("region", { name: "Brief summary" });
+  await expect(summary.getByText("Surplus goods are thrown away because nobody nearby knows they exist.")).toBeVisible({ timeout: 60_000 });
   await expect(page.locator(anchor("btn:start-run"))).toBeVisible({ timeout: 60_000 });
 
   // A reload resumes exactly here.

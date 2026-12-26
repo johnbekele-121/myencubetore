@@ -1,5 +1,5 @@
 // Pure helpers for the guided intake: what is filled, what can be skipped, how drafts map to answers and how errors read.
-import type { IdeaBrief, IntakeAnswer, IntakeExchange, IntakeField, IntakeState } from "../../api/client";
+import type { IdeaBrief, IntakeAnswer, IntakeExchange, IntakeField, IntakeQuestion, IntakeState } from "../../api/client";
 import { ApiError } from "../../api/client";
 
 export type BriefKey = keyof IdeaBrief;
@@ -47,6 +47,14 @@ export interface Draft {
   text: string;
 }
 export type Drafts = Record<string, Draft>;
+/** Identity of a question: its id plus a hash of its text, kind and option values. A replaced question that reuses an id gets a new key, so an old draft never attaches to it. */
+export function draftKey(q: Pick<IntakeQuestion, "id" | "text" | "kind" | "options">): string {
+  const src = JSON.stringify([q.text, q.kind, q.options.map((o) => o.value)]);
+  let h = 5381;
+  for (let i = 0; i < src.length; i++) h = ((h * 33) ^ src.charCodeAt(i)) >>> 0;
+  return `${q.id}-${h.toString(36)}`;
+}
+
 export const EMPTY_DRAFT: Draft = { selected: [], text: "" };
 const MAX_DRAFTS = 20;
 
@@ -66,7 +74,7 @@ export function parseDrafts(raw: string): Drafts {
     if (typeof v !== "object" || v === null || Array.isArray(v)) return {};
     const out: Drafts = {};
     for (const [id, d] of Object.entries(v as Record<string, unknown>).slice(0, MAX_DRAFTS)) {
-      if (!/^q[0-9]{1,2}$/.test(id) || typeof d !== "object" || d === null) continue;
+      if (!/^q[0-9]{1,2}-[a-z0-9]{1,8}$/.test(id) || typeof d !== "object" || d === null) continue;
       const { selected, text } = d as Record<string, unknown>;
       out[id] = { selected: Array.isArray(selected) ? selected.filter((s): s is string => typeof s === "string").slice(0, 6) : [], text: typeof text === "string" ? text.slice(0, 1000) : "" };
     }

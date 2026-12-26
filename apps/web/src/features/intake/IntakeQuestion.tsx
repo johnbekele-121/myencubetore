@@ -21,7 +21,7 @@ export function IntakeQuestion({ question: q, draft, onChange, disabled, answere
   const country = q.kind === "country";
   const kind = q.kind === "multi" ? "multi" : q.kind === "text" ? "text" : "single";
   const extra = country ? (
-    <Field label="Another country">
+    <Field label={q.options.length ? "Another country" : "Country"}>
       <Select value={draft.selected[0] ?? ""} disabled={disabled} onChange={(e) => e.target.value && onChange({ selected: [e.target.value], text: "" })} {...anchorProps("intake", q.id, "country")}>
         <option value="">Choose a country…</option>
         {COUNTRIES.map((c) => (

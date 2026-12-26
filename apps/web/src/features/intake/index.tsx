@@ -5,6 +5,7 @@ import {
   api,
   ApiError,
   type IntakeAnswerRequest,
+  type IntakeQuestion as QuestionData,
   type IntakeState,
   type PartialScenario,
 } from "../../api/client";
@@ -29,6 +30,7 @@ import {
   toAnswer,
   type Draft,
   type Drafts,
+  draftKey,
   type Failure,
 } from "./model";
 import "./intake.css";
@@ -87,7 +89,7 @@ function Brief({ ideaId }: { ideaId: string }) {
     (next: IntakeState) => {
       setState(next);
       const pend = pendingOf(next);
-      const open = new Set(pend.map((x) => x.question.id));
+      const open = new Set(pend.map((x) => draftKey(x.question)));
       const kept = Object.fromEntries(Object.entries(draftsRef.current).filter(([id]) => open.has(id)));
       if (Object.keys(kept).length !== Object.keys(draftsRef.current).length) setDrafts(kept);
       onIntakeChanged(ideaId);
@@ -178,6 +180,8 @@ function Brief({ ideaId }: { ideaId: string }) {
   const answered = answeredOf(state);
   const busy = phase !== "idle";
   const ready = state?.status === "ready";
+  // too many questions: unclear with nothing left to ask, the only way on is to start over
+  const hardLimit = state?.status === "unclear" && pending.length === 0;
   const pendingKey = pending.map((x) => x.question.id).join(",");
 
   // After a turn, focus moves to the first new question.
@@ -190,13 +194,13 @@ function Brief({ ideaId }: { ideaId: string }) {
       ?.focus();
   }, [busy, pendingKey]);
 
-  const setDraft = (id: string, d: Draft) => setDrafts({ ...drafts, [id]: d });
-  const draftOf = (id: string): Draft => drafts[id] ?? EMPTY_DRAFT;
-  const allAnswered = pending.length > 0 && pending.every((x) => isComplete(draftOf(x.question.id)));
+  const setDraft = (q: QuestionData, d: Draft) => setDrafts({ ...drafts, [draftKey(q)]: d });
+  const draftOf = (q: QuestionData): Draft => drafts[draftKey(q)] ?? EMPTY_DRAFT;
+  const allAnswered = pending.length > 0 && pending.every((x) => isComplete(draftOf(x.question)));
   const pendingAnswers = () =>
     pending
-      .filter((x) => isComplete(draftOf(x.question.id)))
-      .map((x) => toAnswer(x.question.id, draftOf(x.question.id)));
+      .filter((x) => isComplete(draftOf(x.question)))
+      .map((x) => toAnswer(x.question.id, draftOf(x.question)));
   const track = (id: string) => (el: HTMLElement | null) =>
     void (el ? cards.current.set(id, el) : cards.current.delete(id));
 
@@ -286,7 +290,7 @@ function Brief({ ideaId }: { ideaId: string }) {
         title="Idea brief"
         description="A few questions so the assessment starts from the right facts. Skip what you cannot answer yet."
         actions={
-          state && state.exchanges.length > 0 ? (
+          state && state.exchanges.length > 0 && !hardLimit ? (
             <Button
               variant="ghost"
               disabled={busy}
@@ -341,8 +345,20 @@ function Brief({ ideaId }: { ideaId: string }) {
             )}
 
             {state.status === "unclear" ? (
-              <Banner tone="warn" title="This idea needs a little more detail">
-                {state.note ?? "Answer the question below so the brief can be filled in."}
+              <Banner
+                tone="warn"
+                title={hardLimit ? "This brief cannot continue" : "This idea needs a little more detail"}
+                {...(hardLimit
+                  ? {
+                      action: (
+                        <Button variant="primary" disabled={busy} onClick={() => setConfirmRestart(true)} {...anchorProps("btn", "intake-restart")}>
+                          Start over
+                        </Button>
+                      ),
+                    }
+                  : {})}
+              >
+                {state.note ?? (hardLimit ? "Start over with a clearer description." : "Answer the question below so the brief can be filled in.")}
               </Banner>
             ) : null}
 
@@ -360,11 +376,11 @@ function Brief({ ideaId }: { ideaId: string }) {
             {!editing
               ? pending.map((x) =>
                   busy ? (
-                    isComplete(draftOf(x.question.id)) ? (
+                    isComplete(draftOf(x.question)) ? (
                       <IntakeQuestion
                         key={x.question.id}
                         question={x.question}
-                        draft={draftOf(x.question.id)}
+                        draft={draftOf(x.question)}
                         answered
                         disabled
                         onChange={() => undefined}
@@ -375,8 +391,8 @@ function Brief({ ideaId }: { ideaId: string }) {
                       key={x.question.id}
                       ref={track(x.question.id)}
                       question={x.question}
-                      draft={draftOf(x.question.id)}
-                      onChange={(d) => setDraft(x.question.id, d)}
+                      draft={draftOf(x.question)}
+                      onChange={(d) => setDraft(x.question, d)}
                     />
                   ),
                 )

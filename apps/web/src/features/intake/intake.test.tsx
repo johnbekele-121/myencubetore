@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ToastProvider } from "@mye/ui";
 import type { UiAction } from "@mye/contracts";
 import * as client from "../../api/client";
-import type { IntakeState } from "../../api/client";
+import type { IntakeQuestion, IntakeState } from "../../api/client";
 import { runSteps } from "../chat/cursor/executor";
 import {
   FIXTURE_IDEA_ID,
@@ -20,7 +20,7 @@ import {
 } from "../../test/fixtures";
 import { json, mockFetch, type Handler } from "../../test/mockFetch";
 import Brief, { timing } from "./index";
-import { canSkipRest, filledCount, parseDrafts } from "./model";
+import { canSkipRest, draftKey, filledCount, parseDrafts } from "./model";
 
 const ID = FIXTURE_IDEA_ID;
 const INTAKE = `/v1/ideas/${ID}/intake`;
@@ -87,8 +87,8 @@ describe("model helpers", () => {
 
   it("drops malformed stored drafts", () => {
     expect(parseDrafts("not json")).toEqual({});
-    expect(parseDrafts(JSON.stringify({ q1: { selected: ["GB", 3], text: 5 }, bad: {}, q2: "x" }))).toEqual({
-      q1: { selected: ["GB"], text: "" },
+    expect(parseDrafts(JSON.stringify({ "q1-abc": { selected: ["GB", 3], text: 5 }, bad: {}, "q2-abc": "x", q3: { selected: [], text: "old" } }))).toEqual({
+      "q1-abc": { selected: ["GB"], text: "" },
     });
   });
 });
@@ -261,6 +261,12 @@ describe("Brief page: starting and answering", () => {
     await waitFor(() => expect(posts(f)).toEqual([{ answers: [{ questionId: "q1", selected: ["NL"] }] }]));
   });
 
+  it("labels the country select by whether quick picks are shown", async () => {
+    boot({ [`GET ${INTAKE}`]: () => makeIntake({ exchanges: [makeExchange({ ...MARKET_Q, options: [] })] }) });
+    await screen.findByText("Where will you launch first?");
+    expect(screen.getByLabelText("Country")).toBe(anchor("intake:q1:country"));
+  });
+
   it("records the unknown option", async () => {
     const user = userEvent.setup();
     const q = makeQuestion({
@@ -398,6 +404,70 @@ describe("Brief page: editing, skipping, restarting", () => {
   });
 });
 
+describe("Brief page: stale drafts, hard limit, failed edit", () => {
+  const q = (id: string, text: string, vals: string[]) => makeQuestion({ id, text, field: id === "q2" ? "customer" : "payer", options: vals.map((v) => ({ value: v, label: `Option ${v}` })) as IntakeQuestion["options"] });
+
+  it("does not attach old drafts to replaced questions that reuse the ids", async () => {
+    const user = userEvent.setup();
+    const q1 = ANSWERED(makeQuestion({ id: "q1", text: "What is the problem?" }), ["o1"]);
+    let edited = false;
+    boot({
+      [`GET ${INTAKE}`]: () => makeIntake({ exchanges: [q1, makeExchange(q("q2", "Who is the customer?", ["o1", "o2"])), makeExchange(q("q3", "Who pays?", ["o1", "o2"]))], asked: 3 }),
+      [`POST ${INTAKE}`]: () => {
+        edited = true;
+        return makeIntake({ exchanges: [q1, makeExchange(q("q2", "Which size is the customer?", ["o1", "o2"])), makeExchange(q("q3", "Which channel is used?", ["o2", "o3"]))], asked: 3 });
+      },
+    });
+    await screen.findByText("Who is the customer?");
+    await user.click(anchor("intake:q2:o2"));
+    await user.click(anchor("intake:q3:o2"));
+    expect(anchor("btn:intake-next")).toBeEnabled();
+    await user.click(anchor("btn:intake-edit:q1"));
+    await user.click(anchor("btn:intake-next"));
+    await screen.findByText("Which size is the customer?");
+    expect(edited).toBe(true);
+    expect(anchor("intake:q2:o2")).not.toBeChecked();
+    expect(anchor("intake:q3:o2")).not.toBeChecked();
+    expect(anchor("btn:intake-next")).toBeDisabled();
+    expect(draftKey(q("q2", "a", ["o1"]))).not.toBe(draftKey(q("q2", "b", ["o1"])));
+  });
+
+  it("at the question limit shows the note and offers only Start over", async () => {
+    const user = userEvent.setup();
+    const f = boot({
+      [`GET ${INTAKE}`]: () => makeIntake({ status: "unclear", note: "Too many questions for one idea. Start over with a clearer description.", exchanges: [ANSWERED(makeQuestion(), ["o1"])], asked: 16, missing: ["payer"] }),
+      [`POST ${INTAKE}`]: () => turn1({ exchanges: [makeExchange(MARKET_Q)], asked: 1 }),
+    });
+    const banner = await screen.findByRole("alert");
+    expect(banner).toHaveTextContent("Too many questions for one idea");
+    expect(screen.getAllByRole("button", { name: "Start over" })).toHaveLength(1);
+    expect(anchor("btn:intake-next")).toBeNull();
+    expect(anchor("btn:start-run")).toBeNull();
+    expect(anchor("btn:intake-finish")).toBeNull();
+    expect(posts(f)).toEqual([]); // no automatic retry
+    await user.click(anchor("btn:intake-restart"));
+    await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Start over" }));
+    expect(await screen.findByText("Where will you launch first?")).toBeInTheDocument();
+  });
+
+  it("a failed edit on a ready brief offers Try again, not Start, and a retry returns to ready with the edit", async () => {
+    const user = userEvent.setup();
+    let posted = 0;
+    const answeredAll = makeIntake({ status: "ask", exchanges: [ANSWERED(makeQuestion(), [], "Dead batteries")], missing: [], brief: { ...READY_BRIEF, problem: "Dead batteries" }, scenario: { market: "GB", funding: "angel" } });
+    const f = boot({
+      [`GET ${INTAKE}`]: () => answeredAll,
+      [`POST ${INTAKE}`]: () => (++posted === 1 ? json({ error: "model timeout" }, 504) : makeIntake({ ...answeredAll, status: "ready" })),
+    });
+    const banner = await screen.findByRole("alert");
+    expect(banner).toHaveTextContent("The model did not answer");
+    expect(anchor("btn:start-run")).toBeNull();
+    await user.click(within(banner).getByRole("button", { name: "Try again" }));
+    expect(await screen.findByRole("button", { name: "Start due diligence" })).toBeInTheDocument();
+    expect(within(screen.getByRole("region", { name: "Brief summary" })).getByText("Dead batteries")).toBeInTheDocument();
+    expect(posts(f)).toEqual([{}, {}]);
+  });
+});
+
 describe("Brief page: unclear ideas", () => {
   it("shows the server note and the clarifying question, never a start button", async () => {
     boot({
@@ -430,9 +500,9 @@ describe("Brief page: scenario in the summary", () => {
   it("edits market and funding at any time through PATCH, then refreshes the questions", async () => {
     const user = userEvent.setup();
     const f = boot({
-      [`GET ${INTAKE}`]: () => makeIntake({ scenario: { market: "GB" } }),
+      [`GET ${INTAKE}`]: () => makeIntake({ scenario: { market: "GB", funding: "angel" } }),
       [`PATCH /v1/ideas/${ID}`]: () => makeIdea({ scenario: { market: "DE" } }),
-      [`POST ${INTAKE}`]: () => makeIntake({ scenario: { market: "DE" } }),
+      [`POST ${INTAKE}`]: () => makeIntake({ scenario: { market: "DE", funding: "angel" } }),
     });
     await screen.findByText("Which problem hurts most?");
     const select = anchor("scn:market:country") as HTMLSelectElement;
@@ -440,7 +510,7 @@ describe("Brief page: scenario in the summary", () => {
     expect(screen.getByText("Launching in United Kingdom.")).toBeInTheDocument();
     await user.selectOptions(select, "DE");
     await waitFor(() => expect(posts(f)).toEqual([{}]));
-    expect(f.calls.find((c) => c.method === "PATCH")?.body).toEqual({ scenario: { market: "DE" } });
+    expect(f.calls.find((c) => c.method === "PATCH")?.body).toEqual({ scenario: { market: "DE", funding: "angel" } });
     await waitFor(() => expect(screen.getByText("Launching in Germany.")).toBeInTheDocument());
     await user.click(anchor("scn:funding:vc"));
     await waitFor(() => expect(f.calls.filter((c) => c.method === "PATCH")).toHaveLength(2));
@@ -640,10 +710,8 @@ describe("Brief page: errors and resuming", () => {
   });
 
   it("resumes: answered questions collapsed, pending ones open, drafts restored from before the reload", async () => {
-    sessionStorage.setItem(
-      `mye.v1.draft:intake:${ID}`,
-      JSON.stringify({ q4: { selected: ["o2"], text: "" } }),
-    );
+    const q4 = makeQuestion({ id: "q4", field: "customer", text: "Who is the customer?", options: [{ value: "o1", label: "Couriers" }, { value: "o2", label: "Shops" }] });
+    sessionStorage.setItem(`mye.v1.draft:intake:${ID}`, JSON.stringify({ [draftKey(q4)]: { selected: ["o2"], text: "" } }));
     boot({
       [`GET ${INTAKE}`]: () =>
         makeIntake({
@@ -677,7 +745,7 @@ describe("Brief page: errors and resuming", () => {
     });
     await user.click(await screen.findByRole("radio", { name: /Parking is slow/ }));
     expect(JSON.parse(sessionStorage.getItem(`mye.v1.draft:intake:${ID}`) as string)).toEqual({
-      q3: { selected: ["o1"], text: "" },
+      [draftKey(makeQuestion())]: { selected: ["o1"], text: "" },
     });
     await user.click(anchor("btn:intake-next"));
     await screen.findByText(/Check the summary/);

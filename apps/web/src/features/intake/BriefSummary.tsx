@@ -68,29 +68,55 @@ export function BriefSummary({ brief, scenario, filled, asked, onMarket, onFundi
         ))}
       </dl>
 
-      <div className="ib-scenario">
-        <Field label="Market" hint={scenario.market ? `Launching in ${countryName(scenario.market)}.` : "Not answered yet"}>
-          <Select value={scenario.market ?? ""} disabled={busy} onChange={(e) => e.target.value && onMarket(e.target.value)} {...anchorProps("scn", "market", "country")}>
-            <option value="">Choose a country…</option>
-            {COUNTRIES.map((c) => (
-              <option key={c.code} value={c.code}>
-                {c.name} ({c.code})
-              </option>
-            ))}
-          </Select>
-        </Field>
-        <div className="ib-funding" role="group" aria-label="Funding">
-          <span className="ib-funding-label">Funding</span>
-          <div className="ib-chips">
-            {FUNDING.map((f) => (
-              <Chip key={f} selected={scenario.funding === f} disabled={busy} onClick={() => onFunding(f)} {...anchorProps("scn", "funding", f)}>
-                {FUNDING_LABEL[f]}
-              </Chip>
-            ))}
-          </div>
-        </div>
-      </div>
+      {/* Until market and funding have a value they are answered in the conversation; here they are plain rows. */}
+      {!scenario.market || !scenario.funding ? (
+        <dl className="ib-fields">
+          {!scenario.market ? (
+            <div className="ib-field">
+              <dt>Market</dt>
+              <dd>
+                <Value v={undefined} />
+              </dd>
+            </div>
+          ) : null}
+          {!scenario.funding ? (
+            <div className="ib-field">
+              <dt>Funding</dt>
+              <dd>
+                <Value v={undefined} />
+              </dd>
+            </div>
+          ) : null}
+        </dl>
+      ) : null}
 
+      {scenario.market || scenario.funding ? (
+        <div className="ib-scenario">
+          {scenario.market ? (
+            <Field label="Market" hint={`Launching in ${countryName(scenario.market)}.`}>
+              <Select value={scenario.market} disabled={busy} onChange={(e) => e.target.value && onMarket(e.target.value)} {...anchorProps("scn", "market", "country")}>
+                {COUNTRIES.map((c) => (
+                  <option key={c.code} value={c.code}>
+                    {c.name} ({c.code})
+                  </option>
+                ))}
+              </Select>
+            </Field>
+          ) : null}
+          {scenario.funding ? (
+            <div className="ib-funding" role="group" aria-label="Funding">
+              <span className="ib-funding-label">Funding</span>
+              <div className="ib-chips">
+                {FUNDING.map((f) => (
+                  <Chip key={f} selected={scenario.funding === f} disabled={busy} onClick={() => onFunding(f)} {...anchorProps("scn", "funding", f)}>
+                    {FUNDING_LABEL[f]}
+                  </Chip>
+                ))}
+              </div>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
     </Card>
   );
 }
