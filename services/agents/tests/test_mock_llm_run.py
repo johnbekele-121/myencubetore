@@ -10,7 +10,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from mye_agents.fakes import FakeGraph, OfflineFetcher, OfflineSearch, fake_engine
+from mye_agents.fakes import FakeGraph, OfflineFetcher, OfflineSearch, fake_engine, offline_graph
 from mye_agents.llm.config import ProviderConfig, Secret
 from mye_agents.llm.http import aclose_shared
 from mye_agents.orchestrator import Pipeline, RunRequest, ToolDeps
@@ -46,7 +46,7 @@ async def test_node_mock_run_ends_in_go_with_nothing_rejected(mock_url):
                          models={"fast": "mock-small", "standard": "mock-small", "deep": "mock-small"})
     bus, sink = LocalBus(), BundleSink()
     tools = ToolDeps(engine=EngineClient(LocalTransport(fake_engine())), search=OfflineSearch(),
-                     fetcher=OfflineFetcher(), graph=FakeGraph())
+                     fetcher=OfflineFetcher(), graph=FakeGraph(graph=offline_graph()))
     pipe = Pipeline(router=Router([cfg], routing=ROUTING), publisher=bus, sink=sink, tools=tools)
     try:
         res = await pipe.run(RunRequest(

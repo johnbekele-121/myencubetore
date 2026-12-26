@@ -45,7 +45,7 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Mount, Route
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from .fakes import FakeGraph, OfflineFetcher, OfflineSearch, fake_engine
+from .fakes import FakeGraph, OfflineFetcher, OfflineSearch, fake_engine, offline_graph
 from .llm.http import aclose_shared
 from .orchestrator import Pipeline, RunRequest, ToolDeps
 from .settings import SettingsError, SettingsService
@@ -429,7 +429,7 @@ class _State:
     def graph_reader(self) -> Any:
         """Builder graph for agent runs: the profile store, or the empty fake when running offline."""
         if self.profile is None or self.settings.fake_llm:
-            return FakeGraph()
+            return FakeGraph(graph=offline_graph())
         return self.profile.reader()
 
     def get_engine(self) -> Any:

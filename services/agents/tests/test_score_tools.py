@@ -449,3 +449,50 @@ def test_cli_fake_run_prints_the_assessment_and_writes_it_to_the_bundle(tmp_path
     bundle = json.loads(out.read_text())
     assert bundle["assessment"]["assessed"] == 9
     assert bundle["report"]["scoringModel"] == 2
+
+
+# ---------- graph grounding is checked against the builder graph ----------
+def graph_ctx(node_ids):
+    from mye_agents.fakes import FakeGraph
+
+    ctx = make_ctx("founder")
+    nodes = [{"id": n, "type": "Skill", "label": n, "tier": "profile", "conf": "high", "status": "confirmed",
+              "src": "t"} for n in node_ids]
+    ctx.graph = FakeGraph(graph={"userId": "u", "version": 1, "nodes": nodes, "edges": []})
+    return ctx
+
+
+def graph_finding(fid, node_ids, dim="founder"):
+    return {"op": "addFinding", "finding": {"id": fid, "dimension": dim, "text": "Operations is covered.",
+                                            "grounding": {"kind": "graph", "nodeIds": node_ids}}}
+
+
+async def test_known_graph_node_ids_are_accepted():
+    ctx = graph_ctx(["n_ops", "n_sales"])
+    ops = [graph_finding("f-founder-a", ["n_ops", "n_sales"])]
+    res = await run_tool("propose_patch", ctx, {"reason": "test", "ops": ops}, ALL)
+    assert res["findingIds"] == ["f-founder-a"]
+
+
+async def test_unknown_graph_node_ids_are_refused_with_the_list():
+    ctx = graph_ctx(["n_ops"])
+    msg = await refused(ctx, [graph_finding("f-founder-a", ["n_ghost", "n_phantom"])])
+    assert "ops[0].finding.grounding.nodeIds" in msg and "'n_ghost', 'n_phantom'" in msg
+    assert "ids returned by graph_query" in msg and not ctx.patches
+
+
+async def test_mixed_known_and_unknown_ids_name_only_the_unknown_ones():
+    ctx = graph_ctx(["n_ops"])
+    msg = await refused(ctx, [graph_finding("f-founder-a", ["n_ops", "n_ghost"])])
+    assert "'n_ghost'" in msg and "'n_ops'" not in msg
+
+
+async def test_graph_is_not_read_without_graph_grounding():
+    ctx = make_ctx()
+
+    class Boom:
+        def graph(self, user_id):
+            raise RuntimeError("must not be read")
+
+    ctx.graph = Boom()
+    await propose(ctx, [add("f-market-shops")])

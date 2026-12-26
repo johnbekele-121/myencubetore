@@ -228,6 +228,13 @@ class FakeReports:
         return self.report
 
 
+def offline_graph() -> dict[str, Any]:
+    """A made-up builder graph whose node ids the offline founder script grounds its findings on."""
+    nodes = [{"id": f"n_offline_{n}", "type": "Skill", "label": f"Offline skill {n}", "tier": "profile",
+              "conf": "high", "status": "confirmed", "src": "offline:fixture"} for n in (1, 2, 3)]
+    return {"userId": "u_example", "version": 1, "nodes": nodes, "edges": []}
+
+
 class FakeGraph:
     def __init__(self, context: dict[str, Any] | None = None, graph: dict[str, Any] | None = None) -> None:
         self._ctx = context or {}

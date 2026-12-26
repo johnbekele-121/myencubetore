@@ -24,6 +24,7 @@ from .fakes import (
     OfflineFetcher,
     OfflineSearch,
     fake_engine,
+    offline_graph,
     offline_scripts,
 )
 from .llm.config import ProviderConfig
@@ -171,7 +172,7 @@ async def _run(a: argparse.Namespace) -> int:
     note("web search is offline in phase 1")
     engine = EngineClient(LocalTransport(fake_engine())) if a.fake else default_engine()
     search, fetcher = (OfflineSearch(), OfflineFetcher()) if a.fake else (FakeSearch(), FakeFetcher())
-    tools = ToolDeps(engine=engine, search=search, fetcher=fetcher, graph=FakeGraph())
+    tools = ToolDeps(engine=engine, search=search, fetcher=fetcher, graph=FakeGraph(graph=offline_graph()))
 
     bundle: BundleSink | None = None
     if a.api:

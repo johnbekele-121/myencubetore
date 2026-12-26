@@ -10,6 +10,7 @@ from mye_agents.fakes import (
     OfflineFetcher,
     OfflineSearch,
     fake_engine,
+    offline_graph,
     offline_scripts,
 )
 from mye_agents.llm.config import ProviderConfig
@@ -57,7 +58,7 @@ def make_router(provider, budget=None, limit=0):
 
 def deps():
     return ToolDeps(engine=EngineClient(LocalTransport(fake_engine())), search=OfflineSearch(),
-                    fetcher=OfflineFetcher(), graph=FakeGraph())
+                    fetcher=OfflineFetcher(), graph=FakeGraph(graph=offline_graph()))
 
 
 def req(personas=None):
