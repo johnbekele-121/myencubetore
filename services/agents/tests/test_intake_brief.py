@@ -136,7 +136,7 @@ NEW_ANCHORS = [
     ("btn:intake-edit:q3", False),
     ("btn:open-brief:night-meals", False),
     ("btn:intake-cancel", False),
-    # Clicking a chip only changes the local draft (nothing is sent until btn:intake-next), as in the web's writes.ts.
+    # A chip click only changes the local draft; nothing is sent until btn:intake-next (see the web's writes.ts).
     ("intake:q3:o1", False),
     ("intake:q3:unknown", False),
     ("intake:q3:other", False),
