@@ -1,0 +1,77 @@
+{
+  "key": "gtm",
+  "label": "Go-to-market",
+  "measures": "How quickly and cheaply the first paying customers can be reached through channels that already exist.",
+  "bands": [
+    {
+      "range": [
+        1,
+        2
+      ],
+      "name": "No route",
+      "summary": "No channel reaches the buyer, or the only one is controlled by a competitor.",
+      "criteria": [
+        "The buyer cannot be contacted directly and no partner or channel reaches them.",
+        "The first sale needs a procurement or approval process longer than 18 months.",
+        "The only route runs through a platform or partner that sells a competing product."
+      ]
+    },
+    {
+      "range": [
+        3,
+        4
+      ],
+      "name": "Hard route",
+      "summary": "Reachable only through a gatekeeper, or each customer must be found one at a time.",
+      "criteria": [
+        "Buyers are reachable only through a single gatekeeper or channel that the business does not control.",
+        "The sales cycle is longer than nine months, or a formal tender is required.",
+        "No directory, event or association concentrates the buyers."
+      ]
+    },
+    {
+      "range": [
+        5,
+        6
+      ],
+      "name": "Workable",
+      "summary": "Buyers can be reached by direct outreach or one known channel, one sale at a time.",
+      "criteria": [
+        "Buyers can be reached by direct outreach or through one known channel (directory, association, marketplace).",
+        "The sales cycle is 3 to 9 months.",
+        "The first ten customers can be named by type and place, but each needs its own sales effort and none brings others."
+      ]
+    },
+    {
+      "range": [
+        7,
+        8
+      ],
+      "name": "Clear route",
+      "summary": "Buyers are concentrated in known places, reached by two or more channels, with a quick pilot.",
+      "criteria": [
+        "At least two channels reach concentrated buyers, such as an association, a marketplace or recurring events.",
+        "One decision-maker signs within 1 to 3 months.",
+        "A pilot offer exists that a buyer can accept without legal review or integration work."
+      ]
+    },
+    {
+      "range": [
+        9,
+        10
+      ],
+      "name": "Built-in distribution",
+      "summary": "Use spreads the product, or a partner who already serves every buyer has reason to resell.",
+      "criteria": [
+        "Existing users bring in new ones (referral, shared outputs, team invites), or a partner serving all buyers gains from reselling.",
+        "Buyers can purchase self-serve or sign within a month.",
+        "The first ten customers come from channels the business already has access to."
+      ]
+    }
+  ],
+  "evidenceHints": [
+    "Named channels with reach and cost per contact",
+    "Procurement rules and typical cycle length",
+    "Pilot offers accepted by comparable products"
+  ]
+}

@@ -1,0 +1,77 @@
+{
+  "key": "customer",
+  "label": "Customer pull",
+  "measures": "How strongly a specific, reachable buyer wants this kind of solution now, shown by what buyers already do.",
+  "bands": [
+    {
+      "range": [
+        1,
+        2
+      ],
+      "name": "No pull",
+      "summary": "No identifiable buyer, and no buyer has acted on a need for this.",
+      "criteria": [
+        "The paying buyer cannot be named as a role or segment.",
+        "Nobody in the segment has paid for, trialled, asked for or searched for a solution of this kind.",
+        "User and payer are different people and the payer has no reason to spend."
+      ]
+    },
+    {
+      "range": [
+        3,
+        4
+      ],
+      "name": "Weak pull",
+      "summary": "A buyer exists but nothing shows they would act or pay.",
+      "criteria": [
+        "The buyer is the user's employer or a third party with no stated reason to pay.",
+        "Interest exists only as agreement in conversation, with no sign-up, deposit, trial or purchase.",
+        "Current alternatives are free or bundled with something the buyer already owns."
+      ]
+    },
+    {
+      "range": [
+        5,
+        6
+      ],
+      "name": "Plausible pull",
+      "summary": "The buyer is clear and comparable products sell, but buyers must change habit to switch.",
+      "criteria": [
+        "A named buyer role holds budget and can be reached through a known channel.",
+        "Comparable products have paying customers at a price near the intended one.",
+        "Switching needs a change of routine or process but no contract termination or integration."
+      ]
+    },
+    {
+      "range": [
+        7,
+        8
+      ],
+      "name": "Strong pull",
+      "summary": "Buyers actively look for, trial or pay for substitutes and a decision takes under three months.",
+      "criteria": [
+        "Buyers search for, trial or switch between substitutes, or have replaced their solution in the last two years.",
+        "One role decides and buys on a regular cycle, in under three months.",
+        "Buyers voice dissatisfaction with the current product in reviews, tenders or public requests."
+      ]
+    },
+    {
+      "range": [
+        9,
+        10
+      ],
+      "name": "Urgent pull",
+      "summary": "Buyers already pay for an inferior option and ask for this exact capability.",
+      "criteria": [
+        "Several unrelated buyers have requested this capability, joined waiting lists or paid deposits.",
+        "A single decision-maker can buy within weeks, and the purchase recurs or auto-renews.",
+        "Buyers would switch immediately from a product they pay for today."
+      ]
+    }
+  ],
+  "evidenceHints": [
+    "Paid pilots, deposits, letters of intent or waiting lists",
+    "Search or marketplace demand for substitutes",
+    "Buyer interviews naming budget and decision-maker"
+  ]
+}

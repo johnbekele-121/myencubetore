@@ -1,0 +1,76 @@
+{
+  "key": "regulatory",
+  "label": "Regulatory risk",
+  "measures": "How much legal and licensing friction stands between the idea and its first paying customer in the launch market; a higher score means less friction.",
+  "bands": [
+    {
+      "range": [
+        1,
+        2
+      ],
+      "name": "Blocked",
+      "summary": "The activity is prohibited or cannot be licensed, or liability cannot be insured.",
+      "criteria": [
+        "The activity is prohibited, or the required licence is capped or reserved for existing holders.",
+        "Approval before the first sale takes more than 18 months.",
+        "The liability the product creates cannot be insured and cannot be limited by contract."
+      ]
+    },
+    {
+      "range": [
+        3,
+        4
+      ],
+      "name": "Heavy gate",
+      "summary": "A licence or certification is needed before the first sale and the burden is large and recurring.",
+      "criteria": [
+        "A licence, certification or registration is required before the first sale and takes more than six months.",
+        "Compliance needs dedicated staff, audits or recurring fees that a small team must carry.",
+        "A breach brings criminal liability or loss of the licence, and cover is limited."
+      ]
+    },
+    {
+      "range": [
+        5,
+        6
+      ],
+      "name": "Manageable",
+      "summary": "Named obligations that a standard process or an adviser can meet in a few months.",
+      "criteria": [
+        "A licence or registration is required but follows a published process of under six months.",
+        "Specific rules (labelling, data protection, tax collection, safety) apply and can be met with standard templates or an adviser.",
+        "Liability can be capped by contract or covered by ordinary insurance."
+      ]
+    },
+    {
+      "range": [
+        7,
+        8
+      ],
+      "name": "Light",
+      "summary": "No licence before the first sale; only general business and consumer rules apply.",
+      "criteria": [
+        "Only standard business and tax registration is needed before the first sale.",
+        "General consumer and data-protection rules apply and are met with standard terms and a policy.",
+        "No sector regulator oversees the product or the activity."
+      ]
+    },
+    {
+      "range": [
+        9,
+        10
+      ],
+      "name": "Tailwind",
+      "summary": "No sector rules apply, or a rule or public programme helps the product.",
+      "criteria": [
+        "No sector-specific rule applies beyond standard registration, and no sensitive personal data or safety-critical use is involved.",
+        "Alternatively, a mandate, subsidy, exemption or procurement preference creates demand or advantage for this kind of product."
+      ]
+    }
+  ],
+  "evidenceHints": [
+    "Primary legal text for each obligation",
+    "Licence timelines and fees from the regulator",
+    "Insurer or standard-terms examples for the liability"
+  ]
+}

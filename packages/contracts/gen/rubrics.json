@@ -1,4 +1,466 @@
 {
+  "competition": {
+    "key": "competition",
+    "label": "Competition",
+    "measures": "How open the field is: how many players already serve this buyer, and whether a newcomer can win and hold a position.",
+    "bands": [
+      {
+        "range": [
+          1,
+          2
+        ],
+        "name": "Dominated",
+        "summary": "Scaled incumbents already sell the same thing to the same buyer and can copy any edge quickly.",
+        "criteria": [
+          "One or more scaled incumbents sell a near-identical product to the same buyer at or below the intended price.",
+          "Incumbents could match the newcomer's differentiator within months using existing customers or channels.",
+          "No buyer segment exists that incumbents ignore."
+        ]
+      },
+      {
+        "range": [
+          3,
+          4
+        ],
+        "name": "Crowded",
+        "summary": "Many direct players sell a similar product and buyers switch freely.",
+        "criteria": [
+          "More than five direct competitors sell a near-identical product in the launch market.",
+          "The difference is price or features that competitors have shipped or could ship in one release.",
+          "Buyers face no contract, data or network lock-in when switching."
+        ]
+      },
+      {
+        "range": [
+          5,
+          6
+        ],
+        "name": "Contested",
+        "summary": "A handful of players, each with a different focus; the edge is real but matchable within a year.",
+        "criteria": [
+          "Three to five direct competitors, each serving a different segment or price point.",
+          "The newcomer's differentiator is real, but a funded competitor could match it within a year.",
+          "Customers face some switching cost, such as setup or stored data."
+        ]
+      },
+      {
+        "range": [
+          7,
+          8
+        ],
+        "name": "Open wedge",
+        "summary": "Few direct players, or a named segment they ignore, with a structural reason a newcomer can win.",
+        "criteria": [
+          "Fewer than three direct competitors, or all direct players ignore a segment the idea names.",
+          "The advantage is structural (channel conflict for incumbents, exclusive access, a cost basis they lack), not just a feature.",
+          "Switching costs protect customers once won."
+        ]
+      },
+      {
+        "range": [
+          9,
+          10
+        ],
+        "name": "Defensible",
+        "summary": "No direct competitor serves this buyer; the position strengthens with use and is slow to copy.",
+        "criteria": [
+          "Substitutes are manual or clearly inferior and no direct competitor sells to this buyer.",
+          "The advantage grows with use (proprietary data, network effects, exclusive supply, a held licence).",
+          "Matching it would take incumbents a rebuild or several years."
+        ]
+      }
+    ],
+    "evidenceHints": [
+      "Named competitors with what they actually sell and for how much",
+      "Segments each competitor serves or ignores",
+      "Switching costs visible in contracts or product design"
+    ]
+  },
+  "customer": {
+    "key": "customer",
+    "label": "Customer pull",
+    "measures": "How strongly a specific, reachable buyer wants this kind of solution now, shown by what buyers already do.",
+    "bands": [
+      {
+        "range": [
+          1,
+          2
+        ],
+        "name": "No pull",
+        "summary": "No identifiable buyer, and no buyer has acted on a need for this.",
+        "criteria": [
+          "The paying buyer cannot be named as a role or segment.",
+          "Nobody in the segment has paid for, trialled, asked for or searched for a solution of this kind.",
+          "User and payer are different people and the payer has no reason to spend."
+        ]
+      },
+      {
+        "range": [
+          3,
+          4
+        ],
+        "name": "Weak pull",
+        "summary": "A buyer exists but nothing shows they would act or pay.",
+        "criteria": [
+          "The buyer is the user's employer or a third party with no stated reason to pay.",
+          "Interest exists only as agreement in conversation, with no sign-up, deposit, trial or purchase.",
+          "Current alternatives are free or bundled with something the buyer already owns."
+        ]
+      },
+      {
+        "range": [
+          5,
+          6
+        ],
+        "name": "Plausible pull",
+        "summary": "The buyer is clear and comparable products sell, but buyers must change habit to switch.",
+        "criteria": [
+          "A named buyer role holds budget and can be reached through a known channel.",
+          "Comparable products have paying customers at a price near the intended one.",
+          "Switching needs a change of routine or process but no contract termination or integration."
+        ]
+      },
+      {
+        "range": [
+          7,
+          8
+        ],
+        "name": "Strong pull",
+        "summary": "Buyers actively look for, trial or pay for substitutes and a decision takes under three months.",
+        "criteria": [
+          "Buyers search for, trial or switch between substitutes, or have replaced their solution in the last two years.",
+          "One role decides and buys on a regular cycle, in under three months.",
+          "Buyers voice dissatisfaction with the current product in reviews, tenders or public requests."
+        ]
+      },
+      {
+        "range": [
+          9,
+          10
+        ],
+        "name": "Urgent pull",
+        "summary": "Buyers already pay for an inferior option and ask for this exact capability.",
+        "criteria": [
+          "Several unrelated buyers have requested this capability, joined waiting lists or paid deposits.",
+          "A single decision-maker can buy within weeks, and the purchase recurs or auto-renews.",
+          "Buyers would switch immediately from a product they pay for today."
+        ]
+      }
+    ],
+    "evidenceHints": [
+      "Paid pilots, deposits, letters of intent or waiting lists",
+      "Search or marketplace demand for substitutes",
+      "Buyer interviews naming budget and decision-maker"
+    ]
+  },
+  "economics": {
+    "key": "economics",
+    "label": "Unit economics",
+    "measures": "Whether each unit sold earns more than it costs to serve and to win, and how soon the business recovers its upfront costs.",
+    "bands": [
+      {
+        "range": [
+          1,
+          2
+        ],
+        "name": "Loses money per unit",
+        "summary": "Each unit costs more to serve than it brings in, or costs are never recovered.",
+        "criteria": [
+          "Variable cost per unit is at or above the price, so contribution per unit is zero or negative.",
+          "Fixed costs cannot be covered at any volume the reachable market allows.",
+          "Customers leave before the cost of winning them is recovered."
+        ]
+      },
+      {
+        "range": [
+          3,
+          4
+        ],
+        "name": "Marginal",
+        "summary": "Positive contribution but thin, with slow or doubtful payback.",
+        "criteria": [
+          "Contribution margin is positive but under 20% of the price.",
+          "LTV to CAC is below 1, or payback on acquisition cost exceeds 24 months.",
+          "Break-even needs more than 10% of reachable buyers."
+        ]
+      },
+      {
+        "range": [
+          5,
+          6
+        ],
+        "name": "Viable",
+        "summary": "Contribution covers costs at realistic volume; payback is slow but finite.",
+        "criteria": [
+          "Contribution margin is 20% to 50% of the price.",
+          "LTV to CAC is 1 to under 3, and payback is 12 to 24 months.",
+          "Break-even needs under 10% of reachable buyers."
+        ]
+      },
+      {
+        "range": [
+          7,
+          8
+        ],
+        "name": "Healthy",
+        "summary": "Strong margins and a payback that lets growth be funded from revenue.",
+        "criteria": [
+          "Contribution margin is 50% to 70% of the price.",
+          "LTV to CAC is 3 to under 5, and payback is 6 to 12 months.",
+          "Upfront costs are recovered within 12 months of reaching break-even volume."
+        ]
+      },
+      {
+        "range": [
+          9,
+          10
+        ],
+        "name": "Excellent",
+        "summary": "High margin, fast payback, and customers fund growth.",
+        "criteria": [
+          "Contribution margin is above 70% of the price.",
+          "LTV to CAC is 5 or more, and payback is under 6 months.",
+          "Customers pay before costs are incurred, or marginal cost per extra unit is close to zero."
+        ]
+      }
+    ],
+    "evidenceHints": [
+      "Engine outputs from the unit-economics run",
+      "Cited prices of paid alternatives and third-party fees",
+      "Churn or retention figures from comparable products"
+    ]
+  },
+  "feasibility": {
+    "key": "feasibility",
+    "label": "Feasibility",
+    "measures": "Whether the product can be built and run at the needed quality, on the timeline and with the technology the plan assumes.",
+    "bands": [
+      {
+        "range": [
+          1,
+          2
+        ],
+        "name": "Not buildable",
+        "summary": "The core promise needs something that does not exist or cannot be obtained.",
+        "criteria": [
+          "The core function needs a capability nobody has shown at the required accuracy, scale or cost.",
+          "The product depends on data, access or hardware that no one will supply.",
+          "Physical, legal or economic limits contradict the core promise."
+        ]
+      },
+      {
+        "range": [
+          3,
+          4
+        ],
+        "name": "Major unknowns",
+        "summary": "The core function works only in demos, or depends on a third party that can refuse.",
+        "criteria": [
+          "The core function has been shown in a lab or demo but is not in production anywhere.",
+          "It needs an approval, data licence or integration that the third party has not agreed to and can refuse.",
+          "A first usable version needs more than 12 months from a small team."
+        ]
+      },
+      {
+        "range": [
+          5,
+          6
+        ],
+        "name": "Buildable with risk",
+        "summary": "Every component exists in production, but one hard problem remains.",
+        "criteria": [
+          "Every core component is in production elsewhere, but the combination is new.",
+          "One named hard problem (an integration, a supply-side or operational constraint) has no proven solution at this scale.",
+          "A first usable version takes 6 to 12 months from a small team."
+        ]
+      },
+      {
+        "range": [
+          7,
+          8
+        ],
+        "name": "Straightforward",
+        "summary": "Off-the-shelf components, known failure modes and a first version within about six months.",
+        "criteria": [
+          "All components are used in production by comparable products.",
+          "A first usable version takes 3 to 6 months from a small team.",
+          "Operations need no scarce asset, and the failure modes have standard mitigations."
+        ]
+      },
+      {
+        "range": [
+          9,
+          10
+        ],
+        "name": "Trivial",
+        "summary": "A working version can run within about three months and scales without redesign.",
+        "criteria": [
+          "A first version can be built in under three months from existing components, with no third-party approval.",
+          "Ten times the starting volume needs no redesign.",
+          "Any automation can be replaced by manual steps while the first customers are served."
+        ]
+      }
+    ],
+    "evidenceHints": [
+      "Production examples of each core component",
+      "Vendor pricing and published limits",
+      "Partner or integration terms"
+    ]
+  },
+  "founder": {
+    "key": "founder",
+    "label": "Founder fit",
+    "measures": "How well what this idea needs matches the capability, experience, network and resources the builder has shown.",
+    "bands": [
+      {
+        "range": [
+          1,
+          2
+        ],
+        "name": "No match",
+        "summary": "The builder has shown almost none of what the idea critically needs.",
+        "criteria": [
+          "Most critical capabilities have no matching skill or experience in the builder profile.",
+          "The builder has no route to the buyers, suppliers or partners the idea depends on.",
+          "Available time and cash are far below what the first milestone requires."
+        ]
+      },
+      {
+        "range": [
+          3,
+          4
+        ],
+        "name": "Large gaps",
+        "summary": "One or more critical capabilities are missing and cannot be bought in before the first customer.",
+        "criteria": [
+          "At least one critical capability is uncovered and cannot be outsourced before the first paying customer.",
+          "The builder has no direct experience of this sector or customer type, and no contact with likely first buyers.",
+          "Available time and cash cover only part of the first milestone."
+        ]
+      },
+      {
+        "range": [
+          5,
+          6
+        ],
+        "name": "Partial match",
+        "summary": "Most critical capabilities are covered or nearly so; the gaps can be closed in months.",
+        "criteria": [
+          "Most critical capabilities are covered or partly covered, and each gap can be learned, hired or outsourced within six months.",
+          "The builder has adjacent experience but not in this sector, and contacts near the buyer but not decision-makers.",
+          "Available time and cash fund the first milestone with no buffer."
+        ]
+      },
+      {
+        "range": [
+          7,
+          8
+        ],
+        "name": "Good match",
+        "summary": "All critical capabilities are covered; remaining gaps are non-critical and can be outsourced.",
+        "criteria": [
+          "Every critical capability is covered by shown experience; open gaps are non-critical.",
+          "The builder has worked in this sector or with this customer type, or has shipped a comparable product.",
+          "The builder can reach some buyers or partners by direct introduction, and resources fund the first milestone with a buffer."
+        ]
+      },
+      {
+        "range": [
+          9,
+          10
+        ],
+        "name": "Strong match",
+        "summary": "Everything critical is covered by delivered work, with buyer access and funded runway.",
+        "criteria": [
+          "Every critical capability is covered by delivered work, including a comparable product taken to paying users.",
+          "The builder already has relationships with buyers or channel partners who could be first customers.",
+          "Available time and cash fund the plan past the first revenue."
+        ]
+      }
+    ],
+    "evidenceHints": [
+      "Coverage results from the builder graph",
+      "Graph nodes for relevant experience and network",
+      "Derived resource figures against the first milestone"
+    ]
+  },
+  "gtm": {
+    "key": "gtm",
+    "label": "Go-to-market",
+    "measures": "How quickly and cheaply the first paying customers can be reached through channels that already exist.",
+    "bands": [
+      {
+        "range": [
+          1,
+          2
+        ],
+        "name": "No route",
+        "summary": "No channel reaches the buyer, or the only one is controlled by a competitor.",
+        "criteria": [
+          "The buyer cannot be contacted directly and no partner or channel reaches them.",
+          "The first sale needs a procurement or approval process longer than 18 months.",
+          "The only route runs through a platform or partner that sells a competing product."
+        ]
+      },
+      {
+        "range": [
+          3,
+          4
+        ],
+        "name": "Hard route",
+        "summary": "Reachable only through a gatekeeper, or each customer must be found one at a time.",
+        "criteria": [
+          "Buyers are reachable only through a single gatekeeper or channel that the business does not control.",
+          "The sales cycle is longer than nine months, or a formal tender is required.",
+          "No directory, event or association concentrates the buyers."
+        ]
+      },
+      {
+        "range": [
+          5,
+          6
+        ],
+        "name": "Workable",
+        "summary": "Buyers can be reached by direct outreach or one known channel, one sale at a time.",
+        "criteria": [
+          "Buyers can be reached by direct outreach or through one known channel (directory, association, marketplace).",
+          "The sales cycle is 3 to 9 months.",
+          "The first ten customers can be named by type and place, but each needs its own sales effort and none brings others."
+        ]
+      },
+      {
+        "range": [
+          7,
+          8
+        ],
+        "name": "Clear route",
+        "summary": "Buyers are concentrated in known places, reached by two or more channels, with a quick pilot.",
+        "criteria": [
+          "At least two channels reach concentrated buyers, such as an association, a marketplace or recurring events.",
+          "One decision-maker signs within 1 to 3 months.",
+          "A pilot offer exists that a buyer can accept without legal review or integration work."
+        ]
+      },
+      {
+        "range": [
+          9,
+          10
+        ],
+        "name": "Built-in distribution",
+        "summary": "Use spreads the product, or a partner who already serves every buyer has reason to resell.",
+        "criteria": [
+          "Existing users bring in new ones (referral, shared outputs, team invites), or a partner serving all buyers gains from reselling.",
+          "Buyers can purchase self-serve or sign within a month.",
+          "The first ten customers come from channels the business already has access to."
+        ]
+      }
+    ],
+    "evidenceHints": [
+      "Named channels with reach and cost per contact",
+      "Procurement rules and typical cycle length",
+      "Pilot offers accepted by comparable products"
+    ]
+  },
   "market": {
     "key": "market",
     "label": "Market size",
@@ -74,6 +536,159 @@
       "Count of buyer units from a government or industry dataset",
       "Prices of paid alternatives",
       "Public budget lines or regulation that creates demand"
+    ]
+  },
+  "problem": {
+    "key": "problem",
+    "label": "Problem severity",
+    "measures": "How painful, frequent and costly the problem is for the people who have it, whether or not anyone has reached them yet.",
+    "bands": [
+      {
+        "range": [
+          1,
+          2
+        ],
+        "name": "Not a problem",
+        "summary": "People describe it as a preference at most, and nothing is lost if it stays unsolved.",
+        "criteria": [
+          "Affected people do not name it as a problem or rank it as a wish rather than a need.",
+          "No recurring cost in time, money, risk or compliance results from leaving it unsolved.",
+          "Nobody has paid for, switched to or built a workaround."
+        ]
+      },
+      {
+        "range": [
+          3,
+          4
+        ],
+        "name": "Minor irritant",
+        "summary": "A real but occasional annoyance that people live with.",
+        "criteria": [
+          "It occurs a few times a year or less, or costs only a few minutes each time.",
+          "Where a workaround exists it is free and takes little effort.",
+          "No one spends budget or staff time on it today."
+        ]
+      },
+      {
+        "range": [
+          5,
+          6
+        ],
+        "name": "Tolerable pain",
+        "summary": "A regular cost that people accept because the workaround is good enough.",
+        "criteria": [
+          "It occurs at least monthly and the cost can be stated in time, money or risk.",
+          "Some affected people use a manual workaround (spreadsheet, phone calls, a part-time helper).",
+          "It is not among the affected people's top few concerns."
+        ]
+      },
+      {
+        "range": [
+          7,
+          8
+        ],
+        "name": "Costly and recurring",
+        "summary": "A frequent problem with a stated cost that people already spend money or staff time to reduce.",
+        "criteria": [
+          "It occurs weekly or more, or every time the person does core work.",
+          "Affected people pay for a partial solution or assign staff time to it.",
+          "The cost per occurrence is named by affected people in time, money or risk."
+        ]
+      },
+      {
+        "range": [
+          9,
+          10
+        ],
+        "name": "Acute",
+        "summary": "It blocks core work, revenue or a legal duty, and people pay for poor solutions today.",
+        "criteria": [
+          "It occurs daily or stops the person from completing core work.",
+          "Affected people pay for an inferior product, run an internal tool or employ someone for this.",
+          "Leaving it unsolved causes recurring losses or penalties the affected people can quantify."
+        ]
+      }
+    ],
+    "evidenceHints": [
+      "Interview or survey answers on frequency and cost per occurrence",
+      "Prices and reviews of current workarounds",
+      "Complaint, ticket or forum volumes from the affected group"
+    ]
+  },
+  "regulatory": {
+    "key": "regulatory",
+    "label": "Regulatory risk",
+    "measures": "How much legal and licensing friction stands between the idea and its first paying customer in the launch market; a higher score means less friction.",
+    "bands": [
+      {
+        "range": [
+          1,
+          2
+        ],
+        "name": "Blocked",
+        "summary": "The activity is prohibited or cannot be licensed, or liability cannot be insured.",
+        "criteria": [
+          "The activity is prohibited, or the required licence is capped or reserved for existing holders.",
+          "Approval before the first sale takes more than 18 months.",
+          "The liability the product creates cannot be insured and cannot be limited by contract."
+        ]
+      },
+      {
+        "range": [
+          3,
+          4
+        ],
+        "name": "Heavy gate",
+        "summary": "A licence or certification is needed before the first sale and the burden is large and recurring.",
+        "criteria": [
+          "A licence, certification or registration is required before the first sale and takes more than six months.",
+          "Compliance needs dedicated staff, audits or recurring fees that a small team must carry.",
+          "A breach brings criminal liability or loss of the licence, and cover is limited."
+        ]
+      },
+      {
+        "range": [
+          5,
+          6
+        ],
+        "name": "Manageable",
+        "summary": "Named obligations that a standard process or an adviser can meet in a few months.",
+        "criteria": [
+          "A licence or registration is required but follows a published process of under six months.",
+          "Specific rules (labelling, data protection, tax collection, safety) apply and can be met with standard templates or an adviser.",
+          "Liability can be capped by contract or covered by ordinary insurance."
+        ]
+      },
+      {
+        "range": [
+          7,
+          8
+        ],
+        "name": "Light",
+        "summary": "No licence before the first sale; only general business and consumer rules apply.",
+        "criteria": [
+          "Only standard business and tax registration is needed before the first sale.",
+          "General consumer and data-protection rules apply and are met with standard terms and a policy.",
+          "No sector regulator oversees the product or the activity."
+        ]
+      },
+      {
+        "range": [
+          9,
+          10
+        ],
+        "name": "Tailwind",
+        "summary": "No sector rules apply, or a rule or public programme helps the product.",
+        "criteria": [
+          "No sector-specific rule applies beyond standard registration, and no sensitive personal data or safety-critical use is involved.",
+          "Alternatively, a mandate, subsidy, exemption or procurement preference creates demand or advantage for this kind of product."
+        ]
+      }
+    ],
+    "evidenceHints": [
+      "Primary legal text for each obligation",
+      "Licence timelines and fees from the regulator",
+      "Insurer or standard-terms examples for the liability"
     ]
   }
 }
