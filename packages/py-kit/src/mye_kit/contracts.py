@@ -38,8 +38,7 @@ class Scenario(Model):
     funding: Literal["bootstrapped", "angel", "vc", "grant"]
 
 
-FindingRef = Annotated[str, Field(max_length=64, pattern=r"^[A-Za-z0-9_.:-]{1,64}$")]
-EvidenceIds = Annotated[list[FindingRef], Field(max_length=12)]
+EvidenceIds = Annotated[list[str], Field(max_length=12)]
 ScoreRationale = Annotated[str, Field(min_length=3, max_length=600)]
 ScoreWouldChange = Annotated[str, Field(min_length=3, max_length=240)]
 

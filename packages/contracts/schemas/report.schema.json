@@ -146,9 +146,7 @@
           "type": "array",
           "maxItems": 12,
           "items": {
-            "type": "string",
-            "maxLength": 64,
-            "pattern": "^[A-Za-z0-9_.:-]{1,64}$"
+            "type": "string"
           }
         },
         "wouldChange": {

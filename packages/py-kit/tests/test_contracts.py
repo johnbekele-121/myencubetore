@@ -837,10 +837,14 @@ def test_evidence_ids_and_assessment_bounds_agree_with_schema():
                   evidence_ids=["f-tech-hosting-cost", "f-intake-0"])
     op = ok.dump()
     assert schemas.def_errors("patch", "Op", op) == []
-    for bad in (["x" * 65], ["has space"], [""]):
-        with pytest.raises(ValidationError):
-            SetScore(dimension="market", score=6, rationale="Because.", evidence_ids=bad)
-        assert schemas.def_errors("patch", "Op", {**op, "evidenceIds": bad}) != []
+    # an evidence id is any finding id, and Finding.id is a plain string: no length or character rule
+    for plain in (["x" * 80], ["has space"]):
+        kept = SetScore(dimension="market", score=6, rationale="Because.", evidence_ids=plain)
+        assert kept.dump()["evidenceIds"] == plain
+        assert schemas.def_errors("patch", "Op", {**op, "evidenceIds": plain}) == []
+    with pytest.raises(ValidationError):
+        SetScore(dimension="market", score=6, rationale="Because.", evidence_ids=["f"] * 13)
+    assert schemas.def_errors("patch", "Op", {**op, "evidenceIds": ["f"] * 13}) != []
     for key in ("dealbreakers", "reasons", "missingEvidence"):
         sub = schemas.load_schema("engine")["$defs"]["Assessment"]["properties"][key]
         assert sub["maxItems"] == 32

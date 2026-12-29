@@ -86,6 +86,15 @@ describe("patch: new score fields", () => {
     expect(root(schemas.patch, patch({ op: "adjustScore", dimension: "market", delta: 1, evidenceIds: ["f1"] }))).toBe(true);
     expect(root(schemas.patch, patch({ op: "adjustScore", dimension: "market", delta: 1 }))).toBe(true);
   });
+  // Finding.id is a plain string, so any finding that is valid today must stay citable by a score op.
+  it.each([
+    ["an id with a space", "f market count"],
+    ["an id of 80 characters", "f".repeat(80)],
+  ])("accepts %s in evidenceIds", (_n, id) => {
+    expect(root(schemas.patch, patch({ op: "setScore", dimension: "market", score: 6, ...full, evidenceIds: [id] }))).toBe(true);
+    expect(root(schemas.patch, patch({ op: "adjustScore", dimension: "market", delta: 1, ...full, evidenceIds: [id] }))).toBe(true);
+    expect(root(schemas.report, { ...oldReport, scoringModel: 2, dimensions: [{ ...oldReport.dimensions[0], evidenceIds: [id] }] })).toBe(true);
+  });
   it.each([
     ["rationale too short", { rationale: "ab" }],
     ["rationale too long", { rationale: "x".repeat(601) }],
