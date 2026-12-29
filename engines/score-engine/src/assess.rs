@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 
 use contracts_types::{
     Assessment, ConfidenceLevel, Dealbreaker, Dimension, DimensionAssessment, Finding,
-    FindingAnswerVerdict, Grounding, Reason, ReasonCode, Report, Verdict,
+    FindingAnswer, FindingAnswerVerdict, Grounding, Reason, ReasonCode, Report, Verdict,
 };
 
 use crate::confidence::{self, CitedSource, EvidenceInput};
@@ -48,6 +48,15 @@ pub fn band(score: f64) -> u8 {
     (floored as u8).div_ceil(2)
 }
 
+/// The accepted founder answer a finding records, if any. The one definition
+/// of "counts as an accepted answer": confidence and the evidence merge of
+/// `adjustScore` both use it.
+pub(crate) fn accepted_answer(f: &Finding) -> Option<&FindingAnswer> {
+    f.answer
+        .as_ref()
+        .filter(|a| a.verdict == FindingAnswerVerdict::Accepted)
+}
+
 fn evidence_for(d: &Dimension, findings: &[Finding]) -> EvidenceInput {
     let named: Option<BTreeSet<&str>> = d
         .evidence_ids
@@ -60,10 +69,7 @@ fn evidence_for(d: &Dimension, findings: &[Finding]) -> EvidenceInput {
         if f.dimension.as_deref() != Some(d.key.as_str()) {
             continue;
         }
-        let accepted = f
-            .answer
-            .as_ref()
-            .filter(|a| a.verdict == FindingAnswerVerdict::Accepted);
+        let accepted = accepted_answer(f);
         let included = match &named {
             None => true,
             Some(ids) => ids.contains(f.id.as_str()) || accepted.is_some(),

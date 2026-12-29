@@ -767,3 +767,92 @@ def test_profile_question_models_agree_with_schema():
     assert ProfileQuestionResult.model_validate(res.dump()) == res
     lst = ProfileQuestionList(questions=[mk("duplicate"), answered], open=1)
     assert _profile_errors("ProfileQuestionList", lst.dump()) == []
+
+
+def _qa_errors(name: str, payload):
+    return schemas.def_errors("qa", name, payload)
+
+
+def test_rescore_models_agree_with_schema():
+    from mye_kit.contracts import Rescore, RescoreAccepted, RescoreAnswer, RescoreRequest
+    from pydantic import ValidationError
+
+    ans = RescoreAnswer(question_id="q-1", question="Who pays first?", answer="A caterer, 3 sites.",
+                        verdict="partial", finding_ids=["f-market-a-q-1-0"])
+    rid = "rescore-0123456789ab"
+    req = RescoreRequest(idea_id="shiftplate", run_id=rid, persona="market",
+                         dimension_key="market", answers=[ans])
+    assert _qa_errors("RescoreRequest", req.dump()) == []
+    assert RescoreRequest.model_validate(req.dump()) == req
+    assert req.dump()["answers"][0]["findingIds"] == ["f-market-a-q-1-0"]
+    acc = RescoreAccepted(run_id="rescore-1")
+    assert _qa_errors("RescoreAccepted", acc.dump()) == [] and acc.dump() == {"runId": "rescore-1"}
+
+    minimal = Rescore(status="skipped", dimension_key="market", attempts=0)
+    full = Rescore(status="done", dimension_key="market", run_id="rescore-1", attempts=3, from_version=2,
+                   to_version=3, score_before=5.0, score_after=6.5, note="Score moved up")
+    for r in (minimal, full):
+        assert _qa_errors("Rescore", r.dump()) == []
+        assert Rescore.model_validate(r.dump()) == r
+    assert minimal.dump() == {"status": "skipped", "dimensionKey": "market", "attempts": 0}
+
+    bad_model = [
+        lambda: Rescore(status="done", dimension_key="market", attempts=4),
+        lambda: Rescore(status="paused", dimension_key="market", attempts=0),
+        lambda: Rescore(status="done", dimension_key="Market1", attempts=0),
+        lambda: Rescore(status="done", dimension_key="market", attempts=0, from_version=0),
+        lambda: Rescore(status="done", dimension_key="market", attempts=0, note="x" * 201),
+        lambda: RescoreAnswer(question_id="q", question="q", answer="a", verdict="rejected", finding_ids=[]),
+        lambda: RescoreAnswer(question_id="q", question="q" * 601, answer="a", verdict="partial",
+                               finding_ids=[]),
+        lambda: RescoreRequest(idea_id="shiftplate", run_id=rid, persona="market", dimension_key="market",
+                               answers=[]),
+        lambda: RescoreRequest(idea_id="shiftplate", run_id=rid, persona="market", dimension_key="market",
+                               answers=[ans] * 6),
+        lambda: RescoreRequest(idea_id="shiftplate", run_id=rid, persona="nobody", dimension_key="market",
+                               answers=[ans]),
+    ]
+    for make in bad_model:
+        with pytest.raises(ValidationError):
+            make()
+    base = req.dump()
+    for bad in ({**base, "answers": []}, {**base, "answers": [base["answers"][0]] * 6},
+                {**base, "persona": "nobody"}, {**base, "extra": 1},
+                {k: v for k, v in base.items() if k != "runId"}):
+        assert _qa_errors("RescoreRequest", bad) != []
+    for run_id in ("run-1", "rescore-1", "rescore-0123456789AB", "rescore-0123456789abc"):
+        bad = {**base, "runId": run_id}
+        assert _qa_errors("RescoreRequest", bad) != []
+        with pytest.raises(ValidationError):
+            RescoreRequest.model_validate(bad)
+    assert _qa_errors("RescoreAnswer", {**base["answers"][0], "verdict": "rejected"}) != []
+    assert _qa_errors("Rescore", {"status": "done", "dimensionKey": "market", "attempts": 4}) != []
+
+
+def test_evidence_ids_and_assessment_bounds_agree_with_schema():
+    from mye_kit.contracts import SetScore
+    from pydantic import ValidationError
+
+    ok = SetScore(dimension="market", score=6, rationale="Because.",
+                  evidence_ids=["f-tech-hosting-cost", "f-intake-0"])
+    op = ok.dump()
+    assert schemas.def_errors("patch", "Op", op) == []
+    # an evidence id is any finding id, and Finding.id is a plain string: no length or character rule
+    for plain in (["x" * 80], ["has space"]):
+        kept = SetScore(dimension="market", score=6, rationale="Because.", evidence_ids=plain)
+        assert kept.dump()["evidenceIds"] == plain
+        assert schemas.def_errors("patch", "Op", {**op, "evidenceIds": plain}) == []
+    with pytest.raises(ValidationError):
+        SetScore(dimension="market", score=6, rationale="Because.", evidence_ids=["f"] * 13)
+    assert schemas.def_errors("patch", "Op", {**op, "evidenceIds": ["f"] * 13}) != []
+    for key in ("dealbreakers", "reasons", "missingEvidence"):
+        sub = schemas.load_schema("engine")["$defs"]["Assessment"]["properties"][key]
+        assert sub["maxItems"] == 32
+
+
+def test_chat_digest_has_no_field_nobody_produces():
+    base = {"ideaRaw": "x", "stage": "validate", "report": {"version": 2, "overall": 6.1}}
+    assert schemas.def_errors("chat", "ReportDigest", base) == []
+    for extra in ({"verdict": "conditional"}, {"confidence": "medium"}):
+        bad = {**base, "report": {**base["report"], **extra}}
+        assert schemas.def_errors("chat", "ReportDigest", bad) != []

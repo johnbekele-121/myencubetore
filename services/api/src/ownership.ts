@@ -5,6 +5,7 @@ const MAX_VIOLATIONS = 10;
 /**
  * Who may write what, for persona-authored patches. Pure; empty result = allowed.
  * - dimension ops (setScore/adjustScore, addFinding with a dimension) need dimension.owner === author.id
+ * - exception: an answer finding of a persona that owns no dimension may land on any dimension of the report
  * - addFinding: finding.persona must be the author
  * - removeFinding: only the author's own findings
  * - setThesis / setAssumption with text: intake only
@@ -13,11 +14,12 @@ const MAX_VIOLATIONS = 10;
 export function ownershipViolations(report: Report, patch: ReportPatch): string[] {
   const author = patch.author.id;
   const owners = new Map(report.dimensions.map((d) => [d.key, d.owner as string]));
+  const ownsNone = !report.dimensions.some((d) => d.owner === author);
   const out: string[] = [];
-  const dimension = (op: string, key: string) => {
+  const dimension = (op: string, key: string, anyOwner = false) => {
     const owner = owners.get(key);
     if (owner === undefined) out.push(`${op}: unknown dimension ${key}`);
-    else if (owner !== author) out.push(`${op}: dimension ${key} is owned by ${owner}, not ${author}`);
+    else if (owner !== author && !anyOwner) out.push(`${op}: dimension ${key} is owned by ${owner}, not ${author}`);
   };
   for (const op of patch.ops) {
     switch (op.op) {
@@ -27,7 +29,9 @@ export function ownershipViolations(report: Report, patch: ReportPatch): string[
         break;
       case "addFinding":
         if (op.finding.persona !== author) out.push(`addFinding ${op.finding.id}: finding persona ${op.finding.persona} is not ${author}`);
-        if (op.finding.dimension !== undefined) dimension(`addFinding ${op.finding.id}`, op.finding.dimension);
+        // A finding stamped with `answer` is written by the API's own answer flow (the route refuses it from callers): it
+        // lands on the question's dimension. Only a persona that owns no dimension may ask about another persona's.
+        if (op.finding.dimension !== undefined) dimension(`addFinding ${op.finding.id}`, op.finding.dimension, op.finding.answer !== undefined && ownsNone);
         break;
       case "removeFinding": {
         const f = report.findings.find((x) => x.id === op.findingId);

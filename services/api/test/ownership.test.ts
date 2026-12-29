@@ -27,6 +27,18 @@ describe("ownershipViolations", () => {
     expect(v).toHaveLength(1);
     expect(v[0]).toContain("owned by intel");
   });
+  it("lets an answer finding land on another persona's dimension only when the asker owns none", () => {
+    const answered = (persona: Persona, dimension: string) => {
+      const op = finding(persona, dimension);
+      return as(persona, [{ ...op, finding: { ...op.finding, answer: { questionId: "q-1", verdict: "accepted" as const } } }]);
+    };
+    expect(ownershipViolations(report1, answered("redteam", "regulatory"))).toEqual([]);
+    expect(ownershipViolations(report1, answered("compliance", "regulatory"))).toEqual([]);
+    expect(ownershipViolations(report1, answered("compliance", "competition"))[0]).toContain("owned by intel");
+    expect(ownershipViolations(report1, answered("redteam", "nope"))[0]).toContain("unknown dimension");
+    // without the API's answer stamp a finding never crosses owners, whoever wrote it
+    expect(ownershipViolations(report1, as("redteam", [finding("redteam", "regulatory")]))[0]).toContain("owned by compliance");
+  });
   it("rejects unknown dimensions and findings attributed to someone else", () => {
     expect(ownershipViolations(report1, as("compliance", [{ op: "setScore", dimension: "nope", score: 5 }]))[0]).toContain("unknown dimension");
     expect(ownershipViolations(report1, as("compliance", [finding("intel")]))[0]).toContain("is not compliance");

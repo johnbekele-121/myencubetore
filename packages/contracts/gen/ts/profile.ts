@@ -39,7 +39,7 @@ export type ProfileQuestionKind = "conflict" | "duplicate" | "ambiguous" | "uncl
  */
 export type ProfileQuestionStatus = "open" | "resolved" | "dismissed";
 /**
- * POST /v1/profile/questions/:id/answer body: one option value, free text, or both.
+ * POST /v1/profile/questions/:id/answer body: exactly one of `selected` (one option value) or `text` (free text) is given; the server refuses both.
  *
  * This interface was referenced by `ProfilePayloads`'s JSON-Schema
  * via the `definition` "ProfileQuestionAnswer".

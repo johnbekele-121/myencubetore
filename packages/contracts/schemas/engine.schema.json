@@ -555,18 +555,21 @@
         },
         "dealbreakers": {
           "type": "array",
+          "maxItems": 32,
           "items": {
             "$ref": "#/$defs/Dealbreaker"
           }
         },
         "reasons": {
           "type": "array",
+          "maxItems": 32,
           "items": {
             "$ref": "#/$defs/Reason"
           }
         },
         "missingEvidence": {
           "type": "array",
+          "maxItems": 32,
           "items": {
             "type": "string"
           },

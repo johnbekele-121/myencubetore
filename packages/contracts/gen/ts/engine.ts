@@ -400,10 +400,18 @@ export interface Assessment {
   assessed: number;
   total: number;
   dimensions: DimensionAssessment[];
+  /**
+   * @maxItems 32
+   */
   dealbreakers: Dealbreaker[];
+  /**
+   * @maxItems 32
+   */
   reasons: Reason[];
   /**
    * Keys of assessed dimensions at low confidence, by weight points descending then canonical order
+   *
+   * @maxItems 32
    */
   missingEvidence: string[];
 }
@@ -556,10 +564,18 @@ export interface Assessment1 {
   assessed: number;
   total: number;
   dimensions: DimensionAssessment1[];
+  /**
+   * @maxItems 32
+   */
   dealbreakers: Dealbreaker1[];
+  /**
+   * @maxItems 32
+   */
   reasons: Reason1[];
   /**
    * Keys of assessed dimensions at low confidence, by weight points descending then canonical order
+   *
+   * @maxItems 32
    */
   missingEvidence: string[];
 }

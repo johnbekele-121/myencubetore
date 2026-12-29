@@ -980,3 +980,165 @@ fn unknown_scoring_model_is_an_error() {
     );
     assert_eq!(code_of(&r, p), "invalid");
 }
+
+// ---------- adjustScore adds evidence; setScore replaces ----------
+
+fn est(id: &str) -> Value {
+    json!({"id": id, "persona": "market", "text": "t", "dimension": "market",
+           "grounding": {"kind": "estimate", "method": "guess"}})
+}
+
+fn answer_finding() -> Value {
+    let mut f = est("ans");
+    f["answer"] = json!({"questionId": "q1", "verdict": "accepted"});
+    f
+}
+
+fn adjust_by(kind: &str, ids: Option<Vec<&str>>) -> ReportPatch {
+    let mut op = json!({"op": "adjustScore", "dimension": "market", "delta": 1});
+    if kind == "persona" {
+        op["rationale"] = json!(RATIONALE);
+    }
+    if let Some(ids) = ids {
+        op["evidenceIds"] = json!(ids);
+    }
+    let mut p = patch_by(
+        kind,
+        if kind == "persona" { "market" } else { "me" },
+        json!([op]),
+    );
+    p.idea_id = "j".into();
+    p
+}
+
+fn ids_of(r: &Report) -> Vec<String> {
+    r.dimensions[0].evidence_ids.clone().unwrap_or_default()
+}
+
+#[test]
+fn adjust_after_an_answer_keeps_high_confidence() {
+    let mut fs = vec![
+        cited("a", &[1], None),
+        cited("b", &[2], None),
+        cited("c", &[3], None),
+    ];
+    fs.push(answer_finding());
+    let r = one_dim_report(fs, Some(vec!["a", "b", "c"]));
+    assert_eq!(market_conf(&r), ConfidenceLevel::High);
+    let (out, _, a) = apply_patch_full(&r, &adjust_by("persona", Some(vec!["ans"]))).expect("ok");
+    assert_eq!(out.dimensions[0].score, 7.0);
+    assert_eq!(a.dimensions[0].confidence, ConfidenceLevel::High);
+    assert_eq!(ids_of(&out), ["ans", "a", "b", "c"]);
+}
+
+#[test]
+fn adjust_two_cited_plus_accepted_answer_is_high() {
+    let fs = vec![
+        cited("a", &[1], None),
+        cited("b", &[2], None),
+        answer_finding(),
+    ];
+    let r = one_dim_report(fs, Some(vec!["a", "b"]));
+    let (_, _, a) = apply_patch_full(&r, &adjust_by("persona", Some(vec!["ans"]))).expect("ok");
+    assert_eq!(a.dimensions[0].confidence, ConfidenceLevel::High);
+    assert_eq!(a.dimensions[0].evidence.cited_sources, 2);
+}
+
+#[test]
+fn adjust_union_order_and_dedup() {
+    let fs = vec![
+        cited("a", &[1], None),
+        cited("b", &[2], None),
+        answer_finding(),
+    ];
+    let r = one_dim_report(fs, Some(vec!["a", "b"]));
+    let (out, ..) =
+        apply_patch_full(&r, &adjust_by("persona", Some(vec!["ans", "b"]))).expect("ok");
+    assert_eq!(ids_of(&out), ["ans", "b", "a"]);
+    // Rationale still comes from the op; wouldChange absent clears.
+    assert_eq!(out.dimensions[0].rationale.as_deref(), Some(RATIONALE));
+    assert_eq!(out.dimensions[0].would_change, None);
+}
+
+#[test]
+fn adjust_without_ids_keeps_existing_evidence_for_founder() {
+    let fs = vec![cited("a", &[1], None), cited("b", &[2], None)];
+    let r = one_dim_report(fs, Some(vec!["a", "b"]));
+    let (out, ..) = apply_patch_full(&r, &adjust_by("founder", None)).expect("ok");
+    assert_eq!(out.dimensions[0].score, 7.0);
+    assert_eq!(ids_of(&out), ["a", "b"]);
+}
+
+#[test]
+fn adjust_cap_keeps_new_ids_then_cited_existing() {
+    let mut fs = Vec::new();
+    let mut existing: Vec<String> = Vec::new();
+    for (i, id) in [
+        "e1", "e2", "c1", "e3", "c2", "e4", "e5", "c3", "e6", "e7", "c4",
+    ]
+    .iter()
+    .enumerate()
+    {
+        fs.push(if id.starts_with('c') {
+            cited(id, &[(i % 5 + 1) as u32], None)
+        } else {
+            est(id)
+        });
+        existing.push((*id).to_string());
+    }
+    for id in ["n1", "n2", "n3"] {
+        fs.push(est(id));
+    }
+    let mut r = one_dim_report(fs, None);
+    r.dimensions[0].evidence_ids = Some(existing);
+    let (out, ..) =
+        apply_patch_full(&r, &adjust_by("persona", Some(vec!["n1", "n2", "n3"]))).expect("ok");
+    assert_eq!(
+        ids_of(&out),
+        ["n1", "n2", "n3", "e1", "e2", "c1", "e3", "c2", "e4", "e5", "c3", "c4"]
+    );
+}
+
+#[test]
+fn set_score_still_replaces_evidence() {
+    let fs = vec![
+        cited("a", &[1], None),
+        cited("b", &[2], None),
+        answer_finding(),
+    ];
+    let r = one_dim_report(fs, Some(vec!["a", "b"]));
+    let op = json!({"op":"setScore","dimension":"market","score":6,
+        "rationale": RATIONALE, "evidenceIds": ["ans"]});
+    let mut p = patch_by("persona", "market", json!([op]));
+    p.idea_id = "j".into();
+    let (out, ..) = apply_patch_full(&r, &p).expect("ok");
+    assert_eq!(ids_of(&out), ["ans"]);
+}
+
+#[test]
+fn adjust_cap_keeps_an_accepted_answer_with_estimate_grounding() {
+    // Two cited sources plus one accepted answer is high. The answer's finding
+    // has estimate grounding and is listed last of twelve existing ids.
+    let mut fs = vec![cited("a", &[1], None), cited("b", &[2], None)];
+    let mut existing: Vec<String> = vec!["a".into(), "b".into()];
+    for n in 1..=9 {
+        let id = format!("e{n}");
+        fs.push(est(&id));
+        existing.push(id);
+    }
+    fs.push(answer_finding());
+    existing.push("ans".into());
+    fs.push(est("n1"));
+    let mut r = one_dim_report(fs, None);
+    r.dimensions[0].evidence_ids = Some(existing);
+    assert_eq!(market_conf(&r), ConfidenceLevel::High);
+    let (out, _, a) = apply_patch_full(&r, &adjust_by("persona", Some(vec!["n1"]))).expect("ok");
+    // The answer's id stays; the last plain estimate gives way instead.
+    assert_eq!(
+        ids_of(&out),
+        ["n1", "a", "b", "e1", "e2", "e3", "e4", "e5", "e6", "e7", "e8", "ans"]
+    );
+    assert_eq!(a.dimensions[0].confidence, ConfidenceLevel::High);
+    assert_eq!(a.dimensions[0].evidence.accepted_answers, 1);
+    assert_eq!(a.dimensions[0].evidence.cited_sources, 2);
+}

@@ -11,7 +11,7 @@ pub mod model;
 use std::collections::BTreeSet;
 
 use contracts_types::{
-    Assessment, Assumption, AuthorKind, ConfidenceLevel, Dimension, Grounding, Op, Report,
+    Assessment, Assumption, AuthorKind, ConfidenceLevel, Dimension, Finding, Grounding, Op, Report,
     ReportPatch, Verdict,
 };
 use serde::{Deserialize, Serialize};
@@ -289,6 +289,51 @@ fn set_meta(d: &mut Dimension, m: &ScoreMeta) {
     d.would_change = m.would_change.clone();
 }
 
+/// Evidence ids after an `adjustScore` on a model-2 report: the op's ids first,
+/// then the existing ones, no duplicates. Over [`MAX_EVIDENCE_IDS`] all op ids
+/// stay and existing ids fill the rest, those that count toward confidence
+/// first: cited grounding or an accepted founder answer (the predicate of
+/// `score.assess`). Kept ids stay in their original order.
+fn merge_evidence_ids(findings: &[Finding], new: &[String], existing: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for id in new {
+        if !out.contains(id) {
+            out.push(id.clone());
+        }
+    }
+    let mut rest: Vec<&String> = Vec::new();
+    for id in existing {
+        if !out.contains(id) && !rest.contains(&id) {
+            rest.push(id);
+        }
+    }
+    let room = MAX_EVIDENCE_IDS.saturating_sub(out.len());
+    let counts = |id: &String| {
+        findings.iter().any(|f| {
+            &f.id == id
+                && (matches!(f.grounding, Grounding::Cited { .. })
+                    || assess::accepted_answer(f).is_some())
+        })
+    };
+    let mut keep: Vec<bool> = vec![false; rest.len()];
+    let mut left = room;
+    for pass_counted in [true, false] {
+        for (i, id) in rest.iter().enumerate() {
+            if left > 0 && !keep[i] && counts(id) == pass_counted {
+                keep[i] = true;
+                left -= 1;
+            }
+        }
+    }
+    out.extend(
+        rest.into_iter()
+            .zip(keep)
+            .filter(|(_, k)| *k)
+            .map(|(id, _)| id.clone()),
+    );
+    out
+}
+
 /// Validate and apply a patch. Ops run in order, so an `addSource` can be
 /// cited by a later `addFinding` in the same patch. All-or-nothing: on error
 /// the input report is untouched. `createdAt` is copied; the API stamps it.
@@ -437,6 +482,22 @@ pub fn apply_patch_full(
                 if !model2 && !has_text && !has_ids {
                     return Err(PatchError::MissingEvidence);
                 }
+                let merged_ids = if model2 {
+                    let existing = r
+                        .dimensions
+                        .iter()
+                        .find(|d| d.key == *dimension)
+                        .and_then(|d| d.evidence_ids.clone())
+                        .unwrap_or_default();
+                    let merged = merge_evidence_ids(
+                        &r.findings,
+                        evidence_ids.as_deref().unwrap_or_default(),
+                        &existing,
+                    );
+                    Some(merged).filter(|v| !v.is_empty())
+                } else {
+                    None
+                };
                 let d = dim_mut(&mut r, dimension)?;
                 if strict && !is_assessed(d) {
                     return Err(invalid(&m, "dimension has no score to adjust"));
@@ -450,7 +511,14 @@ pub fn apply_patch_full(
                 let floor = if strict { 1.0 } else { 0.0 };
                 d.score = (d.score + delta).clamp(floor, 10.0);
                 d.assessed = Some(true);
-                set_meta(d, &m);
+                if model2 {
+                    // An adjustment adds evidence; it never drops what was counted.
+                    d.rationale = rationale.clone();
+                    d.would_change = would_change.clone();
+                    d.evidence_ids = merged_ids;
+                } else {
+                    set_meta(d, &m);
+                }
                 if has_ids {
                     if let Some(ids) = evidence_ids {
                         pending.push((dimension.clone(), ids.clone()));
