@@ -291,8 +291,9 @@ fn set_meta(d: &mut Dimension, m: &ScoreMeta) {
 
 /// Evidence ids after an `adjustScore` on a model-2 report: the op's ids first,
 /// then the existing ones, no duplicates. Over [`MAX_EVIDENCE_IDS`] all op ids
-/// stay and existing ids fill the rest, those with cited grounding first (kept
-/// in their original order).
+/// stay and existing ids fill the rest, those that count toward confidence
+/// first: cited grounding or an accepted founder answer (the predicate of
+/// `score.assess`). Kept ids stay in their original order.
 fn merge_evidence_ids(findings: &[Finding], new: &[String], existing: &[String]) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for id in new {
@@ -307,16 +308,18 @@ fn merge_evidence_ids(findings: &[Finding], new: &[String], existing: &[String])
         }
     }
     let room = MAX_EVIDENCE_IDS.saturating_sub(out.len());
-    let is_cited = |id: &String| {
-        findings
-            .iter()
-            .any(|f| &f.id == id && matches!(f.grounding, Grounding::Cited { .. }))
+    let counts = |id: &String| {
+        findings.iter().any(|f| {
+            &f.id == id
+                && (matches!(f.grounding, Grounding::Cited { .. })
+                    || assess::accepted_answer(f).is_some())
+        })
     };
     let mut keep: Vec<bool> = vec![false; rest.len()];
     let mut left = room;
-    for pass_cited in [true, false] {
+    for pass_counted in [true, false] {
         for (i, id) in rest.iter().enumerate() {
-            if left > 0 && !keep[i] && is_cited(id) == pass_cited {
+            if left > 0 && !keep[i] && counts(id) == pass_counted {
                 keep[i] = true;
                 left -= 1;
             }

@@ -1114,3 +1114,31 @@ fn set_score_still_replaces_evidence() {
     let (out, ..) = apply_patch_full(&r, &p).expect("ok");
     assert_eq!(ids_of(&out), ["ans"]);
 }
+
+#[test]
+fn adjust_cap_keeps_an_accepted_answer_with_estimate_grounding() {
+    // Two cited sources plus one accepted answer is high. The answer's finding
+    // has estimate grounding and is listed last of twelve existing ids.
+    let mut fs = vec![cited("a", &[1], None), cited("b", &[2], None)];
+    let mut existing: Vec<String> = vec!["a".into(), "b".into()];
+    for n in 1..=9 {
+        let id = format!("e{n}");
+        fs.push(est(&id));
+        existing.push(id);
+    }
+    fs.push(answer_finding());
+    existing.push("ans".into());
+    fs.push(est("n1"));
+    let mut r = one_dim_report(fs, None);
+    r.dimensions[0].evidence_ids = Some(existing);
+    assert_eq!(market_conf(&r), ConfidenceLevel::High);
+    let (out, _, a) = apply_patch_full(&r, &adjust_by("persona", Some(vec!["n1"]))).expect("ok");
+    // The answer's id stays; the last plain estimate gives way instead.
+    assert_eq!(
+        ids_of(&out),
+        ["n1", "a", "b", "e1", "e2", "e3", "e4", "e5", "e6", "e7", "e8", "ans"]
+    );
+    assert_eq!(a.dimensions[0].confidence, ConfidenceLevel::High);
+    assert_eq!(a.dimensions[0].evidence.accepted_answers, 1);
+    assert_eq!(a.dimensions[0].evidence.cited_sources, 2);
+}
