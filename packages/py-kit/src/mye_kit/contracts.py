@@ -38,7 +38,8 @@ class Scenario(Model):
     funding: Literal["bootstrapped", "angel", "vc", "grant"]
 
 
-EvidenceIds = Annotated[list[str], Field(max_length=12)]
+FindingRef = Annotated[str, Field(max_length=64, pattern=r"^[A-Za-z0-9_.:-]{1,64}$")]
+EvidenceIds = Annotated[list[FindingRef], Field(max_length=12)]
 ScoreRationale = Annotated[str, Field(min_length=3, max_length=600)]
 ScoreWouldChange = Annotated[str, Field(min_length=3, max_length=240)]
 
@@ -469,9 +470,9 @@ class Assessment(Model):
     assessed: int
     total: int
     dimensions: list[DimensionAssessment]
-    dealbreakers: list[Dealbreaker]
-    reasons: list[Reason]
-    missing_evidence: list[str]
+    dealbreakers: Annotated[list[Dealbreaker], Field(max_length=32)]
+    reasons: Annotated[list[Reason], Field(max_length=32)]
+    missing_evidence: Annotated[list[str], Field(max_length=32)]
 
 
 class VersionSummary(Model):
@@ -941,6 +942,46 @@ class Idea(Model):
     intake_status: IntakeStatus | None = None
     brief: IdeaBrief | None = None
     scenario: PartialScenario | None = None
+
+
+# ---------- founder Q&A re-score (qa.schema.json) ----------
+QaId = Annotated[str, Field(pattern=r"^[A-Za-z0-9_.:-]{1,64}$")]
+DimensionKey = Annotated[str, Field(pattern=r"^[a-z_]+$")]
+RescoreStatus = Literal["running", "done", "unchanged", "failed", "skipped"]
+
+
+class Rescore(Model):
+    status: RescoreStatus
+    dimension_key: DimensionKey
+    run_id: str | None = None
+    attempts: Annotated[int, Field(ge=0, le=3)]
+    from_version: Annotated[int, Field(ge=1)] | None = None
+    to_version: Annotated[int, Field(ge=1)] | None = None
+    score_before: float | None = None
+    score_after: float | None = None
+    note: Annotated[str, Field(max_length=200)] | None = None
+
+
+class RescoreAnswer(Model):
+    question_id: QaId
+    question: Annotated[str, Field(max_length=600)]
+    answer: Annotated[str, Field(max_length=4000)]
+    verdict: Literal["accepted", "partial"]
+    finding_ids: list[str]
+
+
+class RescoreRequest(Model):
+    """Node to Python POST /internal/answers/rescore."""
+
+    idea_id: IdeaId
+    run_id: Annotated[str, Field(pattern=r"^rescore-[0-9a-f]{12}$")]
+    persona: PersonaId  # the persona that owns dimension_key
+    dimension_key: DimensionKey
+    answers: Annotated[list[RescoreAnswer], Field(min_length=1, max_length=5)]
+
+
+class RescoreAccepted(Model):
+    run_id: str
 
 
 RunStartRequest.model_rebuild()

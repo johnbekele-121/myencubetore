@@ -46,6 +46,8 @@ export type Op =
       evidence?: string;
       rationale?: string;
       /**
+       * Finding ids added to the dimension's evidence (op ids first, then the existing ones, at most 12; existing ids with cited grounding are kept first). Unlike setScore, which replaces the list.
+       *
        * @maxItems 12
        */
       evidenceIds?: string[];

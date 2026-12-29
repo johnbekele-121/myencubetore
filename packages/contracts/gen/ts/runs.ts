@@ -530,6 +530,8 @@ export interface ReportPatch {
           evidence?: string;
           rationale?: string;
           /**
+           * Finding ids added to the dimension's evidence (op ids first, then the existing ones, at most 12; existing ids with cited grounding are kept first). Unlike setScore, which replaces the list.
+           *
            * @maxItems 12
            */
           evidenceIds?: string[];
@@ -586,6 +588,8 @@ export interface ReportPatch {
           evidence?: string;
           rationale?: string;
           /**
+           * Finding ids added to the dimension's evidence (op ids first, then the existing ones, at most 12; existing ids with cited grounding are kept first). Unlike setScore, which replaces the list.
+           *
            * @maxItems 12
            */
           evidenceIds?: string[];
@@ -699,7 +703,7 @@ export interface ProposedQuestion {
     | "ic";
   dimension: string;
   /**
-   * Dimension key (report.schema.json Dimension.key). Set by ask_founder as an enum of the persona's owns. Old questions lack it: fall back to the single dimension whose owner is `by`; none or several means no re-score (skipped).
+   * The dimension this question's answer would inform (report.schema.json Dimension.key): one of the nine keys market, problem, customer, competition, economics, feasibility, regulatory, gtm, founder. Set via ask_founder: a persona that owns dimensions may name only one of its own; a persona that owns none may name any of the nine. The re-score is run by the persona that owns the named dimension. Old questions lack it: fall back to the single dimension whose owner is `by`; none or several means no re-score (skipped).
    */
   dimensionKey?: string;
   question: string;

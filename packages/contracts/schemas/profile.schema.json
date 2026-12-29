@@ -178,7 +178,7 @@
     "ProfileQuestionAnswer": {
       "type": "object",
       "additionalProperties": false,
-      "description": "POST /v1/profile/questions/:id/answer body: one option value, free text, or both.",
+      "description": "POST /v1/profile/questions/:id/answer body: exactly one of `selected` (one option value) or `text` (free text) is given; the server refuses both.",
       "properties": {
         "selected": { "type": "array", "minItems": 1, "maxItems": 1, "items": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,39}$" } },
         "text": { "type": "string", "minLength": 1, "maxLength": 1000 }

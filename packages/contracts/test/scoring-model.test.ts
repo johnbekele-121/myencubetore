@@ -254,6 +254,9 @@ describe("qa: dimensionKey, rescore and the rescore requests", () => {
     expect(def(schemas.qa, "RescoreRequest", { ...req, answers: [{ ...answers[0], verdict: "rejected" }] })).toBe(false);
     expect(def(schemas.qa, "RescoreRequest", { ...req, answers: [{ ...answers[0], answer: "x".repeat(4001) }] })).toBe(false);
     expect(def(schemas.qa, "RescoreRequest", { ...req, persona: "nobody" })).toBe(false);
+    // only the ids the API generates: its one-op allow-list is keyed on the prefix
+    for (const runId of ["run-1", "rescore-1", "0123456789ab", "rescore-0123456789AB", "rescore-0123456789abc", "x-rescore-0123456789ab"])
+      expect(def(schemas.qa, "RescoreRequest", { ...req, runId }), runId).toBe(false);
     expect(def(schemas.qa, "RescoreAccepted", { runId: "rescore-0123456789ab" })).toBe(true);
     expect(def(schemas.qa, "RescoreAccepted", {})).toBe(false);
   });
