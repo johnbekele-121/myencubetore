@@ -307,12 +307,46 @@ function graphNodeIds(msgs) {
 }
 const called = (msgs, name) => msgs.some((m) => m.role === "assistant" && (m.tool_calls ?? []).some((c) => c.function?.name === name));
 
+// Re-score after a founder answer (services/agents/src/mye_agents/rescore.py and rescore_step in fakes.py: keep in
+// step). Keyed on the first line of the rescore instruction (it follows the persona prompt in the system message);
+// the labelled header lines of the user message carry the dimension, the current score and the findings the answers
+// added. Read the report, then adjustScore +1 citing the answer's finding; "Unchanged" at score 10 or with no finding.
+const RESCORE_FIRST_LINE = /^## Re-score one dimension after founder answers$/m;
+function rescoreReply(msgs) {
+  const user = msgs.filter((m) => m.role === "user").map((m) => textOf(m.content)).join("\n");
+  const dim = /^Dimension: ([a-z_]+)/m.exec(user)?.[1];
+  const score = Number(/^Current score: (\d+(?:\.\d+)?)/m.exec(user)?.[1] ?? NaN);
+  const listed = /^Findings added by the answers: (.*)$/m.exec(user)?.[1] ?? "";
+  const found = listed.includes("(none)") ? [] : listed.match(/[A-Za-z0-9_.:-]+/g) ?? [];
+  if (!called(msgs, "report_read")) return { call: { name: "report_read", args: { section: "dimensions" } } };
+  if (called(msgs, "propose_patch")) return { text: "Re-score summary: mock run complete." };
+  if (!dim || Number.isNaN(score) || score >= 10 || found.length === 0) return { text: "Unchanged: the answer does not move this score in the mock." };
+  // Test hook keyed on the founder's answer text: "[mock:rescore-unchanged]" proposes nothing.
+  if (user.includes("[mock:rescore-unchanged]")) return { text: "Unchanged: the mock keeps the score." };
+  return { call: { name: "propose_patch", args: {
+    reason: `Founder answer on ${dim}`,
+    ops: [{
+      op: "adjustScore", dimension: dim, delta: 1,
+      rationale: `Synthetic mock rationale: the answer supports a point more on ${dim}.`,
+      evidenceIds: [found[0]],
+      wouldChange: `A cited source on ${dim} would raise confidence in this example.`,
+    }],
+  } } };
+}
+
 /** Decide the reply: { text } or { call: {name, args} }, keyed by tool names and system prompt, never by order of arrival. */
 function decide(body) {
   const tools = (body.tools ?? []).map((t) => t.function?.name);
   const msgs = body.messages ?? [];
   const sys = systemOf(body);
-  if (tools.includes("submit_evaluation")) return { call: { name: "submit_evaluation", args: EVALUATION } };
+  if (tools.includes("submit_evaluation")) {
+    // Test hooks keyed on the founder's answer text: "[mock:reject]" gives a rejected verdict (no finding, no re-score).
+    const said = msgs.map((m) => textOf(m.content)).join("\n");
+    if (said.includes("[mock:reject]")) {
+      return { call: { name: "submit_evaluation", args: { checks: EVALUATION.checks.map((c) => ({ ...c, passed: false })), verdict: "rejected", summary: "Mock evaluation: the answer does not resolve the concern." } } };
+    }
+    return { call: { name: "submit_evaluation", args: EVALUATION } };
+  }
   if (tools.includes("submit_prototype")) return { call: { name: "submit_prototype", args: PROTOTYPE } };
   if (tools.includes("submit_plan")) return { call: { name: "submit_plan", args: PLAN } };
   if (INTAKE_FIRST_LINE.test(sys)) return { text: JSON.stringify(intakeReply(body)) };
@@ -322,6 +356,7 @@ function decide(body) {
   if (/^You route a founder's question/.test(sys)) return { text: "market, customer, tech" };
   if (/You are the navigator of the myencubetore web app/.test(sys)) return { text: JSON.stringify(NAV) };
   if (/^You are the assistant of myencubetore/.test(sys)) return { text: "Mock assistant reply: the report digest is available and I can answer from it." };
+  if (RESCORE_FIRST_LINE.test(sys)) return rescoreReply(msgs);
   const persona = personaOf(body);
   if (persona && sys.includes("## Chat mode")) return { text: `Mock ${persona} reply: here is a short answer from this persona.` };
   if (persona) {
@@ -401,6 +436,19 @@ export async function startMockLlm({ apiKey = "sk-test-0000000000000000" } = {})
         res.end(JSON.stringify({ error: { message: "bad json" } }));
         return;
       }
+      // Test hook: "[mock:slow]" in the founder's answer holds each re-score model reply for a few seconds (a run that stays `running`).
+      const slow = JSON.stringify(body.messages ?? []).includes("[mock:slow]") && RESCORE_FIRST_LINE.test(systemOf(body));
+      // "[mock:hang]" holds it past the 100 s persona deadline (the run must end as a timeout).
+      const hang = JSON.stringify(body.messages ?? []).includes("[mock:hang]") && RESCORE_FIRST_LINE.test(systemOf(body));
+      setTimeout(() => reply(body, res), hang ? 115_000 : slow ? 3000 : 0);
+    });
+    const reply = (body, res) => {
+      // "[mock:rescore-fail]": the model call of a re-score is refused (HTTP 400), so the run ends failed with a provider note.
+      if (JSON.stringify(body.messages ?? []).includes("[mock:rescore-fail]") && RESCORE_FIRST_LINE.test(systemOf(body))) {
+        res.writeHead(400, { "content-type": "application/json" });
+        res.end(JSON.stringify({ error: { message: "mock: refused", type: "invalid_request_error" } }));
+        return;
+      }
       const d = decide(body);
       if (d.call) stats.toolCalls++;
       const model = body.model ?? MODELS[0];
@@ -432,7 +480,7 @@ export async function startMockLlm({ apiKey = "sk-test-0000000000000000" } = {})
         : { role: "assistant", content: d.text };
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify({ id: "chatcmpl-mock", object: "chat.completion", created: 0, model, choices: [{ index: 0, message, finish_reason: finish }], usage }));
-    });
+    };
   });
   await new Promise((resolve, reject) => { server.once("error", reject); server.listen(0, "127.0.0.1", resolve); });
   const port = server.address().port;

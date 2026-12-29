@@ -13,6 +13,7 @@ Python (Starlette on 127.0.0.1:4600). Persona specs, wave orchestrator, agent lo
 | `src/mye_agents/agents_db.py` | `.mye-local/agents.db` (settings, secrets, budget, run usage)                                               |
 | `src/mye_agents/server.py`    | HTTP routes: runs, settings, health                                                                         |
 | `src/mye_agents/tools/`       | Tool registry and built-ins; `score_rules.py` pre-validates persona score ops and holds the rationale guard |
+| `src/mye_agents/rescore.py`   | Re-score after a founder answer: `POST /internal/answers/rescore`, one bounded persona turn, one `adjustScore` or none |
 | `personas/`                   | Persona specs (`persona-designer` owns these); the loader appends each owned dimension's rubric            |
 
 ## Rules
@@ -22,6 +23,7 @@ Python (Starlette on 127.0.0.1:4600). Persona specs, wave orchestrator, agent lo
 - Web content (fetched pages, search snippets) reaches a model only inside the untrusted-content wrapper.
 - Blocking work (keychain, HTML parsing) runs in `asyncio.to_thread`.
 - Scoring model 2: persona scores are integers 1-10 with `rationale`, `evidenceIds` and `wouldChange`; findings cited as evidence carry explicit ids `f-<persona>-<slug>`. Verdict, confidence and weights come from `engine_score` op `assess`, never from agent code or prompts. Rubrics come from `mye_kit.rubrics` (`MYE_RUBRICS_DIR`).
+- Re-score runs (`rescore.py`): tier `standard`, 4 tool calls, 1500 output tokens, tools `report_read`, `engine_score`, `propose_patch`; `propose_patch` accepts exactly one `adjustScore` on the run's dimension citing a finding the answers added, by at most one point when every answer is partial (the API refuses more as well). The answer, question, finding and previous-rationale texts are untrusted (wrapped); the answer and question are never logged. Doubles: `rescore_step` in `fakes.py` and `tools/mock-llm.mjs` (keyed on the instruction's first line).
 - Tests use fakes and `httpx.MockTransport`; no network, no real keychain.
 
 ## Check

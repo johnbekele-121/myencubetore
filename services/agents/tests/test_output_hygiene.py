@@ -163,8 +163,10 @@ async def test_the_cap_counts_per_persona():
 
 
 async def test_dimension_key_error_for_a_persona_without_a_dimension_says_what_to_do():
-    with pytest.raises(ToolError, match="call again without dimensionKey"):
-        await run_tool("ask_founder", make_ctx("redteam"), question(dimensionKey="customer"), ["ask_founder"])
+    # D6-B: such a persona may name any of the nine keys, so only a key outside them is refused.
+    with pytest.raises(ToolError, match=r"'pricing' is not a dimension key; use one of \['market'.*"
+                                        r"you own none, so any of them is allowed.*leave dimensionKey out"):
+        await run_tool("ask_founder", make_ctx("redteam"), question(dimensionKey="pricing"), ["ask_founder"])
 
 
 async def test_finding_with_an_unowned_dimension_says_to_leave_it_out_for_intake():
