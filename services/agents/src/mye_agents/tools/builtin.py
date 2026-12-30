@@ -154,9 +154,13 @@ async def engine_unit_economics(ctx: ToolContext, a: dict[str, Any]) -> dict[str
       "against the builder graph. Returns rows with status and evidence node ids, plus founderFit.",
       {"properties": {}})
 async def engine_coverage(ctx: ToolContext, a: dict[str, Any]) -> dict[str, Any]:
-    scenario = ctx.reports.read(ctx.idea_id).get("scenario") or {"market": "PL", "funding": "bootstrapped"}
+    report = ctx.reports.read(ctx.idea_id)
+    scenario = report.get("scenario") or {"market": "PL", "funding": "bootstrapped"}
     graph = await asyncio.to_thread(ctx.graph.graph, ctx.user_id)
-    return await _engine(ctx, "graph.coverage", {"graph": graph, "idea": ctx.idea_id, "scenario": scenario})
+    payload = {"graph": graph, "idea": ctx.idea_id, "scenario": scenario}
+    if report.get("fitRequirements"):  # absent: the engine's standard list
+        payload["requirements"] = report["fitRequirements"]
+    return await _engine(ctx, "graph.coverage", payload)
 
 
 @tool("report_read", "Read the current report version (thesis, dimensions, findings, assumptions, sources).",
@@ -275,7 +279,7 @@ def _loc(loc: tuple[Any, ...], offset: int) -> str:
 
 
 _OP_TAGS = {"addFinding", "removeFinding", "setAssumption", "setThesis", "setScore", "adjustScore",
-            "setScenario", "addSource"}
+            "setScenario", "addSource", "setFitRequirements"}
 
 
 MAX_QUESTIONS_PER_PERSONA = 5
@@ -411,6 +415,8 @@ def _enforce_ownership(ctx: ToolContext, patch: ReportPatch) -> ReportPatch:
                 raise ToolError("setAssumption: only intake may create or rename assumptions (status only)")
         elif op.op == "setScenario":
             raise ToolError("setScenario: personas may not change the scenario")
+        elif op.op == "setFitRequirements" and pid != "intake":
+            raise ToolError("setFitRequirements: only intake may set the fit requirements")
         new_ops.append(op)
     return patch.model_copy(update={"ops": new_ops})
 
