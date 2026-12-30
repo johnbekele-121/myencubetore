@@ -1334,3 +1334,42 @@ describe("an applied move is durable before the run ends", () => {
     expect((await post(`/ideas/${IDEA}/questions/q-1/rescore`)).status).toBe(202);
   });
 });
+
+describe("a malformed stored re-score", () => {
+  const BAD = ["{not json", "", "null", "7", "[]", "{}", '{"status":"running"'];
+
+  function seeded() {
+    const sqlite = new SqliteRepo(":memory:");
+    const ids = [...BAD.map((_, i) => `bad-${i}`), "good"];
+    let n = 0;
+    sqlite.qa.addQuestions(IDEA, ids.map((id) => ({ by: "market" as const, dimension: "Market size", dimensionKey: "market" as const, question: `${id}?`, why: "w", rubric: RUBRIC })), TS, () => ids[n++]!);
+    BAD.forEach((raw, i) => sqlite.db.prepare("UPDATE questions SET rescore_json = ? WHERE id = ?").run(raw, `bad-${i}`));
+    sqlite.qa.setRescore(IDEA, "good", { status: "running", dimensionKey: "market", attempts: 1 });
+    return sqlite;
+  }
+
+  it("reads as no re-score state", () => {
+    const sqlite = seeded();
+    try {
+      for (const q of sqlite.qa.listQuestions(IDEA).filter((q) => q.id !== "good")) expect(q, q.id).not.toHaveProperty("rescore");
+      expect(sqlite.qa.getQuestion(IDEA, "bad-0")).not.toHaveProperty("rescore");
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  it("does not stop the API from starting, and the questions route answers", async () => {
+    const sqlite = seeded();
+    try {
+      await sqlite.createIdea({ id: IDEA, userId: LOCAL_USER_ID, raw: "Cargo bike rental for small city shops", stage: "dd", currentVersion: 0, createdAt: TS });
+      const s = createServer({ repo: sqlite, engine: defaultEngine(), internalToken: TOKEN, rescoreClient: new StubClient(), webDist: "/nonexistent-dir-xyz", port: 4500 });
+      const res = await s.app.request(`/v1/ideas/${IDEA}/questions`, { headers: { ...H, "x-mye-user": LOCAL_USER_ID, host: "127.0.0.1:4500" } });
+      s.relay.close();
+      expect(res.status).toBe(200);
+      const { questions } = await json<{ questions: Question[] }>(res);
+      expect(questions.filter((q) => q.rescore).map((q) => [q.id, q.rescore!.note])).toEqual([["good", "interrupted"]]);
+    } finally {
+      sqlite.close();
+    }
+  });
+});

@@ -107,6 +107,19 @@ interface QuestionRow {
   rescore_json: string | null;
 }
 
+const withRescore = (rescore: Rescore | undefined) => (rescore ? { rescore } : {});
+
+/** A damaged `rescore_json` reads as "no re-score state": it must not break the questions route. */
+function parseRescore(raw: string | null): Rescore | undefined {
+  if (!raw) return undefined;
+  try {
+    const v = JSON.parse(raw) as Partial<Rescore> | null;
+    return typeof v?.status === "string" && typeof v.dimensionKey === "string" ? (v as Rescore) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 const toQuestion = (r: QuestionRow): Question => ({
   id: r.id,
   ideaId: r.idea_id,
@@ -119,7 +132,7 @@ const toQuestion = (r: QuestionRow): Question => ({
   status: r.status,
   createdAt: r.created_at,
   ...(r.answer_json ? { answer: JSON.parse(r.answer_json) as AnswerRecord } : {}),
-  ...(r.rescore_json ? { rescore: JSON.parse(r.rescore_json) as Rescore } : {}),
+  ...withRescore(parseRescore(r.rescore_json)),
 });
 
 /** Q&A rows in the same database as the rest of the api (table `questions`, migration 2). */
@@ -190,7 +203,7 @@ export class SqliteQaRepo implements QaRepo {
   failRunningRescores() {
     return this.q(
       `UPDATE questions SET rescore_json = json_set(rescore_json, '$.status', 'failed', '$.note', 'interrupted')
-       WHERE rescore_json IS NOT NULL AND json_extract(rescore_json, '$.status') = 'running'`,
+       WHERE CASE WHEN json_valid(rescore_json) THEN json_extract(rescore_json, '$.status') END = 'running'`,
     ).run().changes;
   }
 }
