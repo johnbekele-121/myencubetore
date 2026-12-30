@@ -263,7 +263,8 @@ describe("reports saved before this run", { timeout: 60_000 }, () => {
 
     const version = before.version + 1;
     const { report } = await json<{ report: Report }>(`/reports/${id}/versions/latest`);
-    expect(report).toEqual({ ...before.report, version, createdAt: report.createdAt, fitRequirements });
+    // The engine writes its defaults (`manual`, `founderInput`) on any patched report: nothing stored is lost.
+    expect(report).toMatchObject({ ...before.report, version, createdAt: report.createdAt, fitRequirements });
     expect((await repo.getVersion(id, version))?.report).toEqual(report);
     expect((await repo.getVersion(id, before.version))?.report).toEqual(before.report);
     await get(`/reports/${id}/diff?from=${before.version}&to=${version}`);
