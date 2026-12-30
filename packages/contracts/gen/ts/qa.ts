@@ -237,7 +237,7 @@ export interface Report {
   scoringModel?: 2;
   createdAt: string;
   /**
-   * What this idea needs from its builder. Absent = the engine's standard list applied.
+   * What this idea needs from its builder. Absent = the engine's standard list applied. Present: the market adds no requirements, and funding adds its extras only for capabilities not named here (a listed fundraising keeps its level under any funding).
    *
    * @minItems 3
    * @maxItems 12

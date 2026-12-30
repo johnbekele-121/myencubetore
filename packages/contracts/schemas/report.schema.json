@@ -80,7 +80,7 @@
       "items": {
         "$ref": "#/$defs/IdeaRequirement"
       },
-      "description": "What this idea needs from its builder. Absent = the engine's standard list applied."
+      "description": "What this idea needs from its builder. Absent = the engine's standard list applied. Present: the market adds no requirements, and funding adds its extras only for capabilities not named here (a listed fundraising keeps its level under any funding)."
     }
   },
   "$defs": {

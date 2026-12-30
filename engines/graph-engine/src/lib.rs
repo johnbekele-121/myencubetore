@@ -103,6 +103,10 @@ fn funding_key(f: Funding) -> &'static str {
 /// Requirements to judge an idea against. Without a list: [`requirements`], unchanged. With the
 /// idea's own list: that list (working/strong/proven = need 1/2/3), `idea` ignored, followed by the
 /// `_default` funding extras for capabilities it does not name.
+///
+/// So a scenario change can have no effect once an idea has its own list: market extras are never
+/// appended, and a capability the list names keeps the list's level whatever the funding (a listed
+/// `fundraising` fixes its level).
 pub fn requirements_for(
     o: &Ontology,
     idea: &str,
@@ -626,6 +630,42 @@ mod tests {
         let listed = get(Funding::Vc, &own);
         assert_eq!(listed.len(), 4);
         assert_eq!((listed[3].need, listed[3].critical), (1.0, true));
+    }
+
+    #[test]
+    fn own_list_gets_no_market_extras() {
+        let o = ontology();
+        for market in ["PL", "US"] {
+            let got = requirements_for(
+                o,
+                "shiftplate",
+                &sc(market, Funding::Bootstrapped),
+                Some(&list_a()),
+            )
+            .unwrap();
+            let got: Vec<_> = got.iter().map(|r| r.capability.as_str()).collect();
+            assert_eq!(got, ["product_eng", "design", "cloud"], "{market}");
+        }
+    }
+
+    #[test]
+    fn listed_fundraising_keeps_its_level_under_every_funding() {
+        let o = ontology();
+        let mut own = list_a();
+        own.push(want("fundraising", "working", false));
+        for funding in [
+            Funding::Bootstrapped,
+            Funding::Angel,
+            Funding::Vc,
+            Funding::Grant,
+        ] {
+            let got = requirements_for(o, "some-idea", &sc("DE", funding), Some(&own)).unwrap();
+            assert_eq!(got.len(), 4, "{funding:?}");
+            assert_eq!(
+                (got[3].capability.as_str(), got[3].need),
+                ("fundraising", 1.0)
+            );
+        }
     }
 
     #[test]
