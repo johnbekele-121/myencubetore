@@ -5,6 +5,7 @@ import { Button, StatusDot } from "@mye/ui";
 import { ApiError, api, type Rescore, type StoredVersion } from "../../api/client";
 import { useAnchor } from "../../anchors";
 import { keys } from "../../state/invalidate";
+import { trackRun } from "../../state/runWatcher";
 import { useRescoreFollow } from "../../state/useRescoreFollow";
 import { invalidate, setQueryData, useQuery } from "../../state/useQuery";
 import { slug } from "../report/parts";
@@ -40,9 +41,13 @@ export function retryErrorText(e: unknown): string {
   return "The retry could not start. Check your connection and try again.";
 }
 
-/** Replace one question's rescore in the cached question list, so the status line updates before the re-read. */
+/**
+ * Take the rescore of an answer or retry response: replace it in the cached question list, so the status line updates
+ * before the re-read, and hand a running run to the app-level watcher, which follows it after this screen is left.
+ */
 export function patchQuestionRescore(ideaId: string, questionId: string, rescore: Rescore): void {
   setQueryData<{ ideaId: string; questions: Question[] }>(keys.questions(ideaId), (prev) => (prev ? { ...prev, questions: prev.questions.map((q) => (q.id === questionId ? { ...q, rescore } : q)) } : (prev as never)));
+  if (rescore.status === "running" && rescore.runId) trackRun(ideaId, rescore.runId);
 }
 
 function RetryButton({ ideaId, question }: { ideaId: string; question: Question }) {

@@ -1,10 +1,11 @@
-import { render, screen, within } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 import type { Question, Rescore } from "@mye/contracts";
 import { FIXTURE_IDEA_ID, FIXTURE_RUN_ID, makePersonaCards, makeRunEvents, makeRunStatus } from "../../test/fixtures";
 import { mockFetch, sseResponse } from "../../test/mockFetch";
 import { SCENARIOS, storedFor } from "../../test/scoring";
+import { RESCORE_POLL_MS } from "../../state/useRescoreFollow";
 import Desk from "./index";
 
 vi.mock("../../lib/engine", async () => {
@@ -26,7 +27,7 @@ const q = (id: string, rescore?: Rescore): Question => ({
   ...(rescore ? { rescore } : {}),
 });
 
-function setup(rescore: Rescore | undefined, url = `/ideas/${FIXTURE_IDEA_ID}/desk`) {
+function setup(rescore: Rescore | undefined, url = `/ideas/${FIXTURE_IDEA_ID}/desk`, overrides: Record<string, unknown> = {}) {
   vi.stubGlobal(
     "fetch",
     mockFetch({
@@ -36,6 +37,7 @@ function setup(rescore: Rescore | undefined, url = `/ideas/${FIXTURE_IDEA_ID}/de
       [`GET /v1/runs/${RESCORE_RUN}/events`]: () => new Response(new ReadableStream(), { status: 200, headers: { "content-type": "text/event-stream" } }),
       [`GET /v1/ideas/${FIXTURE_IDEA_ID}/questions`]: { ideaId: FIXTURE_IDEA_ID, questions: [q("q-1", rescore), q("q-2", rescore)] },
       [`GET /v1/reports/${FIXTURE_IDEA_ID}/versions/latest`]: storedFor(SCENARIOS.conditional(), { withAssessment: true }),
+      ...(overrides as object),
     } as never),
   );
   render(
@@ -77,5 +79,30 @@ describe("desk re-score rows", () => {
     setup({ status: "running", dimensionKey: "market", runId: RESCORE_RUN, attempts: 1 }, `/ideas/${FIXTURE_IDEA_ID}/desk?run=${RESCORE_RUN}`);
     expect(await screen.findByRole("heading", { name: "Wave 1 · research" })).toBeInTheDocument();
     expect(await screen.findByText("Re-score: Market size")).toBeInTheDocument();
+  });
+
+  it("a running row turns to Done when the run ends, without a window focus, even if the question settles later", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      let settled = false;
+      const running: Rescore = { status: "running", dimensionKey: "market", runId: RESCORE_RUN, attempts: 1 };
+      const done: Rescore = { ...running, status: "done", scoreBefore: 6, scoreAfter: 7, fromVersion: 1, toVersion: 2 };
+      let stream: ReadableStreamDefaultController<Uint8Array> | undefined;
+      setup(running, undefined, {
+        [`GET /v1/ideas/${FIXTURE_IDEA_ID}/questions`]: () => ({ ideaId: FIXTURE_IDEA_ID, questions: [q("q-1", settled ? done : running)] }),
+        [`GET /v1/runs/${RESCORE_RUN}/events`]: () => new Response(new ReadableStream<Uint8Array>({ start: (c) => void (stream = c) }), { status: 200, headers: { "content-type": "text/event-stream" } }),
+      });
+      const rows = await screen.findByRole("region", { name: "Re-scores" });
+      expect(await within(rows).findByText("Running")).toBeInTheDocument();
+      await vi.waitFor(() => expect(stream).toBeDefined());
+      const event = { runId: RESCORE_RUN, seq: 0, ts: "2026-01-01T00:00:00.000Z", type: "run.done", tokensIn: 1, tokensOut: 1, costUsd: 0 };
+      await act(async () => stream!.enqueue(new TextEncoder().encode(`id: 0\nevent: run.done\ndata: ${JSON.stringify(event)}\n\n`)));
+      settled = true; // the question settles a moment after the run ended
+      await act(async () => void (await vi.advanceTimersByTimeAsync(RESCORE_POLL_MS)));
+      expect(await within(rows).findByText("Done")).toBeInTheDocument();
+      expect(within(rows).queryByText("Running")).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

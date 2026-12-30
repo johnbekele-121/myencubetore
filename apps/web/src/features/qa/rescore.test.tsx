@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
@@ -18,6 +18,7 @@ import { ANCHOR_RE } from "@mye/contracts";
 import { MAX_RESCORE_ATTEMPTS, failedText, skippedText, unchangedText } from "./rescore";
 import { ApiError } from "../../api/client";
 import { retryErrorText } from "./RescoreStatus";
+import { useQuery } from "../../state/useQuery";
 import QaPage from "./index";
 
 vi.mock("../../lib/engine", async () => {
@@ -333,6 +334,56 @@ describe("live follow", () => {
     await waitFor(() => expect(f.calls.length).toBeGreaterThan(0));
     unmount();
     await waitFor(() => expect(aborted).toBe(true));
+  });
+});
+
+describe("after leaving Q&A", () => {
+  const response = () => json({ verdict: { verdict: "accepted", summary: "Example summary.", checks: [] }, rescore: rs() }, 202);
+  const answer = async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.type(await screen.findByRole("textbox", { name: "Your answer" }), "Example answer.");
+    await user.click(screen.getByRole("button", { name: "Submit answer" }));
+  };
+  const openQ = (): Question => {
+    const { answer: _, ...q } = makeQ(undefined, { status: "open" });
+    return q;
+  };
+  const retry = async (user: ReturnType<typeof userEvent.setup>) => user.click(await screen.findByRole("button", { name: "Retry" }));
+
+  it.each([
+    ["an answer", openQ(), `POST ${base}/answers`, answer],
+    ["a retry", makeQ(rs({ status: "failed", note: "provider", runId: "rescore-aaaaaaaaaaaa" })), `POST ${base}/questions/q-1/rescore`, retry],
+  ])("after %s, the report query is still invalidated when the re-score run ends", async (_name, question, post, act_) => {
+    const user = userEvent.setup();
+    const streams: ReturnType<typeof liveSse>[] = [];
+    let posted = false;
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const f = setup({
+      [`GET ${base}/questions`]: () => list([posted ? makeQ(rs()) : question]),
+      [post]: async () => {
+        await gate;
+        posted = true;
+        return response();
+      },
+      [eventsRoute]: () => {
+        const sse = liveSse();
+        streams.push(sse);
+        return sse.response();
+      },
+    });
+    await act_(user);
+    await waitFor(() => expect(f.calls.some((c) => c.method === "POST")).toBe(true));
+    cleanup(); // the founder leaves before the response arrives
+    let reads = 0;
+    const report = renderHook(() => useQuery(`report:${FIXTURE_IDEA_ID}:latest`, async () => ++reads));
+    await waitFor(() => expect(report.result.current.data).toBeDefined());
+    await act(async () => release());
+    await waitFor(() => expect(streams.length).toBeGreaterThan(0));
+    const before = reads;
+    await act(async () => {
+      for (const sse of streams) sse.push({ seq: 0, type: "run.done", tokensIn: 1, tokensOut: 1, costUsd: 0 });
+    });
+    await waitFor(() => expect(reads).toBeGreaterThan(before));
   });
 });
 

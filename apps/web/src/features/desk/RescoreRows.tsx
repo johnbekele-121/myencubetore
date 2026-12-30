@@ -5,6 +5,7 @@ import { Avatar, StatusDot, type Tone } from "@mye/ui";
 import { api, type PersonaCard, type StoredVersion } from "../../api/client";
 import { keys } from "../../state/invalidate";
 import { useQuery } from "../../state/useQuery";
+import { useRescoreFollow } from "../../state/useRescoreFollow";
 import { humanizeKey, resultText } from "../qa/rescore";
 
 const TONE: Record<NonNullable<Question["rescore"]>["status"], Tone | "accent"> = { running: "accent", done: "good", unchanged: "neutral", failed: "crit", skipped: "neutral" };
@@ -13,6 +14,31 @@ const MAX_ROWS = 20;
 
 /** A run id of a re-score (`rescore-<hex>`): never a due-diligence pipeline. */
 export const isRescoreRunId = (id: string): boolean => id.startsWith("rescore-");
+
+function RescoreRow({ ideaId, rescore: r, report, cards }: { ideaId: string; rescore: NonNullable<Question["rescore"]>; report: StoredVersion["report"] | undefined; cards: PersonaCard[] }) {
+  useRescoreFollow(ideaId, r); // a running row follows its run: the question can settle after the run has ended
+  const dim = report?.dimensions.find((d) => d.key === r.dimensionKey);
+  const label = dim?.label ?? humanizeKey(r.dimensionKey);
+  const card = cards.find((c) => c.id === dim?.owner);
+  const owner = card?.name ?? (dim?.owner ? String(dim.owner) : "Persona");
+  return (
+    <li className="desk-row desk-rescore" data-status={r.status}>
+      <span className="desk-who">
+        <Avatar initials={card?.initials ?? owner.slice(0, 2).toUpperCase()} color={card?.color} />
+        <span className="desk-persona-name">{owner}</span>
+      </span>
+      <span className="desk-rescore-name">Re-score: {label}</span>
+      <span className="desk-state">
+        <StatusDot tone={TONE[r.status]} pulse={r.status === "running"}>
+          {LABEL[r.status]}
+        </StatusDot>
+      </span>
+      <span className="desk-act desk-rescore-result" data-failed={r.status === "failed" ? "true" : undefined}>
+        {resultText(r)}
+      </span>
+    </li>
+  );
+}
 
 export function RescoreRows({ ideaId, cards }: { ideaId: string; cards: PersonaCard[] }) {
   const questions = useQuery(keys.questions(ideaId), (signal) => api.qa.questions(ideaId, { signal }));
@@ -33,29 +59,9 @@ export function RescoreRows({ ideaId, cards }: { ideaId: string; cards: PersonaC
     <section className="desk-wave desk-rescores" aria-label="Re-scores">
       <h2>Re-scores after your answers</h2>
       <ul className="desk-rows">
-        {rows.map(({ runId, rescore: r }) => {
-          const dim = latest.data?.report.dimensions.find((d) => d.key === r.dimensionKey);
-          const label = dim?.label ?? humanizeKey(r.dimensionKey);
-          const card = cards.find((c) => c.id === dim?.owner);
-          const owner = card?.name ?? (dim?.owner ? String(dim.owner) : "Persona");
-          return (
-            <li key={runId} className="desk-row desk-rescore" data-status={r.status}>
-              <span className="desk-who">
-                <Avatar initials={card?.initials ?? owner.slice(0, 2).toUpperCase()} color={card?.color} />
-                <span className="desk-persona-name">{owner}</span>
-              </span>
-              <span className="desk-rescore-name">Re-score: {label}</span>
-              <span className="desk-state">
-                <StatusDot tone={TONE[r.status]} pulse={r.status === "running"}>
-                  {LABEL[r.status]}
-                </StatusDot>
-              </span>
-              <span className="desk-act desk-rescore-result" data-failed={r.status === "failed" ? "true" : undefined}>
-                {resultText(r)}
-              </span>
-            </li>
-          );
-        })}
+        {rows.map(({ runId, rescore }) => (
+          <RescoreRow key={runId} ideaId={ideaId} rescore={rescore} report={latest.data?.report} cards={cards} />
+        ))}
       </ul>
     </section>
   );
