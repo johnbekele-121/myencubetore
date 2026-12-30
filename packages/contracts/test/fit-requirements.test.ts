@@ -22,12 +22,12 @@ const patch = (requirements: unknown) => ({
 });
 
 describe("fit requirements", () => {
-  it("is optional on a report and accepted with 1 to 12 items", () => {
+  it("is optional on a report and accepted with 3 to 12 items", () => {
     const ok = (extra: object) => valid(`${BASE}/report.schema.json`, { ...report, ...extra });
     expect(ok({})).toBe(true);
-    expect(ok({ fitRequirements: [req] })).toBe(true);
+    expect(ok({ fitRequirements: Array(3).fill(req) })).toBe(true);
     expect(ok({ fitRequirements: Array(12).fill(req) })).toBe(true);
-    expect(ok({ fitRequirements: [] })).toBe(false);
+    expect(ok({ fitRequirements: Array(2).fill(req) })).toBe(false);
     expect(ok({ fitRequirements: Array(13).fill(req) })).toBe(false);
   });
   it.each([
@@ -37,11 +37,11 @@ describe("fit requirements", () => {
     ["long reason", { reason: "x".repeat(201) }],
     ["extra property", { note: "x" }],
   ])("rejects an item with %s", (_n, over) => {
-    expect(valid(`${BASE}/patch.schema.json`, patch([{ ...req, ...over }]))).toBe(false);
+    expect(valid(`${BASE}/patch.schema.json`, patch([{ ...req, ...over }, req, req]))).toBe(false);
   });
   it("accepts the patch op", () => {
-    expect(valid(`${BASE}/patch.schema.json`, patch([req]))).toBe(true);
-    expect(valid(`${BASE}/patch.schema.json`, patch([]))).toBe(false);
+    expect(valid(`${BASE}/patch.schema.json`, patch([req, req, req]))).toBe(true);
+    expect(valid(`${BASE}/patch.schema.json`, patch([req, req]))).toBe(false);
   });
   it("describes the optional engine input", () => {
     const input = { graph: {}, idea: "x", scenario: report.scenario };

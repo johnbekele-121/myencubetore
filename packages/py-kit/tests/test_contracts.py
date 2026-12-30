@@ -72,18 +72,20 @@ def test_fit_requirements_match_schema_and_stay_optional():
     req = {"capability": "legal", "level": "strong", "critical": True, "reason": "Contracts with sites"}
     plain = sample_report()
     assert "fitRequirements" not in plain.dump()
-    report = Report.model_validate({**plain.dump(), "fitRequirements": [req]})
-    assert report.dump()["fitRequirements"] == [req]
+    report = Report.model_validate({**plain.dump(), "fitRequirements": [req] * 3})
+    assert report.dump()["fitRequirements"] == [req] * 3
     assert schemas.errors("report", report.dump()) == []
     patch = ReportPatch(idea_id="shiftplate", base_version=1, author=PatchAuthor(kind="persona", id="intake"),
-                        reason="List what the idea needs", ops=[SetFitRequirements(requirements=[req])])
+                        reason="List what the idea needs", ops=[SetFitRequirements(requirements=[req] * 3)])
     assert schemas.errors("patch", patch.dump()) == []
     assert ReportPatch.model_validate(patch.dump()) == patch
     for bad in ({**req, "capability": "telepathy"}, {**req, "level": "idea"}, {**req, "note": "x"}):
         with pytest.raises(ValueError):
-            SetFitRequirements(requirements=[bad])
-        assert schemas.errors("report", {**plain.dump(), "fitRequirements": [bad]})
-    for items in ([], [req] * 13):
+            SetFitRequirements(requirements=[bad, req, req])
+        assert schemas.errors("report", {**plain.dump(), "fitRequirements": [bad, req, req]})
+    for items in ([req] * 2, [req] * 13):
+        with pytest.raises(ValueError):
+            SetFitRequirements(requirements=items)
         assert schemas.errors("report", {**plain.dump(), "fitRequirements": items})
 
 

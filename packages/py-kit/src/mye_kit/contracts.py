@@ -137,7 +137,7 @@ class IdeaRequirement(Model):
     reason: Annotated[str, Field(min_length=3, max_length=200)]
 
 
-FitRequirements = Annotated[list[IdeaRequirement], Field(min_length=1, max_length=12)]
+FitRequirements = Annotated[list[IdeaRequirement], Field(min_length=3, max_length=12)]
 
 
 class Report(Model):

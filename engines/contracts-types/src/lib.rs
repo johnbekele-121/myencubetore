@@ -62,7 +62,7 @@ pub struct Report {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scoring_model: Option<u8>,
     pub created_at: String,
-    /// What this idea needs from its builder (1 to 12). Absent = the engine's standard list.
+    /// What this idea needs from its builder (3 to 12). Absent = the engine's standard list.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fit_requirements: Option<Vec<IdeaRequirement>>,
 }

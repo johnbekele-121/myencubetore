@@ -255,10 +255,90 @@ export interface ReportPatch {
       | {
           op: "setFitRequirements";
           /**
-           * @minItems 1
+           * @minItems 3
            * @maxItems 12
            */
-          requirements: [IdeaRequirement, ...IdeaRequirement[]];
+          requirements:
+            | [IdeaRequirement, IdeaRequirement, IdeaRequirement]
+            | [IdeaRequirement, IdeaRequirement, IdeaRequirement, IdeaRequirement]
+            | [IdeaRequirement, IdeaRequirement, IdeaRequirement, IdeaRequirement, IdeaRequirement]
+            | [
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement
+              ]
+            | [
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement
+              ]
+            | [
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement
+              ]
+            | [
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement
+              ]
+            | [
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement
+              ]
+            | [
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement
+              ]
+            | [
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement
+              ];
         }
     ),
     ...(
@@ -321,10 +401,90 @@ export interface ReportPatch {
       | {
           op: "setFitRequirements";
           /**
-           * @minItems 1
+           * @minItems 3
            * @maxItems 12
            */
-          requirements: [IdeaRequirement, ...IdeaRequirement[]];
+          requirements:
+            | [IdeaRequirement, IdeaRequirement, IdeaRequirement]
+            | [IdeaRequirement, IdeaRequirement, IdeaRequirement, IdeaRequirement]
+            | [IdeaRequirement, IdeaRequirement, IdeaRequirement, IdeaRequirement, IdeaRequirement]
+            | [
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement
+              ]
+            | [
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement
+              ]
+            | [
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement
+              ]
+            | [
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement
+              ]
+            | [
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement
+              ]
+            | [
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement
+              ]
+            | [
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement
+              ];
         }
     )[]
   ];
