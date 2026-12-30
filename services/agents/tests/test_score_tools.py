@@ -302,6 +302,55 @@ def test_guard_skips_text_over_the_contract_bound():
     assert score_rules.evidence_gap_match("no evidence " + "x" * 580)
 
 
+BUILDER_MENTIONS = [
+    "The Builder Graph shows no sales capability.",
+    "Coverage in the builder profile is thin for distribution.",
+    "The builder skills do not include selling to offices.",
+    "The builder's experience is mostly in software delivery.",
+    "The founder's background points to a slower first sale.",
+    "This builder\u2019s gaps make the channel harder to open.",
+    "Our founder's gap in sales delays the pilot.",
+    "Our builder capacity limits the pilot to two offices.",
+    "THE FOUNDER'S HOURS cap how many sites can be served.",
+    "The builder team is too small for a second city.",
+    "The builder has no route to procurement leads.",
+    "The founder lacks a channel into school canteens.",
+    "The builder cannot reach buyers without a partner.",
+    "The founder can't run installs alone.",
+    "The founder can\u2019t run installs alone.",
+    "The founder already knows three canteen managers.",
+]
+NOT_BUILDER_MENTIONS = [
+    "House builders lack scheduling tools, matching the Solid local band.",
+    "Buyers are home builders who lack scheduling tools.",
+    "The plan relies on founder-led sales until the first ten customers.",
+    "The founder reports three signed buyers, matching the Solid local band.",
+    "A website builder is the closest substitute, so switching costs are low.",
+    "Founders in this market churn quickly.",
+    "The founder brief names two paying offices.",
+]
+
+
+@pytest.mark.parametrize("text", BUILDER_MENTIONS)
+def test_builder_mention_is_detected(text):
+    hit = score_rules.builder_mention(text)
+    assert hit and hit in text
+
+
+@pytest.mark.parametrize("text", NOT_BUILDER_MENTIONS + OK_RATIONALES)
+def test_builder_mention_lets_market_language_through(text):
+    assert score_rules.builder_mention(text) is None, text
+
+
+def test_builder_mention_does_not_flag_rubric_text_of_other_dimensions():
+    for key, r in rubrics.load_all().items():
+        if key == "founder":
+            continue
+        texts = [b["summary"] for b in r["bands"]] + [c for b in r["bands"] for c in b["criteria"]]
+        for t in texts:
+            assert score_rules.builder_mention(t) is None, f"{key}: {t!r}"
+
+
 def test_pattern_list_is_one_tuple_of_compilable_regexes():
     patterns = score_rules.EVIDENCE_GAP_PATTERNS
     assert isinstance(patterns, tuple) and len(patterns) >= 8
