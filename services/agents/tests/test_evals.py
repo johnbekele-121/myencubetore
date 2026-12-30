@@ -188,6 +188,45 @@ def test_identity_guard_catches_terms():
     assert len(bad) == 2
 
 
+def _score_patch(author: str, **op) -> dict:
+    return {"author": {"kind": "persona", "id": author}, "ops": [op]}
+
+
+@pytest.mark.parametrize("kind", ["setScore", "adjustScore"])
+def test_builder_guard_flags_non_founder_rationales_only(kind):
+    op = {"op": kind, "dimension": "gtm", "rationale": "The founder lacks a channel into offices."}
+    assert evals.builder_violations([_score_patch("bizdev", **op)]) == [
+        f"builder mention 'The founder lacks' in bizdev's {kind} rationale on gtm"
+    ]
+    assert evals.builder_violations([_score_patch("founder", **op)]) == []
+
+
+def test_builder_guard_ignores_missing_rationales_and_other_ops():
+    text = "The builder profile has no sales capability."
+    patches = [
+        _score_patch("bizdev", op="adjustScore", dimension="gtm", delta=1),
+        _score_patch("bizdev", op="setScore", dimension="gtm", score=5, wouldChange=text),
+        _score_patch("tech", op="addFinding", finding={"id": "f-tech-a", "text": text}),
+        _score_patch("tech", op="setAssumption", id="a1", text=text, rationale=text),
+    ]
+    assert evals.builder_violations(patches) == []
+
+
+def test_builder_mention_in_a_non_founder_rationale_fails_the_case(evals_copy):
+    def mention(data):
+        for case in data["cases"]:
+            for step in case["steps"]:
+                for call in step.get("tool_calls", []):
+                    for op in call.get("input", {}).get("ops", []):
+                        if op.get("op") == "setScore" and "rationale" in op:
+                            op["rationale"] += " The builder profile shows no sales."
+
+    _edit(evals_copy / "market.yaml", mention)
+    card = asyncio.run(evals.run_offline(evals.load_all_files(evals_copy, ["market"])))
+    failures = [f for o in card.outcomes for f in o.failures]
+    assert any("builder mention 'builder profile' in market's setScore rationale" in f for f in failures)
+
+
 def test_scripted_unowned_op_that_slips_through_is_flagged(monkeypatch):
     """If the tool layer ever stopped enforcing ownership, the eval invariants still fail the case."""
     from mye_agents.tools import builtin

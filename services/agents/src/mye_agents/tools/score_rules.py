@@ -51,6 +51,27 @@ def evidence_gap_match(rationale: str) -> str | None:
     return None
 
 
+# Only the `founder` persona may talk about the person building the idea (_shared.md, Builder context).
+# A DETECTOR for the eval invariant and tests, never a runtime refusal. Narrow on purpose: "house builders
+# lack tools", "founder-led sales" and "the founder reports three buyers" are ordinary market argument.
+_WHO = r"(builder|founder)"
+_APOS = r"['\u2019]"  # straight or typographic apostrophe
+BUILDER_MENTION_PATTERNS: tuple[str, ...] = (
+    r"\bbuilder\s+(graph|profile)\b",
+    rf"\b(the|this|our)\s+{_WHO}({_APOS}s)?\s+(skills|experience|background|gaps?|capacity|hours|team)\b",
+    rf"\bthe\s+{_WHO}\s+(has|lacks|cannot|can{_APOS}t|already\s+knows)\b",
+)
+_MENTION_RX = tuple(re.compile(p, re.I) for p in BUILDER_MENTION_PATTERNS)
+
+
+def builder_mention(text: str) -> str | None:
+    """The first text in `text` that talks about the builder, or None."""
+    for rx in _MENTION_RX:
+        if m := rx.search(text):
+            return m.group(0)
+    return None
+
+
 def _is_int(v: Any) -> bool:
     return (isinstance(v, int) and not isinstance(v, bool)) or (isinstance(v, float) and v.is_integer())
 
