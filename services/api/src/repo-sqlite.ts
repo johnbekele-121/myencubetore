@@ -236,6 +236,14 @@ export class SqliteRepo implements Repo {
     );
   }
 
+  /** Closes rescore runs that were still open when the previous process died (the sweep at start). */
+  failOpenRescoreRuns(code: string, message: string, at: string): number {
+    return this.q(
+      `UPDATE runs SET state = 'error', updated_at = ?, status_json = json_set(status_json, '$.endedAt', ?, '$.error', json_object('code', ?, 'message', ?))
+       WHERE state IN ('queued', 'running') AND json_extract(status_json, '$.kind') = 'rescore'`,
+    ).run(at, at, code, message).changes;
+  }
+
   /** Deletes events with ts older than `days` days; returns rows removed. */
   purgeEventsOlderThan(days: number, now: Date = new Date()): number {
     const cutoff = new Date(now.getTime() - days * 86_400_000).toISOString();

@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
-import type { Assessment, AnswerRecord, AnswerVerdict, Question, QuestionList, Report, ReportDiff, ReportPatch, VersionSummary } from "@mye/contracts";
+import type { Assessment, AnswerRecord, AnswerResponse, AnswerVerdict, Question, QuestionList, Report, ReportDiff, ReportPatch, Rescore, VersionSummary } from "@mye/contracts";
 import { API_SEQ_BASE, Sequencer, type Publisher } from "@mye/events";
 import { EvaluatorError, type AnswerEvaluator } from "./answers.js";
 import { diffReports } from "./diff.js";
@@ -10,6 +10,7 @@ import { isInternal, LOCAL_USER_ID } from "./auth.js";
 import { founderViolations, ownershipViolations } from "./ownership.js";
 import { buildReportPdf, ideaTitle, slugify } from "./pdf/report-pdf.js";
 import { MAX_ANSWER_ATTEMPTS, type QaRepo } from "./qa-repo.js";
+import { hasAnswerFinding, MAX_RESCORE_ATTEMPTS, isRescoreRun, rescorePlan, type RescoreService } from "./rescore.js";
 import { resolveDimensionKey, sanitizeEvaluatorPatch } from "./qa-rules.js";
 import { ConflictError, type Repo } from "./repo.js";
 import { IdeaDigestError, type IdeaDigester } from "./idea-digest.js";
@@ -27,6 +28,8 @@ export interface ApiDeps {
   answers?: AnswerEvaluator;
   /** Founder Q&A store. Unset: the question and answer routes answer 501. */
   qa?: QaRepo;
+  /** Re-score after an answer (services/agents). Unset: answers carry no `rescore` and the retry route answers 501. */
+  rescore?: RescoreService;
   /** Stage artefact store. Unset: prototype and plan routes answer 501. */
   stages?: StageRepo;
   /** Generates prototype specs and build plans (services/agents). Unset: generation answers 501. */
@@ -323,8 +326,12 @@ export function createApp(deps: ApiDeps) {
     if ((author.kind === "persona" || author.kind === "system") && !c.get("internal")) {
       throw new Rejection(403, `${author.kind} patches are accepted from internal callers only`);
     }
+    // Only Python sends the patch of a re-score run. Refused here, before the run's allow-list, which would end the run: its id is
+    // readable from the questions route, so anyone else could burn its attempts.
+    if (!c.get("internal") && isRescoreRun(author.runId)) throw new Rejection(403, "patches of a re-score run are accepted from internal callers only", undefined, "forbidden");
     const result = await applyPatch(idea, patch);
-    return c.json(result, 201);
+    // 200: a re-score whose move the score scale swallowed; the report stays at its version.
+    return c.json(result, result.version === idea.currentVersion ? 200 : 201);
   });
 
   /* ---------- Q&A ---------- */
@@ -396,10 +403,60 @@ export function createApp(deps: ApiDeps) {
       if (!updated) throw new HTTPException(409, { message: "question already accepted" });
       const after = (await deps.repo.getIdea(idea.userId, idea.id)) ?? idea;
       const reportNow = after.currentVersion ? (await deps.repo.getVersion(idea.id, after.currentVersion))?.report : undefined;
-      return c.json({ verdict, question: resolveDimensionKey(updated, reportNow), ...(version !== undefined ? { version } : {}), ...(patchError ? { patchError } : {}) });
+      // A bounded re-score of the answer's dimension; a failure to start it never fails the answer.
+      // The new answer replaces the old verdict, so the old re-score state goes. Unless this question's own run is still in
+      // flight: that state stays (and is the reply) rather than being overwritten by a busy failure.
+      const current = qa.getQuestion(idea.id, question.id)?.rescore;
+      const inFlight = current?.status === "running";
+      if (!inFlight) qa.clearRescore(idea.id, question.id);
+      else if (current.runId) deps.rescore?.noteNewerAnswer(current.runId, reportNow !== undefined && hasAnswerFinding(reportNow, question.id, qa.attempts(idea.id, question.id)));
+      let rescore: Rescore | undefined;
+      if (deps.rescore && reportNow && !inFlight) {
+        try {
+          rescore = await deps.rescore.trigger({ userId: idea.userId, ideaId: idea.id, question: updated, report: reportNow, verdict: verdict.verdict, patchError });
+        } catch (e) {
+          console.warn(JSON.stringify({ level: "warn", msg: "rescore trigger failed", err: e instanceof Error ? e.name : "unknown" }));
+        }
+      }
+      const stored = qa.getQuestion(idea.id, question.id) ?? updated;
+      const reply: AnswerResponse = { verdict, question: resolveDimensionKey(stored, reportNow), ...(version !== undefined ? { version } : {}), ...(patchError ? { patchError } : {}), ...(stored.rescore ? { rescore: stored.rescore } : {}) };
+      return c.json(reply);
     } finally {
       answering.delete(question.id);
     }
+  });
+
+  /** Starts the re-score again for an answered question (the founder's Retry). Reads the latest report. */
+  app.post("/ideas/:id/questions/:qid/rescore", async (c) => {
+    const idea = await ideaOr404(c.get("userId"), c.req.param("id"));
+    const qa = qaOr501();
+    if (!deps.rescore) throw new HTTPException(501, { message: "re-score is not configured" });
+    const latest = idea.currentVersion ? await deps.repo.getVersion(idea.id, idea.currentVersion) : null;
+    // Read after the await: nothing below yields before the run is registered, so the question cannot change under these checks.
+    const question = qa.getQuestion(idea.id, c.req.param("qid"));
+    if (!question) throw new HTTPException(404, { message: `question ${c.req.param("qid")} not found` });
+    const v = question.answer?.verdict?.verdict;
+    // 409 bodies carry a machine `code`: answering, running, attempts, not_failed, not_accepted, no_dimension, unassessed, no_finding.
+    const conflict = (code: string, message: string) => new Rejection(409, message, undefined, code);
+    if (answering.has(question.id)) throw conflict("answering", "a new answer to this question is being evaluated");
+    if (v !== "accepted" && v !== "partial") throw conflict("not_accepted", "only an accepted or partial answer can be re-scored");
+    if (!latest) throw new HTTPException(409, { message: "no report yet" });
+    if (latest.report.scoringModel !== 2) throw new Rejection(422, "legacy reports cannot be re-scored", ["report predates scoring model 2"]);
+    if (question.rescore?.status === "running") throw conflict("running", "a re-score is already running for this question");
+    // An answer may move a score once: only a failed re-score can be retried.
+    const was = question.rescore?.status;
+    if (was !== "failed") {
+      const why = was === "done" ? "already re-checked: this answer has been weighed" : was === "unchanged" ? "nothing new to weigh: the re-score found no change" : "not applicable: this answer has no failed re-score to retry";
+      throw conflict("not_failed", why);
+    }
+    const attempts = question.rescore?.attempts ?? 0;
+    if (attempts >= MAX_RESCORE_ATTEMPTS) throw conflict("attempts", `re-score attempts reached ${MAX_RESCORE_ATTEMPTS}`);
+    const plan = rescorePlan(question, latest.report);
+    if ("unresolved" in plan) throw conflict("no_dimension", "the question has no dimension to re-score");
+    if ("skip" in plan && plan.skip === "unassessed") throw conflict("unassessed", "the dimension has no score yet, so there is nothing to adjust");
+    if (!hasAnswerFinding(latest.report, question.id, qa.attempts(idea.id, question.id))) throw conflict("no_finding", "the answer added no finding; there is nothing new to weigh");
+    const rescore = await deps.rescore.start(idea.userId, idea.id, question, latest.report, attempts);
+    return c.json({ rescore }, 202);
   });
 
   /* ---------- stage gates, stage artefacts and launch export (stages.ts) ---------- */
@@ -432,6 +489,24 @@ export function createApp(deps: ApiDeps) {
     }
     const base = await deps.repo.getVersion(idea.id, idea.currentVersion);
     if (!base) throw new HTTPException(409, { message: "no report yet" });
+    const rescoreRun = isRescoreRun(patch.author.runId) ? patch.author.runId : undefined;
+    if (rescoreRun) {
+      // A re-score run may do exactly one thing (rescore.ts); an unknown run id (API restarted) may do nothing.
+      const allowed = deps.rescore?.authorize(base.report, patch, rescoreRun) ?? { ok: false as const, reason: "re-score is not configured", unknownRun: true };
+      if (!allowed.ok) throw new Rejection(403, `not permitted: ${allowed.reason}`, [allowed.reason], "forbidden");
+    }
+    try {
+      return await applyChecked(idea, patch, base, rescoreRun);
+    } catch (e) {
+      // Any other refusal of a re-score patch (ownership, grounding, engine) is kept for the run's outcome.
+      // The reason first: clearApplying may end the run, and the outcome carries it.
+      if (rescoreRun && e instanceof Rejection && e.status !== 409) deps.rescore?.noteRefused(rescoreRun, e.violations?.length ? e.violations.join("; ") : e.message);
+      if (rescoreRun) deps.rescore?.clearApplying(rescoreRun);
+      throw e;
+    }
+  }
+
+  async function applyChecked(idea: Idea, patch: ReportPatch, base: NonNullable<Awaited<ReturnType<Repo["getVersion"]>>>, rescoreRun: string | undefined) {
     let denied: string[];
     switch (patch.author.kind) {
       case "persona":
@@ -446,7 +521,7 @@ export function createApp(deps: ApiDeps) {
       default:
         throw new Rejection(400, "unknown author.kind", ["author.kind must be persona, founder or system"]);
     }
-    if (denied.length) throw new Rejection(403, `not permitted: ${denied.join("; ")}`, denied, "invalid");
+    if (denied.length) throw new Rejection(403, `not permitted: ${denied.join("; ")}`, denied, "forbidden");
     const problems = groundingViolations(base.report, patch);
     if (problems.length) {
       // a persona's manual score is a malformed score op ("invalid"); everything else is missing grounding
@@ -454,6 +529,16 @@ export function createApp(deps: ApiDeps) {
       throw new Rejection(422, `ungrounded patch: ${problems.join("; ")}`, problems, manualOnly ? "invalid" : "ungrounded");
     }
     const res = await engineOr502(() => deps.engine.applyPatch(base.report, patch));
+    const adjusted = rescoreRun && patch.ops[0]?.op === "adjustScore" ? patch.ops[0].dimension : undefined;
+    const scoreIn = (r: Report) => r.dimensions.find((d) => d.key === adjusted)?.score;
+    const before = scoreIn(base.report);
+    const after = scoreIn(res.report);
+    if (rescoreRun && before !== undefined && before === after) {
+      // The engine clamped the whole move (a 10 raised, a 1 lowered): nothing to write, and "moved from 10 to 10" would be untrue.
+      const { verdict, confidence } = await assessmentOf(base);
+      deps.rescore?.noteStayed(rescoreRun, before);
+      return { version: idea.currentVersion, overallBefore: res.overallBefore, overallAfter: res.overallBefore, verdictBefore: res.verdictBefore, verdictAfter: verdict, confidenceAfter: confidence, changed: [] };
+    }
     const version = idea.currentVersion + 1;
     const report = { ...res.report, version, createdAt: now().toISOString() };
     const a = res.assessment;
@@ -462,6 +547,7 @@ export function createApp(deps: ApiDeps) {
       patch,
       summary: { version, author: `${patch.author.kind}:${patch.author.id}`, reason: patch.reason, overall: a.overall, verdict: a.verdict, confidence: a.confidence, assessment: a, createdAt: report.createdAt },
     });
+    if (rescoreRun && before !== undefined && after !== undefined) deps.rescore?.noteApplied(rescoreRun, { fromVersion: idea.currentVersion, toVersion: version, scoreBefore: before, scoreAfter: after });
     if (deps.events && patch.author.runId) {
       // API_SEQ_BASE keeps API events after the producing run's own events
       const seq = new Sequencer(patch.author.runId, API_SEQ_BASE + version);
