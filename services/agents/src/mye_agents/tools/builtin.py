@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import re
 from typing import Any
@@ -31,6 +32,8 @@ def _norm(text: str) -> str:
 
 
 _PAGE_CHARS = 6000
+# report_read in a re-score run: the wrapped report JSON, kept under the loop's tool-output cap
+_RESCORE_REPORT_CHARS = 12_000
 
 
 @tool("web_search", "Search the web. Returns results [{url, content}] where content is untrusted web text "
@@ -161,7 +164,13 @@ async def engine_coverage(ctx: ToolContext, a: dict[str, Any]) -> dict[str, Any]
 async def report_read(ctx: ToolContext, a: dict[str, Any]) -> dict[str, Any]:
     report = ctx.reports.read(ctx.idea_id)
     sec = a.get("section", "all")
-    return report if sec == "all" else {sec: report.get(sec, [])}
+    out = report if sec == "all" else {sec: report.get(sec, [])}
+    if ctx.rescore is None:
+        return out
+    # A re-score run reads a report that holds text derived from the founder's answers (finding texts,
+    # rationale, wouldChange): the model gets it as data, inside the untrusted wrapper.
+    return {"content": wrap_untrusted("report", json.dumps(out, ensure_ascii=False, default=str),
+                                      _RESCORE_REPORT_CHARS)}
 
 
 @tool("propose_patch", "Propose report changes. ops follow patch.schema.json (addFinding, removeFinding, "
@@ -178,6 +187,8 @@ async def propose_patch(ctx: ToolContext, a: dict[str, Any]) -> dict[str, Any]:
     ops_in = list(a["ops"])
     if len(ops_in) > _MAX_OPS:
         raise ToolError(f"too many ops (max {_MAX_OPS})")
+    if ctx.rescore is not None:
+        _check_rescore(ctx, ops_in)
     id_errs = _check_finding_ids(ctx, ops_in)
     id_errs += await _check_graph_nodes(ctx, ops_in)
     ops = _fill_findings(ctx, ops_in)
@@ -197,6 +208,43 @@ async def propose_patch(ctx: ToolContext, a: dict[str, Any]) -> dict[str, Any]:
     _publish(ctx, patch)
     filed = [o.finding.id for o in patch.ops if o.op == "addFinding"]
     return {"accepted": True, "ops": len(patch.ops), "findingIds": filed}
+
+
+def _check_rescore(ctx: ToolContext, ops: list[Any]) -> None:
+    """Re-score run rule (ADR-0002, the API enforces the same): one patch, one op, an `adjustScore` on the
+    run's dimension, citing at least one finding the founder's answers added, by at most one point when every
+    answer is partial. The general delta limit, integer, rationale and the other score rules
+    are the normal score checks that follow."""
+    guard = ctx.rescore
+    if guard is None:
+        return
+    dim = guard.dimension
+    if ctx.patches:
+        raise ToolError("re-score rule: you already filed your adjustScore; a re-score run files one. "
+                        "Stop and reply with one line")
+    if len(ops) != 1:
+        raise ToolError(f"re-score rule: send exactly one op, an adjustScore on {dim!r} "
+                        f"(got {len(ops)} ops); findings are not added in a re-score")
+    op = ops[0]
+    kind = op.get("op") if isinstance(op, dict) else None
+    if kind != "adjustScore":
+        raise ToolError(f"re-score rule: the only allowed op is adjustScore on {dim!r} (got {kind!r}); "
+                        "setScore, addFinding and every other op are refused")
+    if op.get("dimension") != dim:
+        raise ToolError(f"re-score rule: this run re-scores {dim!r} only (got {op.get('dimension')!r})")
+    delta = op.get("delta")
+    if guard.partial_only and isinstance(delta, int | float) and abs(delta) > 1:
+        raise ToolError("re-score rule: every answer is partial, so delta must be 1 or -1 "
+                        f"(got {delta:g}); send the same op again with the smaller delta if it still holds")
+    ids = op.get("evidenceIds")
+    cited = {x for x in ids if isinstance(x, str)} if isinstance(ids, list) else set()
+    if not cited & guard.answer_finding_ids:
+        listed = ", ".join(sorted(guard.answer_finding_ids))
+        if not listed:  # rescore.py ends such a run before the model is asked; kept for any other caller
+            raise ToolError("re-score rule: the answers added no finding, so no score change can be filed "
+                            "in this run")
+        raise ToolError("re-score rule: evidenceIds must include at least one finding the founder's answers "
+                        f"added ({listed}); send the same op again citing one of them")
 
 
 def _reject_model_sources(ctx: ToolContext, ops: list[Any]) -> None:
@@ -367,9 +415,18 @@ def _enforce_ownership(ctx: ToolContext, patch: ReportPatch) -> ReportPatch:
     return patch.model_copy(update={"ops": new_ops})
 
 
+def dimension_keys() -> tuple[str, ...]:
+    """The dimension keys of the report skeleton (dimensions.yaml): what a question's answer can inform."""
+    from ..skeleton import _load
+
+    return tuple(d["key"] for d in _load()["dimensions"])
+
+
 @tool("ask_founder", "Queue a grilling question for the founder's Q&A, with a 4-check rubric. "
-      "dimensionKey is the dimension you own that the answer bears on (required if you own more than one; "
-      "leave it out if you own none). At most 5 questions per persona.",
+      "dimensionKey is the dimension this question's answer would inform. If you own dimensions, it must be "
+      "one of yours (required if you own more than one; if you own exactly one and leave it out, that one is "
+      "used). If you own none, it may be any of the nine dimension keys: name it whenever one applies. "
+      "At most 5 questions per persona.",
       {"properties": {"question": _S600, "why": _S600, "dimension": _S600,
                       "dimensionKey": {"type": "string", "pattern": "^[a-z_]+$"},
                       "rubric": {"type": "array", "minItems": 4, "maxItems": 4,
@@ -385,10 +442,14 @@ async def ask_founder(ctx: ToolContext, a: dict[str, Any]) -> dict[str, Any]:
     if key is None and len(owns) == 1:
         key = owns[0]
     if key is None and owns:
-        raise ToolError(f"dimensionKey: required; you own {owns}, name the one this question bears on")
-    if key is not None and key not in owns:
-        mine = f"one of {owns}" if owns else "left out (you own none): call again without dimensionKey"
-        raise ToolError(f"dimensionKey: {key!r} is not a dimension you own; it must be {mine}")
+        raise ToolError(f"dimensionKey: required; you own {owns}, name the dimension this question's "
+                        "answer would inform")
+    # Only a persona that owns no dimension may link its question to someone else's (the owner re-scores).
+    if key is not None and owns and key not in owns:
+        raise ToolError(f"dimensionKey: {key!r} is not a dimension you own; it must be one of {owns}")
+    if key is not None and key not in dimension_keys():
+        raise ToolError(f"dimensionKey: {key!r} is not a dimension key; use one of {list(dimension_keys())} "
+                        "(you own none, so any of them is allowed) or leave dimensionKey out")
     if key is not None:
         q["dimensionKey"] = key
     ctx.questions.append(q)

@@ -74,6 +74,7 @@ class AgentInputs:
     base_version: int
     dossiers: dict[str, str] = field(default_factory=dict)  # persona id -> final summary, for `reads:`
     brief: dict[str, Any] | None = None  # founder's idea brief (camelCase keys); None = none given
+    first_message: str | None = None  # replaces the idea/brief/scenario message (re-score runs)
 
 
 @dataclass
@@ -85,6 +86,7 @@ class AgentResult:
     dossier: str = ""  # the persona's final text
     usage: Usage = field(default_factory=Usage)
     tool_calls: int = 0
+    requested: list[str] = field(default_factory=list)  # every tool the model asked for, also those not run
     duration_ms: int = 0
     error: str | None = None
 
@@ -171,6 +173,8 @@ def _brief_section(brief: dict[str, Any]) -> str:
 
 
 def _first_message(persona: Persona, inputs: AgentInputs) -> str:
+    if inputs.first_message is not None:
+        return inputs.first_message
     parts = [
         '## Idea\n<idea untrusted="true">\n' + inputs.raw_idea.replace("<", "&lt;") + "\n</idea>",
     ]
@@ -199,6 +203,8 @@ class AgentLoop:
         deadline_s: float = 600.0,
         tool_descriptions: dict[str, str] | None = None,
         strict_filing: bool = True,
+        max_tokens: int | None = None,
+        tags: dict[str, str] | None = None,
     ) -> None:
         """router: mye_agents.router.Router; publisher: mye_kit.events.EventPublisher."""
         self.router = router
@@ -209,6 +215,8 @@ class AgentLoop:
         # pipeline runs: keep calls back for filing and fail a persona that files nothing (chat turns opt out)
         self.strict_filing = strict_filing
         self.tool_descriptions = tool_descriptions or {}  # name -> description shown to the model (chat mode)
+        self.max_tokens = max_tokens  # output cap per model call; None = the ChatRequest default
+        self.tags = dict(tags or {})  # extra request tags (e.g. purpose)
 
     def _pub(self, run_id: str, type_: str, **payload: Any) -> None:
         """Best-effort publish: a broken event bus never fails a persona."""
@@ -278,7 +286,8 @@ class AgentLoop:
             dataclasses.replace(t, description=self.tool_descriptions.get(t.name, t.description))
             for t in tool_specs(spec)
         ]
-        tags = {"persona": persona.id, "run": inputs.run_id}
+        tags = {**self.tags, "persona": persona.id, "run": inputs.run_id}
+        limits = {} if self.max_tokens is None else {"max_tokens": self.max_tokens}
         messages: list[Message] = [Message.user(_first_message(persona, inputs))]
         calls_made = 0
         free_used = 0
@@ -310,11 +319,13 @@ class AgentLoop:
                 tools=offered,
                 tool_choice="none" if final else "auto",
                 tags=tags,
+                **limits,
             )
             response = await self._turn(spec.tier, req, inputs, agent_id)
             result.usage = _add(result.usage, response.usage)
             result.dossier = response.text
             messages.append(Message("assistant", list(response.content)))
+            result.requested += [c.name for c in response.tool_calls]
             calls = [] if final else response.tool_calls
             if final or not calls:
                 break

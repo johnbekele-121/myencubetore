@@ -41,6 +41,17 @@ class GraphReader(Protocol):
     def graph(self, user_id: str) -> dict[str, Any]: ...    # BuilderGraph JSON (profile tier only)
 
 
+@dataclass(frozen=True)
+class RescoreGuard:
+    """Set on the context of a re-score run: `propose_patch` then accepts exactly one `adjustScore` on
+    `dimension` whose evidenceIds include at least one finding the founder's answers added, and whose delta
+    is 1 or -1 when every answer of the run is partial."""
+
+    dimension: str
+    answer_finding_ids: frozenset[str]
+    partial_only: bool = False
+
+
 @dataclass
 class ToolContext:
     run_id: str
@@ -60,6 +71,7 @@ class ToolContext:
     questions: list[dict[str, Any]] = field(default_factory=list)
     calls: list[str] = field(default_factory=list)
     owns: tuple[str, ...] = ()  # dimensions this persona owns (from its spec)
+    rescore: RescoreGuard | None = None  # re-score runs only (rescore.py)
 
 
 Handler = Callable[[ToolContext, dict[str, Any]], Awaitable[dict[str, Any]]]

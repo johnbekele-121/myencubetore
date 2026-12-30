@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -20,6 +21,7 @@ from .llm.types import (
     Usage,
 )
 from .personas import load_all
+from .rescore import FIRST_LINE as RESCORE_FIRST_LINE
 
 Step = dict[str, Any]
 
@@ -51,12 +53,41 @@ def _resolve(value: Any, cited: list[int]) -> Any:
     return value
 
 
+def rescore_step(req: ChatRequest, idx: int) -> Step:
+    """Deterministic re-score script (rescore.py): read the report, then `adjustScore` +1 citing the finding
+    the answer added; `Unchanged` when the score is already 10 or the answers added no finding.
+    Keyed on the instruction's first line; tools/mock-llm.mjs mirrors it."""
+    from .rescore import LABEL_ANSWER_FINDINGS, LABEL_DIMENSION, LABEL_SCORE
+
+    text = "\n".join(b.text for m in req.messages if m.role == "user" for b in m.content
+                     if isinstance(b, TextBlock))
+    dim = re.search(rf"^{re.escape(LABEL_DIMENSION)}([a-z_]+)", text, re.M)
+    score = re.search(rf"^{re.escape(LABEL_SCORE)}(\d+(?:\.\d+)?)", text, re.M)
+    ids = re.search(rf"^{re.escape(LABEL_ANSWER_FINDINGS)}(.*)$", text, re.M)
+    found = re.findall(r"[A-Za-z0-9_.:-]+", ids.group(1)) if ids and "(none)" not in ids.group(1) else []
+    if idx == 0:
+        return {"tool_calls": [{"name": "report_read", "input": {"section": "dimensions"}}]}
+    if idx == 1:
+        if dim is None or score is None or not found or float(score.group(1)) >= 10:
+            return {"text": "Unchanged: the answer does not move this score offline."}
+        key = dim.group(1)
+        return {"tool_calls": [{"name": "propose_patch", "input": {
+            "reason": f"Founder answer on {key}",
+            "ops": [{"op": "adjustScore", "dimension": key, "delta": 1,
+                     "rationale": f"Synthetic offline rationale: the answer supports a point more on {key}.",
+                     "evidenceIds": found[:1],
+                     "wouldChange": f"A cited source on {key} would raise confidence in this example."}]}}]}
+    return {"text": "Re-score summary: offline fake run."}
+
+
 class FakeProvider:
     """Provider-neutral scripted model. Stateless: the step is the count of assistant messages so far."""
 
     def __init__(self, scripts: dict[str, list[Step]] | None = None, default: list[Step] | None = None, *,
-                 id: str = "fake", latency_s: float = 0.0, chunk_chars: int = 40) -> None:
+                 id: str = "fake", latency_s: float = 0.0, chunk_chars: int = 40,
+                 rescore_script: bool = True) -> None:
         self.id = id
+        self.rescore_script = rescore_script  # False: a re-score run follows `scripts` like any other
         self.scripts = scripts or {}
         self.default = default or [{"text": "ok"}]
         self.latency_s = latency_s
@@ -68,8 +99,11 @@ class FakeProvider:
         persona = req.tags.get("persona", "")
         script = self.scripts.get(persona) or self.default
         idx = sum(1 for m in req.messages if m.role == "assistant")
-        idx = min(idx, len(script) - 1)
-        step = script[idx]
+        if self.rescore_script and RESCORE_FIRST_LINE in req.system.splitlines():
+            step = rescore_step(req, idx)
+        else:
+            idx = min(idx, len(script) - 1)
+            step = script[idx]
         if self.latency_s:
             await asyncio.sleep(self.latency_s)
         text = step.get("text", "")
