@@ -138,3 +138,29 @@ async def test_node_mock_rescore_is_unchanged_at_ten(mock_url):
     assert res.ok and res.outcome == "unchanged"
     assert next(d for d in sink.view.snapshot()["dimensions"] if d["key"] == "market")["score"] == 10
     assert "report.patch.proposed" not in [e["type"] for e in bus.events]
+
+
+@pytest.mark.parametrize(("marker", "verdict", "passed"), [
+    ("", "accepted", [True, True, True, True]),
+    ("[mock:partial] ", "partial", [True, True, True, False]),
+])
+async def test_node_mock_partial_hook_fails_one_check_only_when_asked(mock_url, marker, verdict, passed):
+    pytest.importorskip("mye_engine")
+    from mye_agents.answers import EvaluateAnswerRequest, evaluate_answer
+
+    cfg = ProviderConfig(id="mock", protocol="openai", base_url=f"{mock_url}/v1", api_key=Secret(KEY),
+                         models={"fast": "mock-small", "standard": "mock-small", "deep": "mock-small"})
+    sink = await _bundle_with_scored_market(6)
+    req = EvaluateAnswerRequest.model_validate({
+        "ideaId": "cargo-bikes", "answer": f"{marker}Two canteens pay for a weekly round.",
+        "report": sink.bundle()["report"],
+        "question": {"id": "q2", "ideaId": "cargo-bikes", "by": "market", "dimension": "Market",
+                     "question": "Which canteens?", "why": "It sizes the first buyers.",
+                     "rubric": ["Names them", "Says what was said", "Gives a count", "States a falsifier"],
+                     "status": "open", "createdAt": "2026-01-01T00:00:00Z"}})
+    try:
+        out = await evaluate_answer(Router([cfg], routing=ROUTING), req, user_id="u1")
+    finally:
+        await aclose_shared()
+    assert out["verdict"]["verdict"] == verdict
+    assert [c["passed"] for c in out["verdict"]["checks"]] == passed
