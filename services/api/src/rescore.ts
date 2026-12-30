@@ -133,6 +133,8 @@ interface Entry {
   /** other questions whose (not yet weighed) answers the run was given, each with the attempt it was given */
   others: { questionId: string; attempt: number }[];
   applied?: { fromVersion: number; toVersion: number; scoreBefore: number; scoreAfter: number };
+  /** `done` is already stored on `questionId`: an answer given from then on has its own state, which this run leaves alone */
+  recorded?: boolean;
   /** the run's patch was weighed but the score scale (1 to 10) swallowed the whole move: no version was written */
   stayed?: { scoreBefore: number; scoreAfter: number };
   /** the last patch of this run the API refused (shown as `rejected: ...` when the run ends without a version) */
@@ -381,6 +383,8 @@ export class RescoreService {
     const e = this.byRun.get(runId);
     if (!e) return;
     e.applied = applied;
+    // Stored now, not when the run ends: after a restart the sweep must not offer a Retry that would move the score again.
+    e.recorded = this.record(e, { status: "done", ...applied });
     this.applyEnded(e);
   }
 
@@ -459,17 +463,28 @@ export class RescoreService {
     if (!this.byRun.delete(e.runId)) return;
     this.busy.delete(`${e.ideaId}:${e.dimension}`);
     this.clearTimer(e.timer);
+    if (!this.record(e, outcome, opts.attempts) && !e.recorded) this.releaseNewerAnswer(e);
+    if (opts.cancel) {
+      void this.deps.client.cancel(e.runId).then((ok) => {
+        if (!ok) this.deps.failRun?.(e.runId, "cancelled", "re-score ended by the API");
+      });
+    }
+    if (opts.closeRun) this.deps.failRun?.(e.runId, opts.closeRun.code, opts.closeRun.message);
+  }
+
+  /** Stores the outcome on the questions the run weighed. False when its own question was answered again since the start (nothing is stored on it). */
+  private record(e: Entry, outcome: Outcome, attempts?: number): boolean {
     const prev = this.deps.qa.getQuestion(e.ideaId, e.questionId)?.rescore;
     const rescore: Rescore = {
       status: outcome.status,
       dimensionKey: e.dimension,
       runId: e.runId,
-      attempts: opts.attempts ?? prev?.attempts ?? 1,
+      attempts: attempts ?? prev?.attempts ?? 1,
     };
     for (const k of ["note", "fromVersion", "toVersion", "scoreBefore", "scoreAfter"] as const)
       if (outcome[k] !== undefined) Object.assign(rescore, { [k]: outcome[k] });
-    if (this.deps.qa.attempts(e.ideaId, e.questionId) === e.attempt) this.deps.qa.setRescore(e.ideaId, e.questionId, rescore);
-    else this.releaseNewerAnswer(e);
+    const own = this.deps.qa.attempts(e.ideaId, e.questionId) === e.attempt;
+    if (own) this.deps.qa.setRescore(e.ideaId, e.questionId, rescore);
     if (outcome.status === "done" || outcome.status === "unchanged") {
       // The other answers the run weighed are marked with the same outcome (no attempt counted) so they are not sent again.
       // One answered again since the start keeps its own state: this run never saw the newer answer.
@@ -480,12 +495,7 @@ export class RescoreService {
         this.deps.qa.setRescore(e.ideaId, id, { ...rescore, attempts: other?.attempts ?? 0 });
       }
     }
-    if (opts.cancel) {
-      void this.deps.client.cancel(e.runId).then((ok) => {
-        if (!ok) this.deps.failRun?.(e.runId, "cancelled", "re-score ended by the API");
-      });
-    }
-    if (opts.closeRun) this.deps.failRun?.(e.runId, opts.closeRun.code, opts.closeRun.message);
+    return own;
   }
 
   /**

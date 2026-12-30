@@ -1,4 +1,7 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";
 import Database from "better-sqlite3";
@@ -867,8 +870,8 @@ describe("a founder re-answers while a run is in flight", () => {
 });
 
 /** The real server (relay, run rows, SQLite), with only Python stubbed. */
-async function realServer() {
-  const sqlite = new SqliteRepo(":memory:");
+function serverOver(path: string) {
+  const sqlite = new SqliteRepo(path);
   const s = createServer({
     repo: sqlite,
     engine: defaultEngine(),
@@ -884,6 +887,12 @@ async function realServer() {
     const headers = { ...browser, "x-mye-user": LOCAL_USER_ID, host: "127.0.0.1:4500", ...(internal ? { authorization } : {}) };
     return s.app.request(`/v1${path}`, { headers, ...(body !== undefined ? { method: "POST", body: JSON.stringify(body) } : {}) });
   };
+  return { ...s, sqlite, send, close: () => (s.relay.close(), sqlite.close()) };
+}
+
+async function realServer(path = ":memory:") {
+  const s = serverOver(path);
+  const { sqlite, send } = s;
   expect((await send("/ideas", { raw: "Cargo bike rental for small city shops", id: IDEA })).status).toBe(201);
   expect((await send(`/reports/${IDEA}/versions`, skeleton(IDEA))).status).toBe(201);
   let v = 1;
@@ -895,7 +904,7 @@ async function realServer() {
     return json<{ rescore?: Question["rescore"] }>(res);
   };
   const runs = async () => json<{ runId: string; state: string; error?: { code: string } }[]>(await send(`/runs?ideaId=${IDEA}`));
-  return { ...s, sqlite, send, askAnswer, runs, close: () => (s.relay.close(), sqlite.close()) };
+  return { ...s, askAnswer, runs };
 }
 
 describe("a re-score Python refuses is closed in the run store (real relay)", () => {
@@ -1239,5 +1248,89 @@ describe("a patch with a live re-score run id from outside", () => {
     } finally {
       s.close();
     }
+  });
+});
+
+describe("an applied move is durable before the run ends", () => {
+  let dir: string;
+  beforeEach(() => void (dir = mkdtempSync(join(tmpdir(), "mye-rescore-"))));
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+  type Server = ReturnType<typeof serverOver>;
+  const report = async (s: Server) => (await json<{ report: Report }>(await s.send(`/reports/${IDEA}/versions/latest`))).report;
+  const state = (s: Server, id: string) => s.sqlite.qa.getQuestion(IDEA, id)!.rescore;
+  const retry = (s: Server, id: string) => s.send(`/ideas/${IDEA}/questions/${id}/rescore`, {});
+  const move = async (s: Server, runId: string, evidenceIds: string[]) =>
+    s.send(`/reports/${IDEA}/patches`, {
+      ideaId: IDEA,
+      baseVersion: (await report(s)).version,
+      author: { kind: "persona", id: "market", runId },
+      reason: "founder answer",
+      ops: [{ op: "adjustScore", dimension: "market", delta: 1, rationale: "The answer meets the next band criteria.", evidenceIds }],
+    });
+
+  it("a restart before run.done leaves the question done, the score moved once and Retry refused", async () => {
+    const path = join(dir, "mye.db");
+    const first = await realServer(path);
+    const runId = (await first.askAnswer("q-1")).rescore!.runId!;
+    const from = (await report(first)).version;
+    expect((await move(first, runId, client.started[0]!.answers[0]!.findingIds)).status).toBe(201);
+    first.close(); // no run.done: the process is gone
+    const s = serverOver(path);
+    try {
+      expect(state(s, "q-1")).toEqual({ status: "done", dimensionKey: "market", runId, attempts: 1, fromVersion: from, toVersion: from + 1, scoreBefore: 6, scoreAfter: 7 });
+      expect((await retry(s, "q-1")).status).toBe(409);
+      const r = await report(s);
+      expect(r.version).toBe(from + 1);
+      expect(r.dimensions.find((d) => d.key === "market")!.score).toBe(7);
+      expect(client.started).toHaveLength(1);
+    } finally {
+      s.close();
+    }
+  });
+
+  it("another answer the run weighed is durable too", async () => {
+    const path = join(dir, "mye.db");
+    const first = await realServer(path);
+    evaluator.verdict = "partial";
+    const q1Run = (await first.askAnswer("q-1")).rescore!.runId!;
+    first.relay.ingest([errored(q1Run)]);
+    const q2Run = (await first.askAnswer("q-2")).rescore!.runId!;
+    expect(client.started[1]!.answers.map((a) => a.questionId)).toEqual(["q-2", "q-1"]);
+    expect((await move(first, q2Run, client.started[1]!.answers[1]!.findingIds)).status).toBe(201);
+    first.close();
+    const s = serverOver(path);
+    try {
+      expect(state(s, "q-1")).toMatchObject({ status: "done", runId: q2Run, attempts: 1 });
+      expect((await retry(s, "q-1")).status).toBe(409);
+    } finally {
+      s.close();
+    }
+  });
+
+  it("a run that filed no patch is still failed/interrupted after a restart, and retryable", async () => {
+    const path = join(dir, "mye.db");
+    const first = await realServer(path);
+    await first.askAnswer("q-1");
+    first.close();
+    const s = serverOver(path);
+    try {
+      expect(state(s, "q-1")).toMatchObject({ status: "failed", note: "interrupted", attempts: 1 });
+      expect((await retry(s, "q-1")).status).toBe(202);
+    } finally {
+      s.close();
+    }
+  });
+
+  it.each(["done", "timeout"])("an answer given after the move, before the run ends (%s), keeps its own retryable state", async (end) => {
+    evaluator.verdict = "partial";
+    await answered("q-1");
+    expect((await rescorePatch("rescore-000000000001")).status).toBe(201);
+    const re = await json<{ rescore: Question["rescore"] }>(await answer("q-1"));
+    const busy = { status: "failed", dimensionKey: "market", attempts: 0, note: "busy" };
+    expect(re.rescore).toEqual(busy);
+    if (end === "done") svc.onEvents([done("rescore-000000000001")]);
+    else timers[0]!.fn();
+    expect(getQ("q-1").rescore).toEqual(busy);
+    expect((await post(`/ideas/${IDEA}/questions/q-1/rescore`)).status).toBe(202);
   });
 });
