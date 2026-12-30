@@ -41,6 +41,29 @@ export type Grounding =
       kind: "estimate";
       method: string;
     };
+/**
+ * A capability id of the engine's ontology (engines/graph-engine/data/ontology.json).
+ *
+ * This interface was referenced by `Report`'s JSON-Schema
+ * via the `definition` "CapabilityId".
+ */
+export type CapabilityId =
+  | "product_eng"
+  | "mobile"
+  | "cloud"
+  | "security"
+  | "design"
+  | "pm"
+  | "b2b_sales"
+  | "domain_food"
+  | "legal"
+  | "ops"
+  | "finance_ops"
+  | "ai"
+  | "data"
+  | "language_pl"
+  | "us_presence"
+  | "fundraising";
 
 /**
  * One immutable version of an idea's due-diligence report.
@@ -60,6 +83,13 @@ export interface Report {
    */
   scoringModel?: 2;
   createdAt: string;
+  /**
+   * What this idea needs from its builder. Absent = the engine's standard list applied.
+   *
+   * @minItems 1
+   * @maxItems 12
+   */
+  fitRequirements?: [IdeaRequirement, ...IdeaRequirement[]];
 }
 /**
  * This interface was referenced by `Report`'s JSON-Schema
@@ -161,6 +191,16 @@ export interface Source {
    * S3 key of the fetched page snapshot
    */
   cacheKey?: string;
+}
+/**
+ * This interface was referenced by `Report`'s JSON-Schema
+ * via the `definition` "IdeaRequirement".
+ */
+export interface IdeaRequirement {
+  capability: CapabilityId;
+  level: "working" | "strong" | "proven";
+  critical: boolean;
+  reason: string;
 }
 /**
  * What changed between two versions of one report (GET /v1/reports/{ideaId}/diff). Values are copied from the stored versions; overall scores come from the engine-computed version summaries. Nothing is recomputed.

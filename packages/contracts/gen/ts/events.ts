@@ -252,6 +252,14 @@ export interface ReportPatch {
           op: "addSource";
           source: Source;
         }
+      | {
+          op: "setFitRequirements";
+          /**
+           * @minItems 1
+           * @maxItems 12
+           */
+          requirements: [IdeaRequirement, ...IdeaRequirement[]];
+        }
     ),
     ...(
       | {
@@ -309,6 +317,14 @@ export interface ReportPatch {
       | {
           op: "addSource";
           source: Source;
+        }
+      | {
+          op: "setFitRequirements";
+          /**
+           * @minItems 1
+           * @maxItems 12
+           */
+          requirements: [IdeaRequirement, ...IdeaRequirement[]];
         }
     )[]
   ];
@@ -398,6 +414,31 @@ export interface Source {
    * S3 key of the fetched page snapshot
    */
   cacheKey?: string;
+}
+export interface IdeaRequirement {
+  /**
+   * A capability id of the engine's ontology (engines/graph-engine/data/ontology.json).
+   */
+  capability:
+    | "product_eng"
+    | "mobile"
+    | "cloud"
+    | "security"
+    | "design"
+    | "pm"
+    | "b2b_sales"
+    | "domain_food"
+    | "legal"
+    | "ops"
+    | "finance_ops"
+    | "ai"
+    | "data"
+    | "language_pl"
+    | "us_presence"
+    | "fundraising";
+  level: "working" | "strong" | "proven";
+  critical: boolean;
+  reason: string;
 }
 /**
  * A question queued by a persona's ask_founder tool. Carried on the run.done event (events.schema.json) so Node can persist it as a Question.

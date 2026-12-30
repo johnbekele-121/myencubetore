@@ -122,6 +122,24 @@ class Source(Model):
     cache_key: str | None = None
 
 
+CapabilityId = Literal[
+    "product_eng", "mobile", "cloud", "security", "design", "pm", "b2b_sales", "domain_food", "legal", "ops",
+    "finance_ops", "ai", "data", "language_pl", "us_presence", "fundraising",
+]
+
+
+class IdeaRequirement(Model):
+    """What an idea needs from its builder (report.schema.json#/$defs/IdeaRequirement)."""
+
+    capability: CapabilityId
+    level: Literal["working", "strong", "proven"]
+    critical: bool
+    reason: Annotated[str, Field(min_length=3, max_length=200)]
+
+
+FitRequirements = Annotated[list[IdeaRequirement], Field(min_length=1, max_length=12)]
+
+
 class Report(Model):
     idea_id: Annotated[str, Field(pattern=r"^[a-z0-9-]{3,64}$")]
     version: Annotated[int, Field(ge=1)]
@@ -134,6 +152,7 @@ class Report(Model):
     gate: Annotated[float, Field(ge=0, le=10)] = 6.5
     scoring_model: Literal[2] | None = None  # absent = legacy flat model; the API sets 2 on version 1
     created_at: str = Field(default_factory=utcnow)
+    fit_requirements: FitRequirements | None = None
 
 
 # ---------- patch ----------
@@ -199,8 +218,14 @@ class AddSource(Model):
     source: Source
 
 
+class SetFitRequirements(Model):
+    op: Literal["setFitRequirements"] = "setFitRequirements"
+    requirements: FitRequirements
+
+
 PatchOp = Annotated[
-    AddFinding | RemoveFinding | SetAssumption | SetThesis | SetScore | AdjustScore | SetScenario | AddSource,
+    AddFinding | RemoveFinding | SetAssumption | SetThesis | SetScore | AdjustScore | SetScenario | AddSource
+    | SetFitRequirements,
     Field(discriminator="op"),
 ]
 

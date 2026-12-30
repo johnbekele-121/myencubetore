@@ -39,6 +39,150 @@ export interface EngineCall {
   [k: string]: unknown | undefined;
 }
 /**
+ * Input of graph.coverage and graph.founderFit.
+ *
+ * This interface was referenced by `EngineCall`'s JSON-Schema
+ * via the `definition` "CoverageInput".
+ */
+export interface CoverageInput {
+  /**
+   * BuilderGraph (graph.schema.json).
+   */
+  graph: {
+    [k: string]: unknown | undefined;
+  };
+  idea: string;
+  scenario: Scenario;
+  financeDerived?: {
+    [k: string]: unknown | undefined;
+  };
+  useStyle?: boolean;
+  /**
+   * The idea's own list. Present: used instead of the ontology's list for `idea`, and the output carries requirementsSource "idea". Unique capabilities and at least one critical, else bad_requirements.
+   *
+   * @minItems 3
+   * @maxItems 12
+   */
+  requirements?:
+    | [IdeaRequirement, IdeaRequirement, IdeaRequirement]
+    | [IdeaRequirement, IdeaRequirement, IdeaRequirement, IdeaRequirement]
+    | [IdeaRequirement, IdeaRequirement, IdeaRequirement, IdeaRequirement, IdeaRequirement]
+    | [IdeaRequirement, IdeaRequirement, IdeaRequirement, IdeaRequirement, IdeaRequirement, IdeaRequirement]
+    | [
+        IdeaRequirement,
+        IdeaRequirement,
+        IdeaRequirement,
+        IdeaRequirement,
+        IdeaRequirement,
+        IdeaRequirement,
+        IdeaRequirement
+      ]
+    | [
+        IdeaRequirement,
+        IdeaRequirement,
+        IdeaRequirement,
+        IdeaRequirement,
+        IdeaRequirement,
+        IdeaRequirement,
+        IdeaRequirement,
+        IdeaRequirement
+      ]
+    | [
+        IdeaRequirement,
+        IdeaRequirement,
+        IdeaRequirement,
+        IdeaRequirement,
+        IdeaRequirement,
+        IdeaRequirement,
+        IdeaRequirement,
+        IdeaRequirement,
+        IdeaRequirement
+      ]
+    | [
+        IdeaRequirement,
+        IdeaRequirement,
+        IdeaRequirement,
+        IdeaRequirement,
+        IdeaRequirement,
+        IdeaRequirement,
+        IdeaRequirement,
+        IdeaRequirement,
+        IdeaRequirement,
+        IdeaRequirement
+      ]
+    | [
+        IdeaRequirement,
+        IdeaRequirement,
+        IdeaRequirement,
+        IdeaRequirement,
+        IdeaRequirement,
+        IdeaRequirement,
+        IdeaRequirement,
+        IdeaRequirement,
+        IdeaRequirement,
+        IdeaRequirement,
+        IdeaRequirement
+      ]
+    | [
+        IdeaRequirement,
+        IdeaRequirement,
+        IdeaRequirement,
+        IdeaRequirement,
+        IdeaRequirement,
+        IdeaRequirement,
+        IdeaRequirement,
+        IdeaRequirement,
+        IdeaRequirement,
+        IdeaRequirement,
+        IdeaRequirement,
+        IdeaRequirement
+      ];
+  [k: string]: unknown | undefined;
+}
+/**
+ * This interface was referenced by `Report`'s JSON-Schema
+ * via the `definition` "Scenario".
+ */
+export interface Scenario {
+  /**
+   * ISO 3166-1 alpha-2 launch market
+   */
+  market: string;
+  funding: "bootstrapped" | "angel" | "vc" | "grant";
+}
+/**
+ * This interface was referenced by `Report`'s JSON-Schema
+ * via the `definition` "IdeaRequirement".
+ */
+export interface IdeaRequirement {
+  /**
+   * A capability id of the engine's ontology (engines/graph-engine/data/ontology.json).
+   *
+   * This interface was referenced by `Report`'s JSON-Schema
+   * via the `definition` "CapabilityId".
+   */
+  capability:
+    | "product_eng"
+    | "mobile"
+    | "cloud"
+    | "security"
+    | "design"
+    | "pm"
+    | "b2b_sales"
+    | "domain_food"
+    | "legal"
+    | "ops"
+    | "finance_ops"
+    | "ai"
+    | "data"
+    | "language_pl"
+    | "us_presence"
+    | "fundraising";
+  level: "working" | "strong" | "proven";
+  critical: boolean;
+  reason: string;
+}
+/**
  * This interface was referenced by `EngineCall`'s JSON-Schema
  * via the `definition` "Requirement".
  */
@@ -219,17 +363,13 @@ export interface Report {
    */
   scoringModel?: 2;
   createdAt: string;
-}
-/**
- * This interface was referenced by `Report`'s JSON-Schema
- * via the `definition` "Scenario".
- */
-export interface Scenario {
   /**
-   * ISO 3166-1 alpha-2 launch market
+   * What this idea needs from its builder. Absent = the engine's standard list applied.
+   *
+   * @minItems 1
+   * @maxItems 12
    */
-  market: string;
-  funding: "bootstrapped" | "angel" | "vc" | "grant";
+  fitRequirements?: [IdeaRequirement, ...IdeaRequirement[]];
 }
 /**
  * This interface was referenced by `Report`'s JSON-Schema
