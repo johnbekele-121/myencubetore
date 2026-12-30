@@ -166,7 +166,39 @@ test("MVP flow: settings -> idea -> run -> report -> versions -> Q&A -> profile 
   await expect(card.getByText("Verdict: accepted")).toBeVisible({ timeout: 60_000 });
   await expect(card.getByRole("list", { name: "Checks" }).getByText("Pass")).toHaveCount(4);
   await expect(card.getByText(/Report updated to v\d+/)).toBeVisible();
+  const answered = Number(/Report updated to v(\d+)/.exec(await card.innerText())?.[1]); // the version the answer's findings went into
+  expect(answered).toBeGreaterThan(1);
   await expect(card.getByText("accepted", { exact: true }).first()).toBeVisible();
+
+  // The accepted answer names a dimension (customer pull), so the persona that owns it re-checks that score: one status line, live.
+  const recheck = card.getByRole("status", { name: "Score re-check" });
+  await expect(recheck).toBeVisible();
+  await expect(recheck).toContainText(/Re-checking the Customer pull score|Customer pull moved from 7 to 8/); // running, or already finished
+  await expect(recheck).toContainText("Customer pull moved from 7 to 8", { timeout: 60_000 });
+  await expect(recheck).toHaveAttribute("data-status", "done");
+  await expect(recheck.getByRole("button", { name: "Retry" })).toHaveCount(0);
+  const shown = recheck.getByRole("link", { name: `See what changed in v${answered + 1}` });
+  await expect(shown).toBeVisible();
+  await expect(shown).toHaveAttribute("href", new RegExp(`/versions\\?from=${answered}&to=${answered + 1}$`));
+  // the new version exists, written by the persona that owns the dimension, and it carries the new score
+  const versions = (await (await page.request.get(`/v1/reports/${ideaId}/versions`)).json()) as { version: number; author: string }[];
+  expect(versions.at(-1)).toMatchObject({ version: answered + 1, author: "persona:customer" });
+  const rescored = (await (await page.request.get(`/v1/reports/${ideaId}/versions/latest`)).json()) as { report: { dimensions: { key: string; score: number }[] } };
+  expect(rescored.report.dimensions.find((d) => d.key === "customer")?.score).toBe(8);
+  expect(rescored.report.dimensions.filter((d) => d.score === 7)).toHaveLength(8); // only that one moved
+
+  // The Report shows the new score.
+  await recheck.getByRole("link", { name: "Show Customer pull in the report" }).click();
+  await expect(page).toHaveURL(/\/report\?tab=customer-pull$/);
+  await expect(page.getByText(/^Scored 8 \(/)).toBeVisible();
+  await page.locator(anchor("stage:report")).click();
+  await expect(page.locator(`tr${anchor("dim:customer")}`)).toContainText(/8\s/);
+  await expect(page.locator(`tr${anchor("dim:market")}`)).toContainText(/7\s*Large/);
+  // and the Versions page lists it
+  await page.locator(anchor("stage:versions")).click();
+  await expect.poll(() => page.getByRole("region", { name: "Versions" }).getByRole("row").count()).toBeGreaterThanOrEqual(answered + 2); // header + every version up to the re-score
+  await page.locator(anchor("stage:qa")).click();
+  await expect(page).toHaveURL(/\/qa(\?.*)?$/);
 
   // 7. Profile: import generic text, review the extracted facts, confirm one and see founder fit move.
   await page.locator(anchor("tab:profile")).click();
@@ -241,9 +273,12 @@ test("MVP flow: settings -> idea -> run -> report -> versions -> Q&A -> profile 
   await expect(steps.getByText("done")).toHaveCount(2);
   await chat.locator(anchor("btn:close-chat")).click();
 
-  // 9. Gate: the verdict is still Go (the accepted answer only adds evidence), so the report can be approved.
+  // 9. Gate: the verdict is still Go (the answer added evidence and the re-score raised one score), so the report can be approved.
   await page.locator(anchor("stage:report")).click();
   await expect(page).toHaveURL(/\/report(\?.*)?$/);
+  // the overall is whatever the engine now says for the new scores: one point up on one dimension can only raise it
+  const overallNow = Number.parseFloat(/(\d+(?:\.\d+)?)\s*\/\s*10/.exec(await page.locator(anchor("kpi:overall")).innerText())?.[1] ?? "NaN");
+  expect(overallNow).toBeGreaterThanOrEqual(7);
   await expect(page.getByRole("region", { name: "Decision" })).toHaveAttribute("data-verdict", "go");
   await expect(page.locator(anchor("verdict:gate"))).toContainText("Go");
   await expect(page.locator(anchor("btn:approve-prototype"))).toBeEnabled();

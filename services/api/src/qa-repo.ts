@@ -1,5 +1,5 @@
 import type Database from "better-sqlite3";
-import type { AnswerRecord, ProposedQuestion, Question } from "@mye/contracts";
+import type { AnswerRecord, ProposedQuestion, Question, Rescore } from "@mye/contracts";
 
 /** Max questions kept per idea (QuestionList.questions maxItems). */
 export const MAX_QUESTIONS_PER_IDEA = 500;
@@ -17,6 +17,12 @@ export interface QaRepo {
   recordAnswer(ideaId: string, questionId: string, answer: AnswerRecord, status: Question["status"]): Question | null;
   /** Answers recorded so far for the question (0 when unknown). */
   attempts(ideaId: string, questionId: string): number;
+  /** Stores the re-score state of a question. False when the question is unknown. */
+  setRescore(ideaId: string, questionId: string, rescore: Rescore): boolean;
+  /** Removes the stored re-score of a question (a new answer replaces the verdict it was based on). */
+  clearRescore(ideaId: string, questionId: string): void;
+  /** Questions whose re-score is `running` become `failed` with note `interrupted` (no run survives a restart). Returns how many. */
+  failRunningRescores(): number;
 }
 
 /** Max answers per question (the api refuses further attempts with 409). */
@@ -62,6 +68,28 @@ export class InMemoryQaRepo implements QaRepo {
   attempts(ideaId: string, questionId: string) {
     return this.tries.get(`${ideaId}/${questionId}`) ?? 0;
   }
+  setRescore(ideaId: string, questionId: string, rescore: Rescore) {
+    const q = this.rows.get(ideaId)?.find((x) => x.id === questionId);
+    if (!q) return false;
+    q.rescore = structuredClone(rescore);
+    return true;
+  }
+  clearRescore(ideaId: string, questionId: string) {
+    const q = this.rows.get(ideaId)?.find((x) => x.id === questionId);
+    if (q) delete q.rescore;
+  }
+  failRunningRescores() {
+    let n = 0;
+    for (const list of this.rows.values()) {
+      for (const q of list) {
+        if (q.rescore?.status === "running") {
+          q.rescore = { ...q.rescore, status: "failed", note: "interrupted" };
+          n++;
+        }
+      }
+    }
+    return n;
+  }
 }
 
 interface QuestionRow {
@@ -76,6 +104,7 @@ interface QuestionRow {
   status: Question["status"];
   created_at: string;
   answer_json: string | null;
+  rescore_json: string | null;
 }
 
 const toQuestion = (r: QuestionRow): Question => ({
@@ -90,6 +119,7 @@ const toQuestion = (r: QuestionRow): Question => ({
   status: r.status,
   createdAt: r.created_at,
   ...(r.answer_json ? { answer: JSON.parse(r.answer_json) as AnswerRecord } : {}),
+  ...(r.rescore_json ? { rescore: JSON.parse(r.rescore_json) as Rescore } : {}),
 });
 
 /** Q&A rows in the same database as the rest of the api (table `questions`, migration 2). */
@@ -147,5 +177,20 @@ export class SqliteQaRepo implements QaRepo {
   attempts(ideaId: string, questionId: string) {
     const r = this.q("SELECT attempts FROM questions WHERE idea_id = ? AND id = ?").get(ideaId, questionId) as { attempts: number } | undefined;
     return r?.attempts ?? 0;
+  }
+
+  setRescore(ideaId: string, questionId: string, rescore: Rescore) {
+    return this.q("UPDATE questions SET rescore_json = ? WHERE idea_id = ? AND id = ?").run(JSON.stringify(rescore), ideaId, questionId).changes === 1;
+  }
+
+  clearRescore(ideaId: string, questionId: string) {
+    this.q("UPDATE questions SET rescore_json = NULL WHERE idea_id = ? AND id = ?").run(ideaId, questionId);
+  }
+
+  failRunningRescores() {
+    return this.q(
+      `UPDATE questions SET rescore_json = json_set(rescore_json, '$.status', 'failed', '$.note', 'interrupted')
+       WHERE rescore_json IS NOT NULL AND json_extract(rescore_json, '$.status') = 'running'`,
+    ).run().changes;
   }
 }

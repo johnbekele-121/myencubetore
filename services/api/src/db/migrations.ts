@@ -115,7 +115,16 @@ export const MIGRATIONS: readonly string[] = [
    ALTER TABLE ideas ADD COLUMN intake_json TEXT;`,
   // 8: scoring model 2: the dimension key a question is about (nullable; old questions fall back to the owning persona's single dimension on read)
   `ALTER TABLE questions ADD COLUMN dimension_key TEXT;`,
+  // 9: re-score after an answer: the Rescore state of a question (nullable JSON; old questions have none). Its column may already exist (COLUMN_MAY_EXIST).
+  `ALTER TABLE questions ADD COLUMN rescore_json TEXT;`,
 ];
+
+/**
+ * Migrations whose column may already be there without their schema_migrations row (a database touched by a renumbered or merged
+ * migration): SQLite has no ADD COLUMN IF NOT EXISTS. Only a migration that is one single ADD COLUMN may be listed, because the
+ * error is then the same as "already applied"; every other migration fails and rolls back.
+ */
+const COLUMN_MAY_EXIST: ReadonlySet<number> = new Set([9]);
 
 export function migrate(db: Database.Database, migrations: readonly string[] = MIGRATIONS): void {
   db.exec("CREATE TABLE IF NOT EXISTS schema_migrations (id INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)");
@@ -124,8 +133,13 @@ export function migrate(db: Database.Database, migrations: readonly string[] = M
   migrations.forEach((sql, i) => {
     if (applied.has(i + 1)) return;
     db.transaction(() => {
-      db.exec(sql);
+      try {
+        db.exec(sql);
+      } catch (e) {
+        if (!COLUMN_MAY_EXIST.has(i + 1) || !/duplicate column name/i.test((e as Error).message)) throw e;
+      }
       mark.run(i + 1, new Date().toISOString());
     })();
   });
 }
+

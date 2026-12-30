@@ -14,6 +14,7 @@ import { SqliteStageRepo } from "./stage-repo.js";
 import { httpIdeaDigester } from "./idea-digest.js";
 import { httpIdeaIntake } from "./idea-intake.js";
 import { httpStageGenerator } from "./stages.js";
+import { httpRescoreClient, RescoreService, type RescoreClient } from "./rescore.js";
 import { personasProxy } from "./personas-proxy.js";
 import { settingsProxy } from "./settings-proxy.js";
 import { profileProxy } from "./profile-proxy.js";
@@ -40,6 +41,8 @@ export interface ServerDeps {
   /** Extra allowed browser origin (the Vite dev server). Default: MYE_DEV_ORIGIN. */
   devOrigin?: string;
   fetch?: typeof fetch;
+  /** Python side of the re-score (tests stub it). Default: HTTP to the agents server. */
+  rescoreClient?: RescoreClient;
   /** Extra api deps (tests: answers, now, newId). */
   api?: Partial<ApiDeps>;
 }
@@ -145,9 +148,26 @@ export function createServer(deps: ServerDeps) {
   relay.addListener(chat.onEvents);
   chat.reconcile(); // finish turns whose run ended while the server was down
   app.route("/", chat.app);
+  const rescore = new RescoreService({
+    qa: deps.repo.qa,
+    runs: deps.repo,
+    client: deps.rescoreClient ?? httpRescoreClient({ agentsUrl, internalToken: deps.internalToken, ...(deps.fetch ? { fetch: deps.fetch } : {}) }),
+    ...(deps.api?.now ? { now: deps.api.now } : {}),
+    // Synthetic terminal event in the API lane (like chat), when Python cannot be asked to end the run.
+    failRun: (runId, code, message) => {
+      try {
+        relay.ingest([{ runId, seq: API_SEQ_BASE, ts: (deps.api?.now?.() ?? new Date()).toISOString(), type: "run.error", code, message }]);
+      } catch (err) {
+        console.warn(JSON.stringify({ level: "warn", msg: "rescore failRun failed", err: (err as Error).message }));
+      }
+    },
+  });
+  rescore.sweep(); // no run survives a restart: questions still `running` become failed / interrupted
+  relay.addListener(rescore.onEvents);
   app.route(
     "/",
     createApp({
+      rescore,
       repo: deps.repo,
       engine: deps.engine,
       events: relayPublisher(relay),

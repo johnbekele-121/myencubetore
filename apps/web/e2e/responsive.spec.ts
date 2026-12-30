@@ -8,13 +8,16 @@ test.use({ baseURL: process.env.MYE_E2E_BASE_URL });
 
 /**
  * The seeded ideas: `main` has a full report (verdict Go), `partial` a run limited to two personas (verdict Incomplete),
- * `pending` waits on its first questions, `ready` has a ready brief and no run.
+ * `pending` waits on its first questions, `ready` has a ready brief and no run. `rescored` and `rescoreFailed` have a full report and
+ * their one question answered, so the Q&A status line shows a finished re-score and a failed one (with Retry).
  */
 interface Ids {
   main: string;
   partial: string;
   pending: string;
   ready: string;
+  rescored: string;
+  rescoreFailed: string;
 }
 interface Route {
   name: string;
@@ -34,6 +37,9 @@ const ROUTES: Route[] = [
   { name: "versions-incomplete", path: (ids) => `/ideas/${ids.partial}/versions` },
   { name: "versions", path: idea("versions") },
   { name: "qa", path: idea("qa") },
+  { name: "qa-rescore-done", path: (ids) => `/ideas/${ids.rescored}/qa` },
+  { name: "qa-rescore-failed", path: (ids) => `/ideas/${ids.rescoreFailed}/qa` },
+  { name: "desk-rescore", path: (ids) => `/ideas/${ids.rescored}/desk` },
   ...["questions", "facts", "import", "graph", "coverage", "context"].map((t) => ({ name: `profile-${t}`, path: () => "/profile", tab: `tab:profile-${t}` })),
   { name: "settings", path: () => "/settings" },
   { name: "prototype", path: idea("prototype") },
@@ -47,7 +53,7 @@ const VIEWPORTS = [
 ];
 const THEMES = ["light", "dark"] as const;
 
-const ids: Ids = { main: "", partial: "", pending: "", ready: "" };
+const ids: Ids = { main: "", partial: "", pending: "", ready: "", rescored: "", rescoreFailed: "" };
 
 /** Seeds once for the whole spec (the single test below), so a failing run does not re-seed per combination. */
 async function seed(playwright: PlaywrightTestArgs["playwright"], baseURL: string | undefined): Promise<void> {
@@ -91,6 +97,23 @@ async function seed(playwright: PlaywrightTestArgs["playwright"], baseURL: strin
   await expect
     .poll(async () => (await (await api.get(`/v1/runs/${part.runId}`)).json()).state, { timeout: 120_000, intervals: [1000] })
     .not.toBe("running");
+  // Two more full reports, each with its one question answered: the re-score ends done in one, failed (the mock refuses the model call) in the other.
+  const answered = async (raw: string, answer: string, status: string): Promise<string> => {
+    const id = await readyIdea(raw);
+    const r = await ok(await api.post("/v1/runs", { data: { ideaId: id } }), "run");
+    await expect
+      .poll(async () => (await (await api.get(`/v1/runs/${r.runId}`)).json()).state, { timeout: 120_000, intervals: [1000] })
+      .not.toBe("running");
+    const { questions } = (await ok(await api.get(`/v1/ideas/${id}/questions`), "questions")) as { questions: { id: string }[] };
+    expect(questions.length, "the customer persona asks one question").toBeGreaterThan(0);
+    await ok(await api.post(`/v1/ideas/${id}/answers`, { data: { questionId: questions[0]?.id, answer } }), "answer");
+    await expect
+      .poll(async () => ((await (await api.get(`/v1/ideas/${id}/questions`)).json()) as { questions: { rescore?: { status: string } }[] }).questions[0]?.rescore?.status, { timeout: 60_000, intervals: [500] })
+      .toBe(status);
+    return id;
+  };
+  ids.rescored = await answered("A generic example service that rents out spare camping gear.", "I interviewed twelve renters; nine said they would pay for a weekend rental.", "done");
+  ids.rescoreFailed = await answered("A generic example service that lends out spare garden tools.", "I interviewed twelve neighbours; nine would borrow tools monthly. [mock:rescore-fail]", "failed");
   ids.ready = await readyIdea("A generic example marketplace for spare studio time.");
   const pending = await ok(await api.post("/v1/ideas", { data: { raw: "A generic example tool for tracking shared bicycle repairs." } }), "idea");
   await ok(await api.post(`/v1/ideas/${pending.id}/intake`, { data: {} }), "intake start");

@@ -104,7 +104,7 @@ describe("3 API rejections carry a code", () => {
   it("ownership 403 keeps its status and has a code", async () => {
     const app = await setup();
     const res = await send(app, "/reports/cargobike/patches", patch([{ op: "setScore", dimension: "competition", score: 6 }]));
-    expect([res.status, await code(res)]).toEqual([403, "invalid"]);
+    expect([res.status, await code(res)]).toEqual([403, "forbidden"]);
   });
   it("grounding 422 is ungrounded; a persona manual score is invalid", async () => {
     const app = await setup();
