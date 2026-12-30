@@ -821,6 +821,21 @@ mod tests {
         }
     }
 
+    /// `ALL` is hand-kept. Serde names every variant when it refuses an unknown one, so a variant
+    /// missing from `ALL` shows up here.
+    #[test]
+    fn capability_all_lists_every_variant() {
+        let err = serde_json::from_value::<CapabilityId>(json!("?")).unwrap_err();
+        let names: Vec<String> = CapabilityId::ALL
+            .iter()
+            .map(|c| format!("`{}`", c.as_str()))
+            .collect();
+        assert_eq!(
+            err.to_string(),
+            format!("unknown variant `?`, expected one of {}", names.join(", "))
+        );
+    }
+
     #[test]
     fn old_documents_still_deserialise() {
         // Stored before the scoring model: none of the new fields.
