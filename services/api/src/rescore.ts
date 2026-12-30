@@ -271,16 +271,26 @@ export class RescoreService {
     this.byRun.set(runId, entry);
     this.busy.set(busyKey, runId);
     const t = this.now().toISOString();
-    this.deps.runs.putRun({
-      id: runId,
-      ideaId,
-      userId,
-      state: "queued",
-      status: { kind: "rescore", dimensionKey, questionId: question.id },
-      createdAt: t,
-      updatedAt: t,
-    });
-    this.store(ideaId, question.id, { status: "running", dimensionKey, runId, attempts });
+    let runStored = false;
+    try {
+      this.deps.runs.putRun({
+        id: runId,
+        ideaId,
+        userId,
+        state: "queued",
+        status: { kind: "rescore", dimensionKey, questionId: question.id },
+        createdAt: t,
+        updatedAt: t,
+      });
+      runStored = true;
+      this.store(ideaId, question.id, { status: "running", dimensionKey, runId, attempts });
+    } catch (e) {
+      // No timer yet: without this the dimension would stay busy until a restart.
+      this.byRun.delete(runId);
+      this.busy.delete(busyKey);
+      if (runStored) this.deps.failRun?.(runId, "internal", "rescore start failed");
+      throw e;
+    }
     entry.timer = this.setTimer(() => this.onTimeout(entry), this.timeoutMs);
 
     try {

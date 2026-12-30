@@ -1373,3 +1373,29 @@ describe("a malformed stored re-score", () => {
     }
   });
 });
+
+describe("a store that throws while a re-score starts", () => {
+  it.each(["the run", "the question state"])("storing %s: the answer stands and the dimension is free again", async (what) => {
+    let thrown = false;
+    const once = () => {
+      if (thrown) return;
+      thrown = true;
+      throw new Error("disk full");
+    };
+    svc = mkService(what === "the run" ? { runs: { putRun: once } } : {});
+    app = mkApp();
+    if (what !== "the run") {
+      const set = qa.setRescore.bind(qa);
+      qa.setRescore = (...a) => (once(), set(...a));
+    }
+    const first = await answered("q-1");
+    expect(first.question.status).toBe("accepted");
+    expect(first.rescore).toBeUndefined();
+    expect(svc.inFlight).toBe(0);
+    expect(client.started).toHaveLength(0);
+    expect(timers).toHaveLength(0);
+    // a run row that was stored is closed, so the idea does not stay queued
+    expect(failed).toEqual(what === "the run" ? [] : ["rescore-000000000001"]);
+    expect((await answered("q-2")).rescore).toMatchObject({ status: "running", runId: "rescore-000000000002" });
+  });
+});
