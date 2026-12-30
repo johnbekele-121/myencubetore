@@ -306,6 +306,11 @@ export function createApp(deps: ApiDeps) {
     if (report.ideaId !== idea.id || report.version !== 1) throw new HTTPException(400, { message: "expected version 1 of this idea" });
     const stamped = report.findings.filter((f) => f.answer !== undefined).map((f) => `${f.id}: finding.answer is set by the API only`);
     if (stamped.length) throw new Rejection(422, "initial report carries finding.answer", stamped, "invalid");
+    // The whole-report route skips the intake-only rule and the engine's list rules; only a patch may set the list.
+    if (report.fitRequirements !== undefined) {
+      const why = "fitRequirements is set by the intake persona only";
+      throw new Rejection(422, why, [why], "invalid");
+    }
     const assessment = await engineOr502(() => deps.engine.assess(report));
     await appendOr409(idea, {
       report,
