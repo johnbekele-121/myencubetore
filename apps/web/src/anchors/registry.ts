@@ -30,6 +30,7 @@ export const ANCHOR_REGISTRY: Partial<Record<AnchorArea, AnchorEntry[]>> = {
     { owner: "intake", shape: "btn:rerun-copy", note: "brief page, ready state of an idea that has a report: create a copy and open its brief (POST)" },
     { owner: "workspace", shape: "btn:show-idea:<id> | btn:edit-idea | btn:cancel-edit-idea | btn:show-original", note: "open an idea's details panel (id is the idea id); edit form open and close; reveal the original text (all read-only)" },
     { owner: "workspace", shape: "btn:save-idea | btn:tidy-idea", note: "save the edited title and summary (PATCH); regenerate them with the model (digest call)" },
+    { owner: "qa", shape: "btn:retry-rescore:<questionId>", note: "Q&A status line of a failed re-score: try the re-score again (a write; ':' in ids becomes '_')" },
     { owner: "desk", shape: "btn:cancel-run", note: "cancel the running run" },
     { owner: "versions", shape: "btn:show-change", note: "show diff" },
     { owner: "report", shape: "btn:approve-prototype", note: "approve the gate and move to Prototype" },

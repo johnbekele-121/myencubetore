@@ -10,6 +10,7 @@ import { trackRun } from "../../state/runWatcher";
 import { personaList, useRun, type RunState } from "../../state/runStore";
 import { formatCost, formatElapsed, formatTokens, WAVE_NAMES } from "./format";
 import { relativeTime } from "../../lib/time";
+import { RescoreRows, isRescoreRunId } from "./RescoreRows";
 import { PersonaPanel, PersonaRow, type ShownStatus, type ViewCard } from "./PersonaRows";
 import { ownedScores, type OwnedScore } from "./scores";
 import "./desk.css";
@@ -207,6 +208,7 @@ function Desk({ ideaId, runId, cards }: { ideaId: string; runId: string; cards: 
           )}
         </aside>
       </div>
+      <RescoreRows ideaId={ideaId} cards={cards} />
     </>
   );
 }
@@ -214,11 +216,13 @@ function Desk({ ideaId, runId, cards }: { ideaId: string; runId: string; cards: 
 export default function DeskPage() {
   const { ideaId = "" } = useParams();
   const [params] = useSearchParams();
-  const runParam = params.get("run");
+  const rawRun = params.get("run");
+  // a re-score run has no pipeline to show: it appears as a row under the newest due-diligence run
+  const runParam = rawRun && !isRescoreRunId(rawRun) ? rawRun : null;
   const runs = useQuery(runParam ? null : keys.runs(ideaId), (signal) => api.runs.list(ideaId, { signal }));
   const personas = useQuery("personas", (signal) => api.personas.list({ signal }));
 
-  const newest = runs.data?.slice().sort((a, b) => (a.startedAt < b.startedAt ? 1 : a.startedAt > b.startedAt ? -1 : 0))[0];
+  const newest = runs.data?.filter((r) => !isRescoreRunId(r.runId)).sort((a, b) => (a.startedAt < b.startedAt ? 1 : a.startedAt > b.startedAt ? -1 : 0))[0];
   const runId = runParam ?? newest?.runId;
 
   let body;

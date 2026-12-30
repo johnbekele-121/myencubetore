@@ -66,6 +66,41 @@ describe("Workspace", () => {
     await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent(`/desk?run=${FIXTURE_RUN_ID}`));
   });
 
+  it.each([
+    ["error", "Failed"],
+    ["queued", "Queued"],
+    ["running", "Running"],
+  ] as const)("a newer re-score run (%s) does not become the idea's latest run", async (state, label) => {
+    setup({
+      "GET /v1/ideas": [makeIdea()],
+      "GET /v1/runs": [
+        makeRunStatus(),
+        makeRunStatus({ runId: "rescore-0123456789ab", state, startedAt: "2026-03-01T00:00:00.000Z" }),
+      ],
+    });
+    const region = await screen.findByRole("region", { name: "Ideas" });
+    expect(await within(region).findByText("Done")).toBeInTheDocument();
+    expect(within(region).queryByText(label)).not.toBeInTheDocument();
+  });
+
+  it.each(["queued", "running"] as const)("opens the report while only a re-score run is active (%s)", async (state) => {
+    setup({
+      "GET /v1/ideas": [makeIdea()],
+      "GET /v1/runs": [makeRunStatus({ runId: "rescore-0123456789ab", state, startedAt: "2026-03-01T00:00:00.000Z" }), makeRunStatus()],
+    });
+    await userEvent.click(await screen.findByRole("button", { name: /^Example idea/ }));
+    await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent(/\/report$/));
+  });
+
+  it("opens the desk on the due-diligence run when a newer re-score run is active too", async () => {
+    setup({
+      "GET /v1/ideas": [makeIdea()],
+      "GET /v1/runs": [makeRunStatus({ runId: "rescore-0123456789ab", state: "running", startedAt: "2026-03-01T00:00:00.000Z" }), makeRunStatus({ state: "running" })],
+    });
+    await userEvent.click(await screen.findByRole("button", { name: /^Example idea/ }));
+    await waitFor(() => expect(screen.getByTestId("where")).toHaveTextContent(`/desk?run=${FIXTURE_RUN_ID}`));
+  });
+
   it("opens the report when no run is active", async () => {
     setup({ "GET /v1/ideas": [makeIdea()], "GET /v1/runs": [makeRunStatus()] });
     await userEvent.click(await screen.findByRole("button", { name: /^Example idea/ }));

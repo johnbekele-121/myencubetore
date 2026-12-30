@@ -25,3 +25,11 @@
 .qa-err { color: var(--crit); font-size: var(--text-sm); }
 .qa-verdict { display: grid; gap: var(--space-2); border-top: 1px solid var(--border); padding-top: var(--space-3); }
 .qa-muted { color: var(--text-muted); font-size: var(--text-sm); margin: 0; }
+.qa-rescore { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); border-top: 1px solid var(--border); padding-top: var(--space-3); font-size: var(--text-sm); min-width: 0; }
+.qa-rescore-text { overflow-wrap: anywhere; }
+.qa-rescore-live { display: flex; flex: 1 1 16rem; min-width: 0; }
+/* no re-check yet: the empty live region stays in the page but takes no grid row or gap */
+.qa-rescore-idle { position: absolute; }
+.qa-passthrough { display: contents; }
+.qa-rescore .mye-status { white-space: normal; align-items: flex-start; min-width: 0; flex: 1 1 16rem; }
+.qa-rescore .mye-status-dot { margin-top: 0.5em; }
