@@ -345,6 +345,10 @@ function decide(body) {
     if (said.includes("[mock:reject]")) {
       return { call: { name: "submit_evaluation", args: { checks: EVALUATION.checks.map((c) => ({ ...c, passed: false })), verdict: "rejected", summary: "Mock evaluation: the answer does not resolve the concern." } } };
     }
+    // "[mock:partial]": three checks pass and the last fails, so the question can be answered again.
+    if (said.includes("[mock:partial]")) {
+      return { call: { name: "submit_evaluation", args: { ...EVALUATION, checks: EVALUATION.checks.map((c, i) => (i === 3 ? { passed: false, note: "Does not state a falsifier." } : c)), verdict: "partial", summary: "Mock evaluation: the answer helps but leaves a gap." } } };
+    }
     return { call: { name: "submit_evaluation", args: EVALUATION } };
   }
   if (tools.includes("submit_prototype")) return { call: { name: "submit_prototype", args: PROTOTYPE } };
