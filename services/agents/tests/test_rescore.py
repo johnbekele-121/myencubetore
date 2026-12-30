@@ -741,9 +741,15 @@ async def test_refusals_name_the_rule():
 
 async def test_delta_beyond_two_is_refused():
     ctx = ctx_for()
-    msg = await refused(ctx, adjust(3))
-    assert "delta" in msg
-    assert ctx.patches == []
+    assert "ops[0].delta: 3 is greater than the maximum of 2" in await refused(ctx, adjust(3))
+    assert "ops[0].delta: -3 is less than the minimum of -2" in await refused(ctx, adjust(-3))
+    for delta in (0, 1.5):
+        msg = await refused(ctx, adjust(delta))
+        assert f"ops[0].delta: must be a non-zero integer from -2 to 2 (got {delta:g})" in msg
+    assert ctx.patches == [] and ctx.calls == ["propose_patch", "propose_patch"]  # 3 and -3 never ran
+    # in a run: the refused move never reaches the API, and the run is not "unchanged"
+    code, message = await failed_run(patch_step(adjust(3)), {"text": "Unchanged: I could not file it."})
+    assert (code, message) == ("validation", rescore.NO_VALID_CHANGE)
 
 
 def answered(*verdicts: str, sent: str | None = None) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -778,7 +784,11 @@ async def test_one_accepted_answer_allows_two_points():
     for verdicts in (("accepted",), ("partial", "accepted")):
         rep, payload = answered(*verdicts)
         sink = StubSink(rep)
-        await run(sink, script(patch_step(adjust(2)), {"text": "Done."}), payload)
+        prov = script(patch_step(adjust(2)), {"text": "Done."})
+        res, pub = await run(sink, prov, payload)
+        assert res.ok and res.outcome == "patched" and res.version == 4 and res.error is None
+        assert pub.types()[-1] == "run.done" and "run.error" not in pub.types()
+        assert [p["ok"] for p in pub.of("tool.result")] == [True]  # accepted first time, no refusal
         assert [p.dump()["ops"][0]["delta"] for p in sink.patches] == [2]
 
 
