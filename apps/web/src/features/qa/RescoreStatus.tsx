@@ -1,0 +1,137 @@
+import { useRef, useState } from "react";
+import { Link } from "react-router-dom";
+import type { Question } from "@mye/contracts";
+import { Button, StatusDot } from "@mye/ui";
+import { ApiError, api, type Rescore, type StoredVersion } from "../../api/client";
+import { useAnchor } from "../../anchors";
+import { keys } from "../../state/invalidate";
+import { useRescoreFollow } from "../../state/useRescoreFollow";
+import { invalidate, setQueryData, useQuery } from "../../state/useQuery";
+import { slug } from "../report/parts";
+import { MAX_RESCORE_ATTEMPTS, attemptsLeft, failedText, humanizeKey, movedText, runningText, skippedText, unchangedText } from "./rescore";
+
+/** Label of a dimension from the latest report, else the key in words. */
+export function useDimensionLabel(ideaId: string, key: string | undefined, enabled = true): { label: string; slug: string } {
+  const latest = useQuery<StoredVersion>(enabled && key ? `report:${ideaId}:latest` : null, (signal) => api.reports.version(ideaId, "latest", { signal }));
+  const label = latest.data?.report.dimensions.find((d) => d.key === key)?.label ?? humanizeKey(key ?? "");
+  return { label, slug: slug(label) };
+}
+
+/** The 409 `code`s of the retry route; an unknown code gets the general 409 text. */
+const REFUSED: Record<string, string> = {
+  answering: "This question is being answered again right now. Wait for that answer to be evaluated before you retry.",
+  running: "A re-check of this answer is already running. Wait for it to finish.",
+  attempts: "All the retries for this answer are used up.",
+  not_failed: "There is no failed re-check to retry for this answer. Reload to see the current state.",
+  not_accepted: "Only an accepted or partial answer can be re-checked.",
+  no_dimension: "This question is not tied to a dimension in the latest report, so there is no score to re-check.",
+  unassessed: "This dimension is not assessed yet, so there is no score to adjust. Re-run due diligence to get it scored.",
+  no_finding: "The latest report has no evidence from this answer, so there is nothing new to weigh.",
+};
+
+export function retryErrorText(e: unknown): string {
+  if (e instanceof ApiError) {
+    if (e.status === 422) return "This report is from before the current scoring, so the score cannot be re-checked. Re-run due diligence first.";
+    const code = (e.body as { code?: unknown } | undefined)?.code;
+    if (e.status === 409 && typeof code === "string" && Object.hasOwn(REFUSED, code)) return REFUSED[code]!;
+    if (e.status === 409) return "A re-check cannot start now: one is already running, the retries are used up, or the answer was not accepted. Reload to see the current state.";
+    return `The retry could not start: ${e.error}.`;
+  }
+  return "The retry could not start. Check your connection and try again.";
+}
+
+/** Replace one question's rescore in the cached question list, so the status line updates before the re-read. */
+export function patchQuestionRescore(ideaId: string, questionId: string, rescore: Rescore): void {
+  setQueryData<{ ideaId: string; questions: Question[] }>(keys.questions(ideaId), (prev) => (prev ? { ...prev, questions: prev.questions.map((q) => (q.id === questionId ? { ...q, rescore } : q)) } : (prev as never)));
+}
+
+function RetryButton({ ideaId, question }: { ideaId: string; question: Question }) {
+  const anchor = useAnchor("btn", "retry-rescore", question.id.replace(/[^A-Za-z0-9_.-]/g, "_"));
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const inFlight = useRef(false);
+  async function retry() {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setPending(true);
+    setError(null);
+    try {
+      const res = await api.qa.rescore(ideaId, question.id);
+      patchQuestionRescore(ideaId, question.id, res.rescore);
+      invalidate(keys.questions(ideaId));
+    } catch (e) {
+      setError(retryErrorText(e));
+      if (e instanceof ApiError && e.status === 409) invalidate(keys.questions(ideaId));
+    } finally {
+      inFlight.current = false;
+      setPending(false);
+    }
+  }
+  return (
+    <>
+      <Button type="button" size="sm" loading={pending} disabled={pending} onClick={() => void retry()} {...anchor}>
+        Retry
+      </Button>
+      {error ? (
+        <p className="qa-err" role="alert">
+          {error}
+        </p>
+      ) : null}
+    </>
+  );
+}
+
+/** One status line for the re-score of the question's dimension. Renders nothing for questions without `rescore`. */
+export function RescoreStatus({ ideaId, question }: { ideaId: string; question: Question }) {
+  const r = question.rescore;
+  useRescoreFollow(ideaId, r);
+  const { label, slug: dimSlug } = useDimensionLabel(ideaId, r?.dimensionKey, r !== undefined);
+  if (!r) return null;
+  const base = `/ideas/${encodeURIComponent(ideaId)}`;
+  let tone: "good" | "warn" | "crit" | "neutral" | "accent" = "neutral";
+  let body: React.ReactNode;
+  switch (r.status) {
+    case "running":
+      tone = "accent";
+      body = runningText(label);
+      break;
+    case "done":
+      tone = "good";
+      body = (
+        <>
+          {movedText(label, r)}.{" "}
+          <Link to={`${base}/report?tab=${encodeURIComponent(dimSlug)}`}>Show {label} in the report</Link>
+          {r.fromVersion !== undefined && r.toVersion !== undefined ? (
+            <>
+              {" · "}
+              <Link to={`${base}/versions?from=${r.fromVersion}&to=${r.toVersion}`}>See what changed in v{r.toVersion}</Link>
+            </>
+          ) : null}
+        </>
+      );
+      break;
+    case "unchanged":
+      body = `${unchangedText(label, r)}.`;
+      break;
+    case "failed":
+      tone = "warn";
+      body = (
+        <>
+          {failedText(r.note, attemptsLeft(r) > 0)}{" "}
+          {attemptsLeft(r) === 0 ? `All ${MAX_RESCORE_ATTEMPTS} attempts are used, so there is no retry.` : r.attempts > 0 ? `Attempt ${r.attempts} of ${MAX_RESCORE_ATTEMPTS}.` : null}
+        </>
+      );
+      break;
+    case "skipped":
+      body = skippedText(r.note);
+      break;
+  }
+  return (
+    <div className="qa-rescore" data-status={r.status} role="status" aria-live="polite" aria-label="Score re-check">
+      <StatusDot tone={tone} pulse={r.status === "running"}>
+        <span className="qa-rescore-text">{body}</span>
+      </StatusDot>
+      {r.status === "failed" && attemptsLeft(r) > 0 ? <RetryButton ideaId={ideaId} question={question} /> : null}
+    </div>
+  );
+}

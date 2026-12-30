@@ -55,3 +55,13 @@
 .desk-score-why { color: var(--text-muted); overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
 .desk-scores-full { padding: 0; gap: var(--space-2); }
 .desk-scores-full .desk-score-why { -webkit-line-clamp: unset; line-clamp: unset; display: block; }
+.desk-rescore { display: grid; grid-template-columns: minmax(9rem, 14rem) minmax(0, 1fr) 6.5rem minmax(0, 1.4fr); gap: var(--space-3); align-items: center; padding: var(--space-2) var(--space-3); font-size: var(--text-sm); }
+.desk-rescore-name { font-weight: var(--weight-medium); min-width: 0; overflow-wrap: anywhere; }
+.desk-rescore-result { white-space: normal; overflow: visible; }
+@media (max-width: 640px) {
+  .desk-rescore { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "name name" "who state" "result result"; }
+  .desk-rescore .desk-who { grid-area: who; }
+  .desk-rescore .desk-state { grid-area: state; }
+  .desk-rescore-name { grid-area: name; }
+  .desk-rescore-result { grid-area: result; }
+}

@@ -56,12 +56,14 @@ import type {
   RunCreateRequest,
   RunStartResponse,
   RunStatus,
+  Rescore,
   Finding,
   Search,
   SearchWrite,
   TierMap,
 } from "@mye/contracts";
 
+export type { Rescore };
 export type { ReportDiff, CoverageRow, PrototypeSpec, BuildPlan, LaunchBundle, StageState };
 export type { IdeaBrief, IdeaCreate, IdeaUpdate, IntakeAnswer, IntakeAnswerRequest, IntakeExchange, IntakeField, IntakeOption, IntakeQuestion, IntakeState, PartialScenario, RunCreateRequest };
 
@@ -71,6 +73,8 @@ export interface AnswerResult {
   question: Question;
   version?: number;
   patchError?: string;
+  /** Set when the answer was accepted or partial and a re-score was started or skipped. */
+  rescore?: Rescore;
 }
 
 /* ---------- shapes the API returns that contracts do not (yet) generate ---------- */
@@ -319,6 +323,8 @@ export function createApi(opts: ApiOptions = {}) {
     qa: {
       questions: (ideaId: string, o: Sig = {}) => request<QuestionList>("GET", `/v1/ideas/${e(ideaId)}/questions`, o),
       answer: (ideaId: string, body: { questionId: string; answer: string }) => request<AnswerResult>("POST", `/v1/ideas/${e(ideaId)}/answers`, { body }),
+      /** 202 `{rescore}`. 409 one in flight, attempts used up, or the question is not accepted or partial; 422 the report is from before the new scoring. */
+      rescore: (ideaId: string, questionId: string) => request<{ rescore: Rescore }>("POST", `/v1/ideas/${e(ideaId)}/questions/${e(questionId)}/rescore`, { body: {} }),
     },
     personas: {
       list: (o: Sig = {}) => request<PersonaCard[]>("GET", "/v1/personas", o),

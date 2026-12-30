@@ -8,6 +8,7 @@ import { useIdeaId } from "../../app/useIdeaId";
 import { onAnswersSaved } from "../../state/invalidate";
 import { useDraft } from "../../state/useDraft";
 import { useQuery } from "../../state/useQuery";
+import { RescoreStatus, patchQuestionRescore } from "./RescoreStatus";
 import "./qa.css";
 
 export const MAX_ANSWER = 4000;
@@ -69,6 +70,7 @@ function AnswerPanel({ ideaId, question, card }: { ideaId: string; question: Que
       const res = await api.qa.answer(ideaId, { questionId: question.id, answer });
       setResult(res);
       clearText();
+      if (res.rescore) patchQuestionRescore(ideaId, question.id, res.rescore);
       onAnswersSaved(ideaId, res.version !== undefined);
     } catch (e) {
       setError(describeError(e));
@@ -106,9 +108,13 @@ function AnswerPanel({ ideaId, question, card }: { ideaId: string; question: Que
         <div className="qa-block">
           <h3>Your answer</h3>
           <p className="qa-answer">{stored.answer}</p>
+          {/* the score re-check sits right under the answer, above the checks, so it is not buried below them */}
+          <RescoreStatus ideaId={ideaId} question={question} />
           {stored.verdict ? <VerdictView verdict={stored.verdict} /> : null}
         </div>
-      ) : null}
+      ) : (
+        <RescoreStatus ideaId={ideaId} question={question} />
+      )}
       {!readOnly ? (
         <form
           className="qa-form"

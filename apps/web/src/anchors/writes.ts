@@ -59,6 +59,7 @@ const BTN_LABELS: Record<string, string> = {
   "save-idea": "Save the idea title and summary",
   "answer-question": "Save the answer to a profile question (may use a model to apply typed text)",
   "dismiss-question": "Skip a profile question",
+  "retry-rescore": "Try the re-score of a dimension again after a failed attempt (model call)",
   "tidy-idea": "Regenerate the idea title and summary (model call)",
 };
 

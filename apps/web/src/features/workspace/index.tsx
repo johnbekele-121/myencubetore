@@ -9,6 +9,7 @@ import { useDraft } from "../../state/useDraft";
 import { invalidate, useQuery } from "../../state/useQuery";
 import { ideaTitle, isDraftIdea } from "../../lib/idea";
 import { IdeaPanel } from "./IdeaPanel";
+import { isRescoreRunId } from "../desk/RescoreRows";
 import { exactTime, relativeTime } from "../../lib/time";
 import "./workspace.css";
 
@@ -23,15 +24,20 @@ const RUN_TONE = { queued: "neutral", running: "accent", done: "good", error: "c
 const errorParts = (e: unknown): { message: string; details: string[] } =>
   e instanceof ApiError ? { message: e.error, details: e.messages } : { message: e instanceof Error ? e.message : "Unexpected error", details: [] };
 
+type Run = Awaited<ReturnType<typeof api.runs.list>>[number];
+const newestRun = (runs: Run[] | undefined): Run | undefined => (runs?.length ? [...runs].sort((a, b) => (a.startedAt < b.startedAt ? 1 : a.startedAt > b.startedAt ? -1 : 0))[0] : undefined);
+
 /** Newest run of an idea. Shares the `runs:<id>` cache entry with the rest of the app. */
 function useLatestRun(ideaId: string) {
   const q = useQuery(keys.runs(ideaId), (signal) => api.runs.list(ideaId, { signal }));
-  const latest = q.data?.length ? [...q.data].sort((a, b) => (a.startedAt < b.startedAt ? 1 : a.startedAt > b.startedAt ? -1 : 0))[0] : undefined;
-  return { latest, loading: q.loading };
+  const latest = newestRun(q.data);
+  // a re-score run is not due diligence: the run cell must not report its state as the idea's
+  const latestPipeline = latest && isRescoreRunId(latest.runId) ? newestRun(q.data?.filter((r) => !isRescoreRunId(r.runId))) : latest;
+  return { latest, latestPipeline, loading: q.loading };
 }
 
 function RunCell({ idea }: { idea: Idea }) {
-  const { latest, loading } = useLatestRun(idea.id);
+  const { latestPipeline: latest, loading } = useLatestRun(idea.id);
   if (loading) return <Skeleton width="4rem" />;
   if (!latest) return isDraftIdea(idea) ? <StatusDot tone="warn">Draft</StatusDot> : <span className="ws-dim">No runs</span>;
   return (
@@ -91,11 +97,11 @@ export default function WorkspacePage() {
     setOpening(true);
     const ctl = new AbortController();
     ctlRef.current = ctl;
-    // an unfinished brief that never ran opens the brief; a run in flight opens the desk
+    // an unfinished brief that never ran opens the brief; a due-diligence run in flight opens the desk (a re-score does not)
     let target = isDraftIdea(idea) ? `/ideas/${encodeURIComponent(idea.id)}/brief` : `/ideas/${encodeURIComponent(idea.id)}/report`;
     try {
       const runs = await api.runs.list(idea.id, { signal: ctl.signal });
-      const active = runs.find((r) => r.state === "queued" || r.state === "running");
+      const active = runs.find((r) => !isRescoreRunId(r.runId) && (r.state === "queued" || r.state === "running"));
       if (!active && isDraftIdea(idea) && runs.length > 0) target = `/ideas/${encodeURIComponent(idea.id)}/report`;
       if (active) target = `/ideas/${encodeURIComponent(idea.id)}/desk?run=${encodeURIComponent(active.runId)}`;
     } catch {
