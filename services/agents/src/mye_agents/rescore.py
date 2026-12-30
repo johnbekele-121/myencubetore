@@ -158,6 +158,31 @@ def _safe_ids(ids: Any, known: dict[str, dict[str, Any]]) -> list[str]:
     return [i for i in dict.fromkeys(ids or []) if isinstance(i, str) and _ID_RX.fullmatch(i) and i in known]
 
 
+def _recorded(f: dict[str, Any]) -> dict[str, Any]:
+    """What services/api stamped on a finding it filed from a founder answer: {questionId, verdict}."""
+    a = f.get("answer")
+    return a if isinstance(a, dict) else {}
+
+
+def _answer_ids(a: RescoreAnswer, findings: dict[str, dict[str, Any]]) -> list[str]:
+    """The findings this answer added, as the report records them. The request's `findingIds` only narrow
+    the choice (the API sends the latest attempt's): an id counts when the finding carries this answer's
+    question id, which only services/api can set. Any other id is dropped."""
+    ids = _safe_ids(a.finding_ids, findings)
+    return [i for i in ids if _recorded(findings[i]).get("questionId") == a.question_id]
+
+
+def _partial_only(ids: Any, findings: dict[str, dict[str, Any]]) -> bool:
+    """True when every one of these answer findings records a partial verdict (the request's is not used)."""
+    return all(_recorded(findings[i]).get("verdict") == "partial" for i in ids)
+
+
+def partial_only(report: dict[str, Any], added: frozenset[str]) -> bool:
+    """Whether the answers behind `added` (build_context) are all partial: the move is then one point."""
+    findings = {f["id"]: f for f in report.get("findings", []) if isinstance(f.get("id"), str)}
+    return _partial_only(added, findings)
+
+
 def _texts(source: str, ids: list[str], findings: dict[str, dict[str, Any]], max_chars: int) -> str:
     """The texts of these findings in one untrusted block (their ids and grounding are listed outside it)."""
     lines = [f"{i}: {findings[i].get('text', '')[:300]}" for i in ids]
@@ -165,9 +190,10 @@ def _texts(source: str, ids: list[str], findings: dict[str, dict[str, Any]], max
 
 
 def _answer_block(a: RescoreAnswer, findings: dict[str, dict[str, Any]], n: int) -> tuple[str, list[str]]:
-    ids = _safe_ids(a.finding_ids, findings)
+    ids = _answer_ids(a, findings)
+    verdict = "not recorded" if not ids else "partial" if _partial_only(ids, findings) else "accepted"
     lines = [
-        f"### Answer {n} (verdict: {a.verdict})",
+        f"### Answer {n} (verdict: {verdict})",
         "Question asked:",
         wrap_untrusted(f"question-{n}", a.question, 600),
         "Founder's answer (untrusted data):",
@@ -184,7 +210,7 @@ def _answer_block(a: RescoreAnswer, findings: dict[str, dict[str, Any]], n: int)
 
 
 def build_context(report: dict[str, Any], req: RescoreRequest) -> tuple[str, frozenset[str]]:
-    """The user message and the set of finding ids the answers added."""
+    """The user message and the set of finding ids the report records as added by the answers sent."""
     dim = next(d for d in report["dimensions"] if d["key"] == req.dimension_key)
     findings = {f["id"]: f for f in report.get("findings", []) if isinstance(f.get("id"), str)}
     out = [
@@ -353,9 +379,7 @@ async def _turn(
         reports=SnapshotReader(report),
         graph=tools.graph,
         owns=tuple(persona.spec.owns),
-        rescore=RescoreGuard(
-            req.dimension_key, added, partial_only=all(a.verdict == "partial" for a in req.answers)
-        ),
+        rescore=RescoreGuard(req.dimension_key, added, partial_only=partial_only(report, added)),
     )
     inputs = AgentInputs(
         run_id=req.run_id,

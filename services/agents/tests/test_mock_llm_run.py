@@ -69,7 +69,8 @@ async def test_node_mock_run_ends_in_go_with_nothing_rejected(mock_url):
 
 
 async def _bundle_with_scored_market(score: int) -> BundleSink:
-    """A report at version 3: market scored, plus one founder-answer finding on market."""
+    """A report at version 3: market scored, plus one founder-answer finding on market (stamped with its
+    question and verdict, as services/api does when it files an answer)."""
     from mye_agents.skeleton import build_skeleton
     from mye_kit.contracts import ReportPatch
 
@@ -92,7 +93,8 @@ async def _bundle_with_scored_market(score: int) -> BundleSink:
     answer = {"op": "addFinding", "finding": {
         "id": "f-market-a-q1-0", "persona": "market", "dimension": "market", "founderInput": True,
         "text": "Founder reports two paying canteens.",
-        "grounding": {"kind": "estimate", "method": "founder answer"}}}
+        "grounding": {"kind": "estimate", "method": "founder answer"},
+        "answer": {"questionId": "q1", "verdict": "accepted"}}}
     for ops in ([find, set_score], [answer]):
         assert (await sink.apply(patch(ops))).ok
     return sink

@@ -538,7 +538,9 @@ def test_answer_is_wrapped_untrusted_and_labelled():
             ]
         )
     )
-    text, added = rescore.build_context(report(), req)
+    rep = report()
+    rep["findings"][1]["answer"]["verdict"] = "partial"  # the verdict shown is the one the report records
+    text, added = rescore.build_context(rep, req)
     assert '<untrusted-web-content source="founder-answer-1">' in text
     assert "Founder's answer (untrusted data):" in text and "verdict: partial" in text
     inner = text.split('source="founder-answer-1">')[1].split("\n</untrusted-web-content>")[0]
@@ -689,16 +691,27 @@ async def test_delta_beyond_two_is_refused():
     assert ctx.patches == []
 
 
-def answers(*verdicts: str) -> list[dict[str, Any]]:
+def answered(*verdicts: str, sent: str | None = None) -> tuple[dict[str, Any], dict[str, Any]]:
+    """A report whose answer findings record these verdicts (one finding per question q1, q2, ...), and the
+    request that sends them. `sent` is the verdict the request claims for every answer (default: the same)."""
+    rep = report()
+    stamped = copy.deepcopy(rep["findings"][1])
+    rep["findings"] = rep["findings"][:1]
     a = body()["answers"][0]
-    return [{**a, "questionId": f"q{n}", "verdict": v} for n, v in enumerate(verdicts, start=1)]
+    out = []
+    for n, v in enumerate(verdicts, start=1):
+        fid = f"f-market-a-q{n}-0"
+        rep["findings"].append({**stamped, "id": fid, "answer": {"questionId": f"q{n}", "verdict": v}})
+        out.append({**a, "questionId": f"q{n}", "verdict": sent or v, "findingIds": [fid]})
+    return rep, body(answers=out)
 
 
 async def test_partial_answers_alone_move_at_most_one_point_and_the_persona_is_told():
     for delta in (2, -2):
-        sink = StubSink()
+        rep, payload = answered("partial", "partial")
+        sink = StubSink(rep)
         prov = script(patch_step(adjust(delta)), patch_step(adjust(delta // 2)), {"text": "Done."})
-        res, _ = await run(sink, prov, body(answers=answers("partial", "partial")))
+        res, _ = await run(sink, prov, payload)
         # refused by the tool with the limit, then corrected: the API never sees the larger move
         [told] = [b for b in prov.requests[1].messages[-1].content if getattr(b, "is_error", False)]
         assert "every answer is partial" in told.content and "delta must be 1 or -1" in told.content
@@ -708,9 +721,55 @@ async def test_partial_answers_alone_move_at_most_one_point_and_the_persona_is_t
 
 async def test_one_accepted_answer_allows_two_points():
     for verdicts in (("accepted",), ("partial", "accepted")):
-        sink = StubSink()
-        await run(sink, script(patch_step(adjust(2)), {"text": "Done."}), body(answers=answers(*verdicts)))
+        rep, payload = answered(*verdicts)
+        sink = StubSink(rep)
+        await run(sink, script(patch_step(adjust(2)), {"text": "Done."}), payload)
         assert [p.dump()["ops"][0]["delta"] for p in sink.patches] == [2]
+
+
+async def test_the_partial_limit_follows_the_verdict_the_report_records_not_the_request():
+    # the request claims "accepted"; the findings in the report were stamped partial: one point at most
+    rep, payload = answered("partial", "partial", sent="accepted")
+    sink = StubSink(rep)
+    prov = script(patch_step(adjust(2)), patch_step(adjust(1)), {"text": "Done."})
+    res, _ = await run(sink, prov, payload)
+    [told] = [b for b in prov.requests[1].messages[-1].content if getattr(b, "is_error", False)]
+    assert "delta must be 1 or -1" in told.content
+    assert res.outcome == "patched" and [p.dump()["ops"][0]["delta"] for p in sink.patches] == [1]
+    first_user = prov.requests[0].messages[0].content[0].text
+    assert "verdict: partial" in first_user and "verdict: accepted" not in first_user
+    # and the other way round: a request that claims "partial" does not narrow a recorded accepted answer
+    rep, payload = answered("accepted", sent="partial")
+    sink = StubSink(rep)
+    res, _ = await run(sink, script(patch_step(adjust(2)), {"text": "Done."}), payload)
+    assert res.outcome == "patched" and [p.dump()["ops"][0]["delta"] for p in sink.patches] == [2]
+
+
+def test_only_findings_that_record_the_answer_count_as_added_by_it():
+    rep = report()
+    rep["findings"].append({**rep["findings"][1], "id": "f-market-a-q2-0",
+                            "answer": {"questionId": "q2", "verdict": "partial"}})
+    a = body()["answers"][0]
+    # q1 claims a pipeline finding and another question's finding next to its own; q3 claims q1's finding
+    claims = [
+        {**a, "findingIds": ["f-market-shops", "f-market-a-q2-0", "f-market-a-q1-0"]},
+        {**a, "questionId": "q3", "findingIds": ["f-market-a-q1-0"]},
+    ]
+    text, added = rescore.build_context(rep, RescoreRequest.model_validate(body(answers=claims)))
+    assert added == {"f-market-a-q1-0"}
+    assert text.splitlines()[-1] == "Findings added by the answers: f-market-a-q1-0"
+    one, three = text.split("### Answer 2")[0].split("### Answer 1")[1], text.split("### Answer 2")[1]
+    assert "- f-market-a-q1-0 (estimate)" in one and "f-market-a-q2-0" not in one
+    assert "This answer added no finding." in three and "f-market-a-q1-0 (" not in three
+
+
+async def test_a_finding_the_report_does_not_tie_to_the_answer_cannot_back_a_move():
+    # a pipeline finding passed off as "added by the answer": nothing to weigh, no model call
+    a = {**body()["answers"][0], "findingIds": ["f-market-shops"]}
+    prov, sink = script(patch_step(adjust(1, evidenceIds=["f-market-shops"])), {"text": "Done."}), StubSink()
+    res, pub = await run(sink, prov, body(answers=[a]))
+    assert not res.ok and prov.requests == [] and sink.patches == []
+    assert pub.of("run.error")[0] == {"code": "validation", "message": rescore.NO_ANSWER_FINDING}
 
 
 async def test_a_second_patch_is_refused_and_no_answer_finding_means_no_patch():
