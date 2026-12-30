@@ -7,7 +7,7 @@ import { diffReports } from "./diff.js";
 import { EngineError, type EngineClient } from "./engine.js";
 import { groundingViolations } from "./grounding.js";
 import { isInternal, LOCAL_USER_ID } from "./auth.js";
-import { founderViolations, ownershipViolations } from "./ownership.js";
+import { founderViolations, ownershipViolations, systemViolations } from "./ownership.js";
 import { buildReportPdf, ideaTitle, slugify } from "./pdf/report-pdf.js";
 import { MAX_ANSWER_ATTEMPTS, type QaRepo } from "./qa-repo.js";
 import { hasAnswerFinding, MAX_RESCORE_ATTEMPTS, isRescoreRun, rescorePlan, type RescoreService } from "./rescore.js";
@@ -516,7 +516,7 @@ export function createApp(deps: ApiDeps) {
         denied = founderViolations(base.report, patch);
         break;
       case "system":
-        denied = [];
+        denied = systemViolations(patch);
         break;
       default:
         throw new Rejection(400, "unknown author.kind", ["author.kind must be persona, founder or system"]);

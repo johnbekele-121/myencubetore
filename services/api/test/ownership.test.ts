@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import type { Finding, Report, ReportPatch } from "@mye/contracts";
 import { createApp } from "../src/app.js";
 import { WasmEngineClient } from "../src/engine.js";
-import { founderViolations, ownershipViolations } from "../src/ownership.js";
+import { founderViolations, ownershipViolations, systemViolations } from "../src/ownership.js";
 import { InMemoryRepo } from "../src/repo.js";
 import { patch, report1 } from "./fixtures.js";
 
@@ -60,6 +60,20 @@ describe("ownershipViolations", () => {
   it("never lets a persona set the scenario", () => {
     expect(ownershipViolations(report1, as("intake", [{ op: "setScenario", scenario: { market: "US", funding: "bootstrapped" } }]))).toHaveLength(1);
   });
+  const want = (capability: "legal" | "ops" | "ai", critical: boolean) => ({ capability, level: "strong" as const, critical, reason: "synthetic reason" });
+  const setFit: ReportPatch["ops"] = [{ op: "setFitRequirements", requirements: [want("legal", true), want("ops", false), want("ai", false)] }];
+  it("lets only the intake persona set the fit requirements", () => {
+    expect(ownershipViolations(report1, as("intake", setFit))).toEqual([]);
+    for (const id of ["founder", "compliance", "redteam", "ic"]) {
+      expect(ownershipViolations(report1, as(id, setFit))).toEqual(["setFitRequirements: only intake may set the fit requirements"]);
+    }
+    expect(founderViolations(report1, as("intake", setFit, "founder"))).toEqual(["setFitRequirements: not permitted for founders"]);
+    expect(systemViolations(as("intake", setFit, "system"))).toEqual(["setFitRequirements: only intake may set the fit requirements"]);
+    expect(systemViolations(as("pipeline", [{ op: "setThesis", thesis: "A long enough thesis." }], "system"))).toEqual([]);
+  });
+  it("refuses a persona op it does not know", () => {
+    expect(ownershipViolations(report1, as("intake", [{ op: "bogus" } as never]))).toEqual(["bogus: not permitted for personas"]);
+  });
   it("caps the list at 10", () => {
     const ops = Array.from({ length: 20 }, () => ({ op: "adjustScore", dimension: "competition", delta: 0.1, evidence: "e" })) as ReportPatch["ops"];
     expect(ownershipViolations(report1, as("compliance", ops))).toHaveLength(10);
@@ -111,6 +125,20 @@ describe("patch authorisation over HTTP", () => {
     expect(ok.status).toBe(201);
     expect(((await ok.json()) as { changed: string[] }).changed).toEqual(["regulatory"]);
   });
+  it("applies intake's fit requirements and refuses every other author", async () => {
+    const lawful = (critical: boolean) => as("intake", [{ op: "setFitRequirements", requirements: [want("legal", critical), want("ops", false), want("ai", false)] }]);
+    for (const [author, kind] of [["compliance", "persona"], ["intake", "system"], ["me", "founder"]] as const) {
+      const res = await send("/reports/shiftplate/patches", as(author, lawful(true).ops, kind), internal);
+      expect(res.status).toBe(403);
+    }
+    const soft = await send("/reports/shiftplate/patches", lawful(false), internal);
+    expect(soft.status).toBe(422);
+    expect(((await soft.json()) as { code: string }).code).toBe("bad_requirements");
+    expect((await send("/reports/shiftplate/patches", lawful(true), internal)).status).toBe(201);
+    const latest = (await (await app.request("/v1/reports/shiftplate/versions/latest", { headers: internal })).json()) as { report: Report };
+    expect(latest.report.fitRequirements?.map((r) => r.capability)).toEqual(["legal", "ops", "ai"]);
+  });
+  const want = (capability: "legal" | "ops" | "ai", critical: boolean) => ({ capability, level: "strong" as const, critical, reason: "synthetic reason" });
   it("system patches need the token too", async () => {
     expect((await send("/reports/shiftplate/patches", as("pipeline", [{ op: "addSource", source: { ...report1.sources[0]!, id: 9 } }], "system"), json)).status).toBe(403);
   });

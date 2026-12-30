@@ -122,6 +122,7 @@ describe("reports saved before this run", { timeout: 60_000 }, () => {
       expect(Math.min(r.findings.length, r.sources.length, questionsOf(id).length)).toBeGreaterThan(0);
     }
     expect(JSON.stringify(fixture)).not.toMatch(/rescore/i);
+    expect(JSON.stringify(fixture)).not.toMatch(/fitRequirements/);
   });
 
   it("the database upgrades and keeps the stored bytes", () => {
@@ -237,5 +238,37 @@ describe("reports saved before this run", { timeout: 60_000 }, () => {
     expect(rows.map((r) => gunzipSync(r.report_gz).toString("utf8"))).toEqual(
       fixture.versions.map((v) => v.report_json),
     );
+  });
+
+  it.each(ideaIds)("%s takes fit requirements on top of the stored report and round-trips them", async (id) => {
+    const before = latestOf(id);
+    const fitRequirements: Report["fitRequirements"] = [
+      { capability: "b2b_sales", level: "proven", critical: true, reason: "Sells to shops" },
+      { capability: "ops", level: "strong", critical: false, reason: "Runs the pilot" },
+      { capability: "legal", level: "working", critical: false, reason: "Rental terms" },
+    ];
+    const patch: ReportPatch = {
+      ideaId: id,
+      baseVersion: before.version,
+      author: { kind: "persona", id: "intake" },
+      reason: "List what the idea needs",
+      ops: [{ op: "setFitRequirements", requirements: fitRequirements }],
+    };
+    const res = await app.request(`/v1/reports/${id}/patches`, {
+      method: "POST",
+      headers: { ...H, "content-type": "application/json" },
+      body: JSON.stringify(patch),
+    });
+    expect(res.status, await res.clone().text()).toBe(201);
+
+    const version = before.version + 1;
+    const { report } = await json<{ report: Report }>(`/reports/${id}/versions/latest`);
+    expect(report).toEqual({ ...before.report, version, createdAt: report.createdAt, fitRequirements });
+    expect((await repo.getVersion(id, version))?.report).toEqual(report);
+    expect((await repo.getVersion(id, before.version))?.report).toEqual(before.report);
+    await get(`/reports/${id}/diff?from=${before.version}&to=${version}`);
+    await get(`/ideas/${id}/report.pdf?version=${version}`);
+    await get(`/ideas/${id}/launch/export?format=markdown`);
+    await get(`/ideas/${id}/launch/export?format=zip`);
   });
 });
