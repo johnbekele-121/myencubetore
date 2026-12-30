@@ -320,6 +320,21 @@ async def test_legacy_manual_or_missing_dimension_fail_before_any_model_call():
     assert res.error_code == "validation"
 
 
+async def test_answers_that_added_no_usable_finding_fail_before_any_model_call():
+    # nothing to weigh: every move would be refused, and "Unchanged" after a refusal fails the run anyway
+    for ids in ([], ["f-unknown"], ["../etc"]):
+        prov, sink = script({"text": "never"}), StubSink()
+        a = {**body()["answers"][0], "findingIds": ids}
+        res, pub = await run(sink, prov, body(answers=[a]))
+        assert prov.requests == [] and sink.patches == []
+        assert not res.ok and res.outcome == "" and res.error_code == "validation"
+        [err] = pub.of("run.error")
+        assert (err["code"], err["message"]) == ("validation", rescore.NO_ANSWER_FINDING)
+        # not "rejected: ...": the API keeps the plain note `validation` for it
+        assert not err["message"].startswith("rejected") and "run.done" not in pub.types()
+        assert "agent.started" not in pub.types()
+
+
 async def test_budget_exceeded_ends_with_run_error_budget():
     res, pub = await run(StubSink(), script({"text": "Unchanged: x."}), budget=10)  # 1500-token hold > 10
     assert not res.ok and res.error_code == "budget"
@@ -571,6 +586,7 @@ async def test_refusals_name_the_rule():
     assert "re-scores 'market' only" in msg
     msg = await refused(ctx, adjust(1, evidenceIds=["f-market-shops"]))
     assert "at least one finding the founder's answers added" in msg and "f-market-a-q1-0" in msg
+    assert "Unchanged" not in msg  # after a refused proposal an "Unchanged" reply fails the run
     assert "at least one finding the founder's answers added" in await refused(
         ctx, adjust(1, evidenceIds=None)
     )
@@ -613,7 +629,8 @@ async def test_a_second_patch_is_refused_and_no_answer_finding_means_no_patch():
     await run_tool("propose_patch", ctx, {"reason": "answer", "ops": [adjust(1)]}, ALL)
     assert "already filed your adjustScore" in await refused(ctx, adjust(1))
     bare = ctx_for(frozenset())
-    assert "the answers added no finding" in await refused(bare, adjust(1))
+    msg = await refused(bare, adjust(1))
+    assert "the answers added no finding" in msg and "Unchanged" not in msg
 
 
 async def test_other_runs_are_not_restricted():

@@ -230,10 +230,12 @@ def _check_rescore(ctx: ToolContext, ops: list[Any]) -> None:
     ids = op.get("evidenceIds")
     cited = {x for x in ids if isinstance(x, str)} if isinstance(ids, list) else set()
     if not cited & guard.answer_finding_ids:
-        listed = ", ".join(sorted(guard.answer_finding_ids)) or "none: the answers added no finding"
+        listed = ", ".join(sorted(guard.answer_finding_ids))
+        if not listed:  # rescore.py ends such a run before the model is asked; kept for any other caller
+            raise ToolError("re-score rule: the answers added no finding, so no score change can be filed "
+                            "in this run")
         raise ToolError("re-score rule: evidenceIds must include at least one finding the founder's answers "
-                        f"added ({listed}); if none can support a move, send no patch and reply "
-                        "'Unchanged: ...'")
+                        f"added ({listed}); send the same op again citing one of them")
 
 
 def _reject_model_sources(ctx: ToolContext, ops: list[Any]) -> None:

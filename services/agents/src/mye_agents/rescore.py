@@ -62,6 +62,9 @@ UNCHANGED = "Unchanged:"
 # errorNote).
 NO_VALID_CHANGE = "rejected: the reviewer could not file a valid score change"
 NO_DECISION = "the reviewer ended without a decision"
+# The answers sent brought no finding the report records: no move could cite one, so no model is asked. Not
+# "rejected: ...", so the API stores the plain note `validation` (as for a legacy or manual score).
+NO_ANSWER_FINDING = "the answers added no finding to the report: nothing new to weigh"
 
 INSTRUCTION = f"""\
 {FIRST_LINE}
@@ -334,6 +337,8 @@ async def _turn(
     if dim.get("manual"):
         raise _Fail("validation", "manual score: not re-scored")
     context, added = build_context(report, req)
+    if not added:
+        raise _Fail("validation", NO_ANSWER_FINDING)
     base = int(report["version"])
     ctx = ToolContext(
         run_id=req.run_id,
