@@ -88,6 +88,7 @@ describe("re-score status line", () => {
     expect(el).toHaveTextContent(`Re-checking the ${LABEL} score…`);
     expect(el).toHaveAttribute("aria-live", "polite");
     expect(within(el).queryByRole("button")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
   });
 
   it("done: moved from 6 to 7 with links to the report dimension and the version", async () => {
@@ -115,6 +116,7 @@ describe("re-score status line", () => {
     const el = await status();
     expect(el).toHaveTextContent(skippedText(note));
     expect(within(el).queryByRole("button")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
   });
 
   it.each([
@@ -128,7 +130,7 @@ describe("re-score status line", () => {
     const el = await status();
     expect(el).toHaveTextContent(re);
     expect(el).toHaveTextContent("Attempt 1 of 3.");
-    expect(within(el).getByRole("button", { name: "Retry" })).toHaveAttribute("data-anchor", "btn:retry-rescore:q-1");
+    expect(screen.getByRole("button", { name: "Retry" })).toHaveAttribute("data-anchor", "btn:retry-rescore:q-1");
   });
 
   it.each([
@@ -142,7 +144,7 @@ describe("re-score status line", () => {
     expect(el).toHaveTextContent(what);
     expect(el).toHaveTextContent(retry);
     expect(el).not.toHaveTextContent(/provider/);
-    expect(within(el).getByRole("button", { name: "Retry" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
   });
 
   it.each([
@@ -162,6 +164,7 @@ describe("re-score status line", () => {
     const el = await status();
     expect(el).toHaveTextContent("All 3 attempts are used, so there is no retry.");
     expect(within(el).queryByRole("button")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
   });
 
   it("a failure with no attempt counted shows Retry and no attempt counter", async () => {
@@ -169,7 +172,7 @@ describe("re-score status line", () => {
     const el = await status();
     expect(el).toHaveTextContent(/another re-check/);
     expect(el).not.toHaveTextContent(/Attempt/);
-    expect(within(el).getByRole("button", { name: "Retry" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
   });
 
   it("unchanged without a run (the answer added no finding) does not claim it added evidence", async () => {
@@ -253,6 +256,50 @@ describe("retry", () => {
     setup({ [`GET ${base}/questions`]: list([failed()]), [`POST ${base}/questions/q-1/rescore`]: json({ error: "legacy_report" }, 422) });
     await user.click(await screen.findByRole("button", { name: "Retry" }));
     expect(await screen.findByRole("alert")).toHaveTextContent(/before the current scoring/);
+  });
+});
+
+describe("live region", () => {
+  const liveRegion = () => within(screen.getByRole("region", { name: "Question detail" })).getAllByRole("status").find((el) => el.classList.contains("qa-rescore-live"));
+  const without = (over: Partial<Question>): Question => {
+    const { answer: _, ...q } = makeQ(undefined, over);
+    return q;
+  };
+
+  it.each([
+    ["a first answer", without({ status: "open" }), "Your answer"],
+    ["a second answer to the same question", makeQ(undefined, { status: "answered" }), "Answer again"],
+  ])("is mounted before there is any text, and %s writes into the same element", async (_name, question, field) => {
+    const user = userEvent.setup();
+    let posted = false;
+    setup({
+      [`GET ${base}/questions`]: () => list([posted ? { ...question, status: "accepted" as const, rescore: rs() } : question]),
+      [`POST ${base}/answers`]: () => {
+        posted = true;
+        return json({ verdict: { verdict: "accepted", summary: "Example summary.", checks: [] }, rescore: rs() }, 202);
+      },
+      [eventsRoute]: () => liveSse().response(),
+    });
+    await screen.findByRole("heading", { name: /who pays first/ });
+    const before = liveRegion();
+    expect(before).toBeDefined();
+    expect(before).toBeEmptyDOMElement();
+    expect(before).toHaveAttribute("aria-live", "polite");
+    await user.type(screen.getByRole("textbox", { name: field }), "Example answer.");
+    await user.click(screen.getByRole("button", { name: "Submit answer" }));
+    await waitFor(() => expect(before).toHaveTextContent(`Re-checking the ${LABEL} score…`));
+    expect(liveRegion()).toBe(before);
+    expect(await status()).toBe(before);
+  });
+
+  it("holds the status text only: the Retry button and its error are outside it", async () => {
+    const user = userEvent.setup();
+    setup({ [`GET ${base}/questions`]: list([makeQ(rs({ status: "failed", note: "provider" }))]), [`POST ${base}/questions/q-1/rescore`]: json({ error: "conflict" }, 409) });
+    const el = await status();
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    const alert = await screen.findByRole("alert");
+    expect(el).not.toContainElement(alert);
+    expect(el).not.toContainElement(screen.getByRole("button", { name: "Retry" }));
   });
 });
 

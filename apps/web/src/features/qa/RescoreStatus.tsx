@@ -86,16 +86,18 @@ function RetryButton({ ideaId, question }: { ideaId: string; question: Question 
   );
 }
 
-/** One status line for the re-score of the question's dimension. Renders nothing for questions without `rescore`. */
+/**
+ * One status line for the re-score of the question's dimension. Without `rescore` it shows nothing, but the live region
+ * stays mounted (empty and unnamed), so the first status text is announced. Retry and its error sit outside the region.
+ */
 export function RescoreStatus({ ideaId, question }: { ideaId: string; question: Question }) {
   const r = question.rescore;
   useRescoreFollow(ideaId, r);
   const { label, slug: dimSlug } = useDimensionLabel(ideaId, r?.dimensionKey, r !== undefined);
-  if (!r) return null;
   const base = `/ideas/${encodeURIComponent(ideaId)}`;
   let tone: "good" | "warn" | "crit" | "neutral" | "accent" = "neutral";
   let body: React.ReactNode;
-  switch (r.status) {
+  switch (r?.status) {
     case "running":
       tone = "accent";
       body = runningText(label);
@@ -132,11 +134,15 @@ export function RescoreStatus({ ideaId, question }: { ideaId: string; question: 
       break;
   }
   return (
-    <div className="qa-rescore" data-status={r.status} role="status" aria-live="polite" aria-label="Score re-check">
-      <StatusDot tone={tone} pulse={r.status === "running"}>
-        <span className="qa-rescore-text">{body}</span>
-      </StatusDot>
-      {r.status === "failed" && attemptsLeft(r) > 0 ? <RetryButton ideaId={ideaId} question={question} /> : null}
+    <div className={r ? "qa-rescore" : "qa-rescore-idle"} data-status={r?.status}>
+      <div className="qa-rescore-live" role="status" aria-live="polite" aria-label={r ? "Score re-check" : undefined} data-status={r?.status}>
+        {r ? (
+          <StatusDot tone={tone} pulse={r.status === "running"}>
+            <span className="qa-rescore-text">{body}</span>
+          </StatusDot>
+        ) : null}
+      </div>
+      {r?.status === "failed" && attemptsLeft(r) > 0 ? <RetryButton ideaId={ideaId} question={question} /> : null}
     </div>
   );
 }

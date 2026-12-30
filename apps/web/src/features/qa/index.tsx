@@ -104,17 +104,18 @@ function AnswerPanel({ ideaId, question, card }: { ideaId: string; question: Que
           ))}
         </ol>
       </div>
-      {stored && !result ? (
-        <div className="qa-block">
-          <h3>Your answer</h3>
-          <p className="qa-answer">{stored.answer}</p>
-          {/* the score re-check sits right under the answer, above the checks, so it is not buried below them */}
-          <RescoreStatus ideaId={ideaId} question={question} />
-          {stored.verdict ? <VerdictView verdict={stored.verdict} /> : null}
-        </div>
-      ) : (
+      {/* one wrapper in both states, so the re-check's live region stays mounted when a new answer changes what is around it */}
+      <div className={stored && !result ? "qa-block" : "qa-passthrough"}>
+        {stored && !result ? (
+          <>
+            <h3>Your answer</h3>
+            <p className="qa-answer">{stored.answer}</p>
+          </>
+        ) : null}
+        {/* the score re-check sits right under the answer, above the checks, so it is not buried below them */}
         <RescoreStatus ideaId={ideaId} question={question} />
-      )}
+        {stored?.verdict && !result ? <VerdictView verdict={stored.verdict} /> : null}
+      </div>
       {!readOnly ? (
         <form
           className="qa-form"
