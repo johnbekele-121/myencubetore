@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import re
 from typing import Any
@@ -31,6 +32,8 @@ def _norm(text: str) -> str:
 
 
 _PAGE_CHARS = 6000
+# report_read in a re-score run: the wrapped report JSON, kept under the loop's tool-output cap
+_RESCORE_REPORT_CHARS = 12_000
 
 
 @tool("web_search", "Search the web. Returns results [{url, content}] where content is untrusted web text "
@@ -161,7 +164,13 @@ async def engine_coverage(ctx: ToolContext, a: dict[str, Any]) -> dict[str, Any]
 async def report_read(ctx: ToolContext, a: dict[str, Any]) -> dict[str, Any]:
     report = ctx.reports.read(ctx.idea_id)
     sec = a.get("section", "all")
-    return report if sec == "all" else {sec: report.get(sec, [])}
+    out = report if sec == "all" else {sec: report.get(sec, [])}
+    if ctx.rescore is None:
+        return out
+    # A re-score run reads a report that holds text derived from the founder's answers (finding texts,
+    # rationale, wouldChange): the model gets it as data, inside the untrusted wrapper.
+    return {"content": wrap_untrusted("report", json.dumps(out, ensure_ascii=False, default=str),
+                                      _RESCORE_REPORT_CHARS)}
 
 
 @tool("propose_patch", "Propose report changes. ops follow patch.schema.json (addFinding, removeFinding, "
