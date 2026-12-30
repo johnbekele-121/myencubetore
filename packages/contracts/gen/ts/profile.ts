@@ -506,6 +506,10 @@ export interface CoverageResult {
    */
   founderFit: number;
   agentContext: CoverageAgentContext;
+  /**
+   * Present only when the engine was given the idea's own requirement list
+   */
+  requirementsSource?: "idea";
 }
 export interface CoverageRow {
   capability: string;

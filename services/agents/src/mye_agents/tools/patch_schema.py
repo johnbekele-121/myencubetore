@@ -27,6 +27,10 @@ _DESCRIPTIONS = {
 }
 
 
+# addSource: only `cite` registers sources. setFitRequirements: no persona is asked for it yet.
+_HIDDEN_OPS = ("addSource", "setFitRequirements")
+
+
 def _resolve(ref: str, docs: dict[str, Any], current: str) -> tuple[Any, str]:
     doc_name, _, pointer = ref.partition("#")
     name = doc_name.removesuffix(".schema.json") if doc_name else current
@@ -52,7 +56,7 @@ def _inline(node: Any, docs: dict[str, Any], current: str) -> Any:
 def build_ops_item_schema() -> dict[str, Any]:
     docs: dict[str, Any] = {}
     ops = _inline(copy.deepcopy(load_schema("patch")["$defs"]["Op"]["oneOf"]), docs, "patch")
-    ops = [v for v in ops if v["properties"]["op"]["const"] != "addSource"]  # only `cite` registers sources
+    ops = [v for v in ops if v["properties"]["op"]["const"] not in _HIDDEN_OPS]
     for variant in ops:
         name = variant["properties"]["op"]["const"]
         if name in _DESCRIPTIONS:

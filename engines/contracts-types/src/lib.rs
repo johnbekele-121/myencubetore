@@ -62,6 +62,111 @@ pub struct Report {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scoring_model: Option<u8>,
     pub created_at: String,
+    /// What this idea needs from its builder (3 to 12). Absent = the engine's standard list.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fit_requirements: Option<Vec<IdeaRequirement>>,
+}
+
+/// `report.schema.json#/$defs/CapabilityId`: the capability ids of the engine's ontology.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CapabilityId {
+    ProductEng,
+    Mobile,
+    Cloud,
+    Security,
+    Design,
+    Pm,
+    B2bSales,
+    DomainFood,
+    Legal,
+    Ops,
+    FinanceOps,
+    Ai,
+    Data,
+    LanguagePl,
+    UsPresence,
+    Fundraising,
+}
+
+impl CapabilityId {
+    pub const ALL: [Self; 16] = [
+        Self::ProductEng,
+        Self::Mobile,
+        Self::Cloud,
+        Self::Security,
+        Self::Design,
+        Self::Pm,
+        Self::B2bSales,
+        Self::DomainFood,
+        Self::Legal,
+        Self::Ops,
+        Self::FinanceOps,
+        Self::Ai,
+        Self::Data,
+        Self::LanguagePl,
+        Self::UsPresence,
+        Self::Fundraising,
+    ];
+
+    /// The ontology key (the serde name).
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::ProductEng => "product_eng",
+            Self::Mobile => "mobile",
+            Self::Cloud => "cloud",
+            Self::Security => "security",
+            Self::Design => "design",
+            Self::Pm => "pm",
+            Self::B2bSales => "b2b_sales",
+            Self::DomainFood => "domain_food",
+            Self::Legal => "legal",
+            Self::Ops => "ops",
+            Self::FinanceOps => "finance_ops",
+            Self::Ai => "ai",
+            Self::Data => "data",
+            Self::LanguagePl => "language_pl",
+            Self::UsPresence => "us_presence",
+            Self::Fundraising => "fundraising",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RequirementLevel {
+    Working,
+    Strong,
+    Proven,
+}
+
+/// `report.schema.json#/$defs/IdeaRequirement`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct IdeaRequirement {
+    pub capability: CapabilityId,
+    pub level: RequirementLevel,
+    pub critical: bool,
+    pub reason: String,
+}
+
+/// Rules of a requirement list, shared by `graph.coverage` and the `setFitRequirements` op:
+/// 3 to 12 items, unique capabilities, at least one critical. `Err` says which rule broke.
+pub fn check_fit_requirements(list: &[IdeaRequirement]) -> Result<(), &'static str> {
+    if !(3..=12).contains(&list.len()) {
+        return Err("needs 3 to 12 requirements");
+    }
+    if list
+        .iter()
+        .enumerate()
+        .any(|(i, a)| list[..i].iter().any(|b| b.capability == a.capability))
+    {
+        return Err("each capability may appear once");
+    }
+    if !list.iter().any(|r| r.critical) {
+        return Err("needs at least one critical requirement");
+    }
+    Ok(())
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -266,6 +371,9 @@ pub enum Op {
     },
     AddSource {
         source: Source,
+    },
+    SetFitRequirements {
+        requirements: Vec<IdeaRequirement>,
     },
 }
 
@@ -660,6 +768,7 @@ mod tests {
                 {"op": "adjustScore", "dimension": "gtm", "delta": 0.5, "evidence": "Q&A q5 convincing"},
                 {"op": "setScenario", "scenario": {"market": "US", "funding": "bootstrapped"}},
                 {"op": "addSource", "source": {"id": 30, "title": "t", "publisher": "p", "kind": "docs", "url": "https://x.dev"}},
+                {"op": "setFitRequirements", "requirements": [{"capability": "legal", "level": "strong", "critical": true, "reason": "Contracts"}]},
                 {"op": "addFinding", "finding": {"id": "finding:cfo:9", "persona": "cfo", "text": "Fee confirmed",
                     "grounding": {"kind": "cited", "sourceIds": [30]}, "founderInput": true}}
             ]
@@ -687,6 +796,47 @@ mod tests {
     }
 
     #[test]
+    fn fit_requirements_roundtrip_and_reject_unknown_values() {
+        let doc = json!({
+            "ideaId": "cargo-bike-rental", "version": 2,
+            "scenario": {"market": "NL", "funding": "vc"},
+            "thesis": "Rent cargo bikes to families for weekend errands.",
+            "dimensions": [], "findings": [], "assumptions": [], "sources": [], "createdAt": "2026-12-22T10:00:00Z",
+            "fitRequirements": [{"capability": "b2b_sales", "level": "proven", "critical": true, "reason": "Sells to shops"}]
+        });
+        let r: Report = serde_json::from_value(doc.clone()).unwrap();
+        assert_eq!(
+            serde_json::to_value(&r).unwrap()["fitRequirements"],
+            doc["fitRequirements"]
+        );
+        for bad in [
+            json!({"capability": "telepathy", "level": "proven", "critical": true, "reason": "abc"}),
+            json!({"capability": "legal", "level": "idea", "critical": true, "reason": "abc"}),
+            json!({"capability": "legal", "level": "strong", "critical": true, "reason": "abc", "note": "x"}),
+        ] {
+            assert!(serde_json::from_value::<IdeaRequirement>(bad).is_err());
+        }
+        for c in CapabilityId::ALL {
+            assert_eq!(serde_json::to_value(c).unwrap(), json!(c.as_str()));
+        }
+    }
+
+    /// `ALL` is hand-kept. Serde names every variant when it refuses an unknown one, so a variant
+    /// missing from `ALL` shows up here.
+    #[test]
+    fn capability_all_lists_every_variant() {
+        let err = serde_json::from_value::<CapabilityId>(json!("?")).unwrap_err();
+        let names: Vec<String> = CapabilityId::ALL
+            .iter()
+            .map(|c| format!("`{}`", c.as_str()))
+            .collect();
+        assert_eq!(
+            err.to_string(),
+            format!("unknown variant `?`, expected one of {}", names.join(", "))
+        );
+    }
+
+    #[test]
     fn old_documents_still_deserialise() {
         // Stored before the scoring model: none of the new fields.
         let r: Report = serde_json::from_value(json!({
@@ -700,6 +850,7 @@ mod tests {
         }))
         .unwrap();
         assert_eq!(r.scoring_model, None);
+        assert_eq!(r.fit_requirements, None);
         assert_eq!(r.dimensions[0].evidence_ids, None);
         assert_eq!(r.findings[0].answer, None);
         let back = serde_json::to_value(&r).unwrap();

@@ -101,6 +101,16 @@ describe("3 API rejections carry a code", () => {
     const r2 = await send(app2, "/reports/cargobike/versions", bad);
     expect([r2.status, await code(r2)]).toEqual([422, "invalid"]);
   });
+  it("fitRequirements on an initial report: refused and nothing stored", async () => {
+    const app = createApp({ repo: new InMemoryRepo(), engine: defaultEngine(), internalToken: TOKEN, newId: () => "cargobike" });
+    await send(app, "/ideas", { raw: "Cargo bike rental for small city shops", id: "cargobike" });
+    const fitRequirements = (["legal", "ops", "ai"] as const).map((capability) => ({ capability, level: "strong", critical: true, reason: "synthetic reason" }));
+    const res = await send(app, "/reports/cargobike/versions", { ...skeleton("cargobike"), fitRequirements });
+    const body = (await res.json()) as { error: string; code: string };
+    expect([res.status, body.code, body.error]).toEqual([422, "invalid", "fitRequirements is set by the intake persona only"]);
+    expect((await app.request("/v1/reports/cargobike/versions/latest", { headers: H })).status).toBe(404);
+    expect((await send(app, "/reports/cargobike/versions", skeleton("cargobike"))).status).toBe(201);
+  });
   it("ownership 403 keeps its status and has a code", async () => {
     const app = await setup();
     const res = await send(app, "/reports/cargobike/patches", patch([{ op: "setScore", dimension: "competition", score: 6 }]));

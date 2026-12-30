@@ -1,11 +1,16 @@
 """Pydantic models must dump to payloads the JSON Schemas accept (guards drift)."""
 
+import json
+from pathlib import Path
+from typing import get_args
+
 import pytest
 from jsonschema import Draft202012Validator
 from mye_kit import schemas
 from mye_kit.contracts import (
     AddFinding,
     BuilderGraph,
+    CapabilityId,
     CitedGrounding,
     Dimension,
     Edge,
@@ -23,6 +28,7 @@ from mye_kit.contracts import (
     RunStatus,
     Scenario,
     SetAssumption,
+    SetFitRequirements,
     SetThesis,
     Source,
     UiAction,
@@ -60,6 +66,35 @@ def test_patch_matches_schema():
              SetAssumption(assumption_id="A4", status="pass")],
     )
     assert schemas.errors("patch", p.dump()) == []
+
+
+def test_fit_requirements_match_schema_and_stay_optional():
+    req = {"capability": "legal", "level": "strong", "critical": True, "reason": "Contracts with sites"}
+    plain = sample_report()
+    assert "fitRequirements" not in plain.dump()
+    report = Report.model_validate({**plain.dump(), "fitRequirements": [req] * 3})
+    assert report.dump()["fitRequirements"] == [req] * 3
+    assert schemas.errors("report", report.dump()) == []
+    patch = ReportPatch(idea_id="shiftplate", base_version=1, author=PatchAuthor(kind="persona", id="intake"),
+                        reason="List what the idea needs", ops=[SetFitRequirements(requirements=[req] * 3)])
+    assert schemas.errors("patch", patch.dump()) == []
+    assert ReportPatch.model_validate(patch.dump()) == patch
+    for bad in ({**req, "capability": "telepathy"}, {**req, "level": "idea"}, {**req, "note": "x"}):
+        with pytest.raises(ValueError):
+            SetFitRequirements(requirements=[bad, req, req])
+        assert schemas.errors("report", {**plain.dump(), "fitRequirements": [bad, req, req]})
+    for items in ([req] * 2, [req] * 13):
+        with pytest.raises(ValueError):
+            SetFitRequirements(requirements=items)
+        assert schemas.errors("report", {**plain.dump(), "fitRequirements": items})
+
+
+def test_capability_ids_equal_the_ontology():
+    ontology = json.loads(
+        (Path(__file__).parents[3] / "engines/graph-engine/data/ontology.json").read_text(encoding="utf-8"))
+    enum = schemas.load_schema("report")["$defs"]["CapabilityId"]["enum"]
+    assert set(enum) == set(ontology["capabilities"]) == set(get_args(CapabilityId))
+    assert len(enum) == 16
 
 
 def test_schema_rejects_ungrounded_finding():

@@ -72,9 +72,69 @@
     "createdAt": {
       "type": "string",
       "format": "date-time"
+    },
+    "fitRequirements": {
+      "type": "array",
+      "minItems": 3,
+      "maxItems": 12,
+      "items": {
+        "$ref": "#/$defs/IdeaRequirement"
+      },
+      "description": "What this idea needs from its builder. Absent = the engine's standard list applied. Present: the market adds no requirements, and funding adds its extras only for capabilities not named here (a listed fundraising keeps its level under any funding)."
     }
   },
   "$defs": {
+    "CapabilityId": {
+      "enum": [
+        "product_eng",
+        "mobile",
+        "cloud",
+        "security",
+        "design",
+        "pm",
+        "b2b_sales",
+        "domain_food",
+        "legal",
+        "ops",
+        "finance_ops",
+        "ai",
+        "data",
+        "language_pl",
+        "us_presence",
+        "fundraising"
+      ],
+      "description": "A capability id of the engine's ontology (engines/graph-engine/data/ontology.json)."
+    },
+    "IdeaRequirement": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "capability",
+        "level",
+        "critical",
+        "reason"
+      ],
+      "properties": {
+        "capability": {
+          "$ref": "#/$defs/CapabilityId"
+        },
+        "level": {
+          "enum": [
+            "working",
+            "strong",
+            "proven"
+          ]
+        },
+        "critical": {
+          "type": "boolean"
+        },
+        "reason": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 200
+        }
+      }
+    },
     "Scenario": {
       "type": "object",
       "additionalProperties": false,

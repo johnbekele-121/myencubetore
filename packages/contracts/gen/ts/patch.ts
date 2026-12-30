@@ -60,6 +60,94 @@ export type Op =
   | {
       op: "addSource";
       source: Source;
+    }
+  | {
+      op: "setFitRequirements";
+      /**
+       * @minItems 3
+       * @maxItems 12
+       */
+      requirements:
+        | [IdeaRequirement, IdeaRequirement, IdeaRequirement]
+        | [IdeaRequirement, IdeaRequirement, IdeaRequirement, IdeaRequirement]
+        | [IdeaRequirement, IdeaRequirement, IdeaRequirement, IdeaRequirement, IdeaRequirement]
+        | [
+            IdeaRequirement,
+            IdeaRequirement,
+            IdeaRequirement,
+            IdeaRequirement,
+            IdeaRequirement,
+            IdeaRequirement
+          ]
+        | [
+            IdeaRequirement,
+            IdeaRequirement,
+            IdeaRequirement,
+            IdeaRequirement,
+            IdeaRequirement,
+            IdeaRequirement,
+            IdeaRequirement
+          ]
+        | [
+            IdeaRequirement,
+            IdeaRequirement,
+            IdeaRequirement,
+            IdeaRequirement,
+            IdeaRequirement,
+            IdeaRequirement,
+            IdeaRequirement,
+            IdeaRequirement
+          ]
+        | [
+            IdeaRequirement,
+            IdeaRequirement,
+            IdeaRequirement,
+            IdeaRequirement,
+            IdeaRequirement,
+            IdeaRequirement,
+            IdeaRequirement,
+            IdeaRequirement,
+            IdeaRequirement
+          ]
+        | [
+            IdeaRequirement,
+            IdeaRequirement,
+            IdeaRequirement,
+            IdeaRequirement,
+            IdeaRequirement,
+            IdeaRequirement,
+            IdeaRequirement,
+            IdeaRequirement,
+            IdeaRequirement,
+            IdeaRequirement
+          ]
+        | [
+            IdeaRequirement,
+            IdeaRequirement,
+            IdeaRequirement,
+            IdeaRequirement,
+            IdeaRequirement,
+            IdeaRequirement,
+            IdeaRequirement,
+            IdeaRequirement,
+            IdeaRequirement,
+            IdeaRequirement,
+            IdeaRequirement
+          ]
+        | [
+            IdeaRequirement,
+            IdeaRequirement,
+            IdeaRequirement,
+            IdeaRequirement,
+            IdeaRequirement,
+            IdeaRequirement,
+            IdeaRequirement,
+            IdeaRequirement,
+            IdeaRequirement,
+            IdeaRequirement,
+            IdeaRequirement,
+            IdeaRequirement
+          ];
     };
 
 /**
@@ -171,4 +259,29 @@ export interface Source {
    * S3 key of the fetched page snapshot
    */
   cacheKey?: string;
+}
+export interface IdeaRequirement {
+  /**
+   * A capability id of the engine's ontology (engines/graph-engine/data/ontology.json).
+   */
+  capability:
+    | "product_eng"
+    | "mobile"
+    | "cloud"
+    | "security"
+    | "design"
+    | "pm"
+    | "b2b_sales"
+    | "domain_food"
+    | "legal"
+    | "ops"
+    | "finance_ops"
+    | "ai"
+    | "data"
+    | "language_pl"
+    | "us_presence"
+    | "fundraising";
+  level: "working" | "strong" | "proven";
+  critical: boolean;
+  reason: string;
 }

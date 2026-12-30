@@ -28,6 +28,42 @@
     }
   },
   "$defs": {
+    "CoverageInput": {
+      "type": "object",
+      "required": [
+        "graph",
+        "idea",
+        "scenario"
+      ],
+      "description": "Input of graph.coverage and graph.founderFit.",
+      "properties": {
+        "graph": {
+          "type": "object",
+          "description": "BuilderGraph (graph.schema.json)."
+        },
+        "idea": {
+          "type": "string"
+        },
+        "scenario": {
+          "$ref": "report.schema.json#/$defs/Scenario"
+        },
+        "financeDerived": {
+          "type": "object"
+        },
+        "useStyle": {
+          "type": "boolean"
+        },
+        "requirements": {
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 12,
+          "items": {
+            "$ref": "report.schema.json#/$defs/IdeaRequirement"
+          },
+          "description": "The idea's own list. Present: used instead of the ontology's list for `idea`, and the output carries requirementsSource \"idea\". Unique capabilities and at least one critical, else bad_requirements."
+        }
+      }
+    },
     "Requirement": {
       "type": "object",
       "additionalProperties": false,

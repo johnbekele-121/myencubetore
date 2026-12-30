@@ -7,7 +7,7 @@ import { diffReports } from "./diff.js";
 import { EngineError, type EngineClient } from "./engine.js";
 import { groundingViolations } from "./grounding.js";
 import { isInternal, LOCAL_USER_ID } from "./auth.js";
-import { founderViolations, ownershipViolations } from "./ownership.js";
+import { founderViolations, ownershipViolations, systemViolations } from "./ownership.js";
 import { buildReportPdf, ideaTitle, slugify } from "./pdf/report-pdf.js";
 import { MAX_ANSWER_ATTEMPTS, type QaRepo } from "./qa-repo.js";
 import { hasAnswerFinding, MAX_RESCORE_ATTEMPTS, isRescoreRun, rescorePlan, type RescoreService } from "./rescore.js";
@@ -306,6 +306,11 @@ export function createApp(deps: ApiDeps) {
     if (report.ideaId !== idea.id || report.version !== 1) throw new HTTPException(400, { message: "expected version 1 of this idea" });
     const stamped = report.findings.filter((f) => f.answer !== undefined).map((f) => `${f.id}: finding.answer is set by the API only`);
     if (stamped.length) throw new Rejection(422, "initial report carries finding.answer", stamped, "invalid");
+    // The whole-report route skips the intake-only rule and the engine's list rules; only a patch may set the list.
+    if (report.fitRequirements !== undefined) {
+      const why = "fitRequirements is set by the intake persona only";
+      throw new Rejection(422, why, [why], "invalid");
+    }
     const assessment = await engineOr502(() => deps.engine.assess(report));
     await appendOr409(idea, {
       report,
@@ -516,7 +521,7 @@ export function createApp(deps: ApiDeps) {
         denied = founderViolations(base.report, patch);
         break;
       case "system":
-        denied = [];
+        denied = systemViolations(patch);
         break;
       default:
         throw new Rejection(400, "unknown author.kind", ["author.kind must be persona, founder or system"]);

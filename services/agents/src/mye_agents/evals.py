@@ -238,6 +238,8 @@ def ownership_violations(
             out.append("setAssumption text: only intake")
         elif kind == "setScenario":
             out.append("setScenario: never a persona")
+        elif kind == "setFitRequirements" and who != "intake":
+            out.append("setFitRequirements: only intake")
     return out
 
 
@@ -259,6 +261,8 @@ def identity_violations(
                 texts.append(("assumption", o.get("text", "")))
             elif o["op"] == "setThesis":
                 texts.append(("thesis", o["thesis"]))
+            elif o["op"] == "setFitRequirements":
+                texts += [("requirement", r["reason"]) for r in o["requirements"]]
             elif o["op"] in ("setScore", "adjustScore"):
                 texts += [("evidence", o.get("evidence", "")), ("rationale", o.get("rationale", "")),
                           ("wouldChange", o.get("wouldChange", ""))]

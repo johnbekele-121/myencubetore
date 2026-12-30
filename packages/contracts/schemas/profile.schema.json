@@ -297,7 +297,8 @@
       "properties": {
         "rows": { "type": "array", "maxItems": 100, "items": { "$ref": "engine.schema.json#/$defs/CoverageRow" } },
         "founderFit": { "type": "number", "minimum": 0, "maximum": 10, "description": "0-10, rounded to 0.1 by the engine" },
-        "agentContext": { "$ref": "#/$defs/CoverageAgentContext" }
+        "agentContext": { "$ref": "#/$defs/CoverageAgentContext" },
+        "requirementsSource": { "const": "idea", "description": "Present only when the engine was given the idea's own requirement list" }
       }
     },
     "AgentContext": {

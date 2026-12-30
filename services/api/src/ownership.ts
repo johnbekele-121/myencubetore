@@ -1,6 +1,12 @@
 import type { Report, ReportPatch } from "@mye/contracts";
 
 const MAX_VIOLATIONS = 10;
+const FIT_INTAKE_ONLY = "setFitRequirements: only intake may set the fit requirements";
+
+/** System (pipeline) patches are trusted for everything except what belongs to one persona. */
+export function systemViolations(patch: ReportPatch): string[] {
+  return patch.ops.some((op) => op.op === "setFitRequirements") ? [FIT_INTAKE_ONLY] : [];
+}
 
 /**
  * Who may write what, for persona-authored patches. Pure; empty result = allowed.
@@ -10,6 +16,8 @@ const MAX_VIOLATIONS = 10;
  * - removeFinding: only the author's own findings
  * - setThesis / setAssumption with text: intake only
  * - setScenario: never a persona
+ * - setFitRequirements: intake only (no other author of any kind, see founderViolations and systemViolations)
+ * - addSource: any persona (grounding.ts checks the fetch evidence); any op not listed here is refused
  */
 export function ownershipViolations(report: Report, patch: ReportPatch): string[] {
   const author = patch.author.id;
@@ -47,8 +55,13 @@ export function ownershipViolations(report: Report, patch: ReportPatch): string[
       case "setScenario":
         out.push("setScenario: personas may not change the scenario");
         break;
-      default:
+      case "setFitRequirements":
+        if (author !== "intake") out.push(FIT_INTAKE_ONLY);
         break;
+      case "addSource":
+        break;
+      default:
+        out.push(`${(op as { op: string }).op}: not permitted for personas`);
     }
   }
   return out.slice(0, MAX_VIOLATIONS);

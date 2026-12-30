@@ -236,6 +236,86 @@ export interface Report {
    */
   scoringModel?: 2;
   createdAt: string;
+  /**
+   * What this idea needs from its builder. Absent = the engine's standard list applied. Present: the market adds no requirements, and funding adds its extras only for capabilities not named here (a listed fundraising keeps its level under any funding).
+   *
+   * @minItems 3
+   * @maxItems 12
+   */
+  fitRequirements?:
+    | [IdeaRequirement, IdeaRequirement, IdeaRequirement]
+    | [IdeaRequirement, IdeaRequirement, IdeaRequirement, IdeaRequirement]
+    | [IdeaRequirement, IdeaRequirement, IdeaRequirement, IdeaRequirement, IdeaRequirement]
+    | [IdeaRequirement, IdeaRequirement, IdeaRequirement, IdeaRequirement, IdeaRequirement, IdeaRequirement]
+    | [
+        IdeaRequirement,
+        IdeaRequirement,
+        IdeaRequirement,
+        IdeaRequirement,
+        IdeaRequirement,
+        IdeaRequirement,
+        IdeaRequirement
+      ]
+    | [
+        IdeaRequirement,
+        IdeaRequirement,
+        IdeaRequirement,
+        IdeaRequirement,
+        IdeaRequirement,
+        IdeaRequirement,
+        IdeaRequirement,
+        IdeaRequirement
+      ]
+    | [
+        IdeaRequirement,
+        IdeaRequirement,
+        IdeaRequirement,
+        IdeaRequirement,
+        IdeaRequirement,
+        IdeaRequirement,
+        IdeaRequirement,
+        IdeaRequirement,
+        IdeaRequirement
+      ]
+    | [
+        IdeaRequirement,
+        IdeaRequirement,
+        IdeaRequirement,
+        IdeaRequirement,
+        IdeaRequirement,
+        IdeaRequirement,
+        IdeaRequirement,
+        IdeaRequirement,
+        IdeaRequirement,
+        IdeaRequirement
+      ]
+    | [
+        IdeaRequirement,
+        IdeaRequirement,
+        IdeaRequirement,
+        IdeaRequirement,
+        IdeaRequirement,
+        IdeaRequirement,
+        IdeaRequirement,
+        IdeaRequirement,
+        IdeaRequirement,
+        IdeaRequirement,
+        IdeaRequirement
+      ]
+    | [
+        IdeaRequirement,
+        IdeaRequirement,
+        IdeaRequirement,
+        IdeaRequirement,
+        IdeaRequirement,
+        IdeaRequirement,
+        IdeaRequirement,
+        IdeaRequirement,
+        IdeaRequirement,
+        IdeaRequirement,
+        IdeaRequirement,
+        IdeaRequirement
+      ];
 }
 /**
  * This interface was referenced by `Report`'s JSON-Schema
@@ -403,6 +483,38 @@ export interface Source {
    * S3 key of the fetched page snapshot
    */
   cacheKey?: string;
+}
+/**
+ * This interface was referenced by `Report`'s JSON-Schema
+ * via the `definition` "IdeaRequirement".
+ */
+export interface IdeaRequirement {
+  /**
+   * A capability id of the engine's ontology (engines/graph-engine/data/ontology.json).
+   *
+   * This interface was referenced by `Report`'s JSON-Schema
+   * via the `definition` "CapabilityId".
+   */
+  capability:
+    | "product_eng"
+    | "mobile"
+    | "cloud"
+    | "security"
+    | "design"
+    | "pm"
+    | "b2b_sales"
+    | "domain_food"
+    | "legal"
+    | "ops"
+    | "finance_ops"
+    | "ai"
+    | "data"
+    | "language_pl"
+    | "us_presence"
+    | "fundraising";
+  level: "working" | "strong" | "proven";
+  critical: boolean;
+  reason: string;
 }
 export interface Assessment {
   model: 1 | 2;
@@ -651,6 +763,94 @@ export interface ReportPatch {
           op: "addSource";
           source: Source;
         }
+      | {
+          op: "setFitRequirements";
+          /**
+           * @minItems 3
+           * @maxItems 12
+           */
+          requirements:
+            | [IdeaRequirement, IdeaRequirement, IdeaRequirement]
+            | [IdeaRequirement, IdeaRequirement, IdeaRequirement, IdeaRequirement]
+            | [IdeaRequirement, IdeaRequirement, IdeaRequirement, IdeaRequirement, IdeaRequirement]
+            | [
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement
+              ]
+            | [
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement
+              ]
+            | [
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement
+              ]
+            | [
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement
+              ]
+            | [
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement
+              ]
+            | [
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement
+              ]
+            | [
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement
+              ];
+        }
     ),
     ...(
       | {
@@ -708,6 +908,94 @@ export interface ReportPatch {
       | {
           op: "addSource";
           source: Source;
+        }
+      | {
+          op: "setFitRequirements";
+          /**
+           * @minItems 3
+           * @maxItems 12
+           */
+          requirements:
+            | [IdeaRequirement, IdeaRequirement, IdeaRequirement]
+            | [IdeaRequirement, IdeaRequirement, IdeaRequirement, IdeaRequirement]
+            | [IdeaRequirement, IdeaRequirement, IdeaRequirement, IdeaRequirement, IdeaRequirement]
+            | [
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement
+              ]
+            | [
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement
+              ]
+            | [
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement
+              ]
+            | [
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement
+              ]
+            | [
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement
+              ]
+            | [
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement
+              ]
+            | [
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement,
+                IdeaRequirement
+              ];
         }
     )[]
   ];
