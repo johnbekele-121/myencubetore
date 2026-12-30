@@ -33,7 +33,7 @@ export class RescoreClientError extends Error {
   }
 }
 
-/** `run.error` codes of the events contract (the relay rejects any other). `busy` is not one: it exists only as a Rescore note. */
+/** `run.error` codes of the events contract (the relay rejects any other). `busy` is not one: it exists only as a Rescore failReason. */
 export type RunErrorCode = Extract<RunEvent, { type: "run.error" }>["code"];
 
 /** The Python side of the re-score (`POST /internal/answers/rescore`). Tests stub it. */
@@ -112,7 +112,7 @@ export interface RescoreDeps {
 
 type TerminalEvent = Extract<RunEvent, { type: "run.done" | "run.error" }>;
 
-type Outcome = Pick<Rescore, "status" | "note" | "fromVersion" | "toVersion" | "scoreBefore" | "scoreAfter">;
+type Outcome = Pick<Rescore, "status" | "skipReason" | "failReason" | "note" | "fromVersion" | "toVersion" | "scoreBefore" | "scoreAfter">;
 
 interface Entry {
   runId: string;
@@ -137,7 +137,7 @@ interface Entry {
   recorded?: boolean;
   /** the run's patch was weighed but the score scale (1 to 10) swallowed the whole move: no version was written */
   stayed?: { scoreBefore: number; scoreAfter: number };
-  /** the last patch of this run the API refused (shown as `rejected: ...` when the run ends without a version) */
+  /** the last patch of this run the API refused (shown as rejected, with this detail, when the run ends without a version) */
   refused?: string;
   /** a patch passed the allow-list and is being applied (the timer must not end the run now) */
   applying?: boolean;
@@ -148,9 +148,9 @@ interface Entry {
   timer: unknown;
 }
 
-export type Skip = "legacy-report" | "unassessed" | "manual-score";
+export type Skip = NonNullable<Rescore["skipReason"]>;
 
-/** What the report says about re-scoring this question: a skip note, or the dimension and the persona that owns it. */
+/** What the report says about re-scoring this question: a skip reason, or the dimension and the persona that owns it. */
 export function rescorePlan(question: Question, report: Report): { skip: Skip; dimensionKey: string } | { dimensionKey: string; persona: PersonaId } | { unresolved: true } {
   const key = resolveDimensionKey(question, report).dimensionKey;
   const dim = key === undefined ? undefined : report.dimensions.find((d) => d.key === key);
@@ -238,7 +238,7 @@ export class RescoreService {
         status: "skipped",
         dimensionKey: plan.dimensionKey,
         attempts: attemptsSoFar,
-        note: plan.skip,
+        skipReason: plan.skip,
       });
     const { dimensionKey, persona } = plan;
     // The allow-list would refuse any change from an answer that added no finding: no run, no model call.
@@ -249,7 +249,7 @@ export class RescoreService {
         status: "failed",
         dimensionKey,
         attempts: attemptsSoFar,
-        note: "busy",
+        failReason: "busy",
       });
 
     const answers = this.answersFor(ideaId, dimensionKey, question, report);
@@ -306,7 +306,7 @@ export class RescoreService {
       // Nothing is running in Python: no cancel. The run record is closed here.
       this.finish(
         entry,
-        { status: "failed", note: busy ? "busy" : "provider" },
+        { status: "failed", failReason: busy ? "busy" : "provider" },
         {
           // At the run limit no model was asked: the attempt is given back.
           ...(busy ? { attempts: attemptsSoFar } : {}),
@@ -323,7 +323,7 @@ export class RescoreService {
         status: "failed",
         dimensionKey,
         attempts,
-        note: "provider",
+        failReason: "provider",
       }
     );
   }
@@ -363,7 +363,7 @@ export class RescoreService {
     // One patch per run: a retried POST whose first reply was lost must not move the score twice. The run itself is not failed.
     if (entry.applying || entry.applied || entry.stayed) return { ok: false, reason: ONE_PATCH, unknownRun: false };
     const refuse = (reason: string): AuthorizeResult => {
-      this.fail(entry, `rejected: ${reason}`, true);
+      this.fail(entry, reason, true);
       return { ok: false, reason, unknownRun: false };
     };
     if (patch.ideaId !== entry.ideaId) return refuse(`run ${runId} belongs to another idea`);
@@ -446,9 +446,9 @@ export class RescoreService {
   private settle(e: Entry, ev: TerminalEvent) {
     const judged = judgedPatch(e);
     if (judged) this.finish(e, judged);
-    else if (e.refused) this.finish(e, { status: "failed", note: clip(`rejected: ${e.refused}`) });
+    else if (e.refused) this.finish(e, rejected(e.refused));
     else if (ev.type === "run.done") this.finish(e, { status: "unchanged" });
-    else this.finish(e, { status: "failed", note: errorNote(ev.code, ev.message) });
+    else this.finish(e, errorOutcome(ev));
   }
 
   private onTimeout(e: Entry) {
@@ -457,11 +457,12 @@ export class RescoreService {
       e.timedOut = true; // the apply decides (applyEnded)
       return;
     }
-    this.finish(e, judgedPatch(e) ?? { status: "failed", note: "timeout" }, { cancel: true });
+    this.finish(e, judgedPatch(e) ?? { status: "failed", failReason: "timeout" }, { cancel: true });
   }
 
-  private fail(e: Entry, note: string, cancel: boolean) {
-    this.finish(e, { status: "failed", note: clip(note) }, { cancel });
+  /** The allow-list refused the run's patch. */
+  private fail(e: Entry, detail: string, cancel: boolean) {
+    this.finish(e, rejected(detail), { cancel });
   }
 
   /** Records the outcome once, frees the dimension and (optionally) stops or closes the Python run. */
@@ -491,7 +492,7 @@ export class RescoreService {
       runId: e.runId,
       attempts: attempts ?? prev?.attempts ?? 1,
     };
-    for (const k of ["note", "fromVersion", "toVersion", "scoreBefore", "scoreAfter"] as const)
+    for (const k of ["failReason", "note", "fromVersion", "toVersion", "scoreBefore", "scoreAfter"] as const)
       if (outcome[k] !== undefined) Object.assign(rescore, { [k]: outcome[k] });
     const own = this.deps.qa.attempts(e.ideaId, e.questionId) === e.attempt;
     if (own) this.deps.qa.setRescore(e.ideaId, e.questionId, rescore);
@@ -515,7 +516,7 @@ export class RescoreService {
    */
   private releaseNewerAnswer(e: Entry) {
     if (e.newerAnswerFound)
-      this.store(e.ideaId, e.questionId, { status: "failed", dimensionKey: e.dimension, attempts: 0, note: "busy" });
+      this.store(e.ideaId, e.questionId, { status: "failed", dimensionKey: e.dimension, attempts: 0, failReason: "busy" });
     else this.deps.qa.clearRescore(e.ideaId, e.questionId);
   }
 
@@ -534,12 +535,16 @@ function judgedPatch(e: Entry): Outcome | undefined {
 
 const clip = (s: string) => s.slice(0, NOTE_MAX);
 
-/** The stored note for a run that ended in `run.error` (Python's code decides: its own 100 s deadline arrives before the API's 120 s timer). */
-function errorNote(code: RunErrorCode, message: string): string {
+/** A refusal by the report rules: `note` holds what was refused. */
+const rejected = (detail: string): Outcome => ({ status: "failed", failReason: "rejected", ...(detail ? { note: clip(detail) } : {}) });
+
+/** The outcome of a run that ended in `run.error` (Python's code decides: its own 100 s deadline arrives before the API's 120 s timer). */
+function errorOutcome({ code, message, reason }: Extract<TerminalEvent, { type: "run.error" }>): Outcome {
+  if (reason) return { status: "failed", failReason: reason };
   // Python ends a patch the API refused for a reason the allow-list did not record (a conflict, say) with "rejected: <reason>".
-  if (code === "validation" && message.startsWith("rejected:")) return clip(message);
+  if (code === "validation" && message.startsWith("rejected:")) return rejected(message.slice("rejected:".length).trim());
   // Python publishes a run that was cancelled (by the founder or at shutdown) as internal / "cancelled".
-  if (code === "internal" && message === "cancelled") return "cancelled";
-  // Every other code is its own note: budget, validation, internal, cancelled, provider.
-  return code;
+  if (code === "internal" && message === "cancelled") return { status: "failed", failReason: "cancelled" };
+  // Every other code is its own reason: budget, validation, internal, cancelled, provider, timeout.
+  return { status: "failed", failReason: code };
 }

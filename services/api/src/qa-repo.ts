@@ -21,7 +21,7 @@ export interface QaRepo {
   setRescore(ideaId: string, questionId: string, rescore: Rescore): boolean;
   /** Removes the stored re-score of a question (a new answer replaces the verdict it was based on). */
   clearRescore(ideaId: string, questionId: string): void;
-  /** Questions whose re-score is `running` become `failed` with note `interrupted` (no run survives a restart). Returns how many. */
+  /** Questions whose re-score is `running` become `failed` with failReason `interrupted` (no run survives a restart). Returns how many. */
   failRunningRescores(): number;
 }
 
@@ -83,7 +83,7 @@ export class InMemoryQaRepo implements QaRepo {
     for (const list of this.rows.values()) {
       for (const q of list) {
         if (q.rescore?.status === "running") {
-          q.rescore = { ...q.rescore, status: "failed", note: "interrupted" };
+          q.rescore = { ...q.rescore, status: "failed", failReason: "interrupted" };
           n++;
         }
       }
@@ -109,12 +109,29 @@ interface QuestionRow {
 
 const withRescore = (rescore: Rescore | undefined) => (rescore ? { rescore } : {});
 
+type SkipReason = NonNullable<Rescore["skipReason"]>;
+type FailReason = NonNullable<Rescore["failReason"]>;
+// What `note` held before skipReason and failReason existed. `rejected` was stored as "rejected: <detail>".
+const OLD_SKIPS: readonly string[] = ["legacy-report", "unassessed", "manual-score"] satisfies SkipReason[];
+const OLD_FAILS: readonly string[] = ["busy", "provider", "timeout", "interrupted", "cancelled", "budget", "validation", "internal"] satisfies FailReason[];
+
+/** A row stored before the typed reasons, read with them (the database is not rewritten). An unknown note stays as it is. */
+function upgradeRescore(r: Rescore): Rescore {
+  const { note, ...rest } = r;
+  if (typeof note !== "string" || r.skipReason || r.failReason) return r;
+  if (r.status === "skipped" && OLD_SKIPS.includes(note)) return { ...rest, skipReason: note as SkipReason };
+  if (r.status !== "failed") return r;
+  if (OLD_FAILS.includes(note)) return { ...rest, failReason: note as FailReason };
+  const detail = /^rejected: (.*)$/s.exec(note)?.[1];
+  return detail === undefined ? r : { ...rest, failReason: "rejected", note: detail };
+}
+
 /** A damaged `rescore_json` reads as "no re-score state": it must not break the questions route. */
 function parseRescore(raw: string | null): Rescore | undefined {
   if (!raw) return undefined;
   try {
     const v = JSON.parse(raw) as Partial<Rescore> | null;
-    return typeof v?.status === "string" && typeof v.dimensionKey === "string" ? (v as Rescore) : undefined;
+    return typeof v?.status === "string" && typeof v.dimensionKey === "string" ? upgradeRescore(v as Rescore) : undefined;
   } catch {
     return undefined;
   }
@@ -202,7 +219,7 @@ export class SqliteQaRepo implements QaRepo {
 
   failRunningRescores() {
     return this.q(
-      `UPDATE questions SET rescore_json = json_set(rescore_json, '$.status', 'failed', '$.note', 'interrupted')
+      `UPDATE questions SET rescore_json = json_set(rescore_json, '$.status', 'failed', '$.failReason', 'interrupted')
        WHERE CASE WHEN json_valid(rescore_json) THEN json_extract(rescore_json, '$.status') END = 'running'`,
     ).run().changes;
   }
