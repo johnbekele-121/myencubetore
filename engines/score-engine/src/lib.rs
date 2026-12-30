@@ -11,8 +11,8 @@ pub mod model;
 use std::collections::BTreeSet;
 
 use contracts_types::{
-    Assessment, Assumption, AuthorKind, ConfidenceLevel, Dimension, Finding, Grounding, Op, Report,
-    ReportPatch, Verdict,
+    check_fit_requirements, Assessment, Assumption, AuthorKind, ConfidenceLevel, Dimension,
+    Finding, Grounding, Op, Report, ReportPatch, Verdict,
 };
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -152,6 +152,8 @@ pub enum PatchError {
     UnknownAssumption(String),
     #[error("thesis must be at least {MIN_THESIS} characters")]
     ThesisTooShort,
+    #[error("setFitRequirements: {0}")]
+    BadRequirements(&'static str),
 }
 
 impl PatchError {
@@ -174,6 +176,7 @@ impl PatchError {
             | Self::UnknownAssumption(_)
             | Self::UnknownEvidenceId { .. } => "unknown_target",
             Self::ThesisTooShort | Self::InvalidScoreOp { .. } | Self::Model(_) => "invalid",
+            Self::BadRequirements(_) => "bad_requirements",
         }
     }
 }
@@ -526,6 +529,10 @@ pub fn apply_patch_full(
                 }
             }
             Op::SetScenario { scenario } => r.scenario = scenario.clone(),
+            Op::SetFitRequirements { requirements } => {
+                check_fit_requirements(requirements).map_err(PatchError::BadRequirements)?;
+                r.fit_requirements = Some(requirements.clone());
+            }
             Op::AddSource { source } => {
                 if r.sources.iter().any(|s| s.id == source.id) {
                     return Err(PatchError::Duplicate(format!("source:{}", source.id)));
@@ -595,6 +602,43 @@ mod tests {
         serde_json::from_value(json!({"ideaId":"shiftplate","baseVersion":1,
             "author":{"kind":"persona","id":"compliance"},"reason":"test","ops":ops}))
         .unwrap()
+    }
+
+    #[test]
+    fn set_fit_requirements_replaces_the_list_and_validates_it() {
+        let want = |c: &str, crit: bool| json!({"capability":c,"level":"strong","critical":crit,"reason":"synthetic"});
+        let set = |items: Vec<serde_json::Value>| {
+            patch(json!([{"op":"setFitRequirements","requirements":items}]))
+        };
+        let list = vec![want("legal", true), want("ops", false), want("ai", false)];
+        let before = shiftplate();
+        assert!(serde_json::to_value(&before)
+            .unwrap()
+            .get("fitRequirements")
+            .is_none());
+        let (r, d) = apply_patch(&before, &set(list.clone())).unwrap();
+        assert_eq!(
+            serde_json::to_value(&r).unwrap()["fitRequirements"],
+            json!(list)
+        );
+        assert!(d.changed_dims.is_empty());
+        assert_eq!(d.overall_before, d.overall_after);
+        let mut next = set(vec![
+            want("pm", true),
+            want("data", false),
+            want("cloud", false),
+        ]);
+        next.base_version = 2;
+        let (r2, _) = apply_patch(&r, &next).unwrap();
+        assert_eq!(r2.fit_requirements.unwrap().len(), 3);
+        for bad in [
+            vec![want("legal", true), want("ops", false)],
+            vec![want("legal", true), want("legal", false), want("ai", false)],
+            vec![want("legal", false), want("ops", false), want("ai", false)],
+        ] {
+            let e = apply_patch(&before, &set(bad)).unwrap_err();
+            assert_eq!(e.code(), "bad_requirements", "{e}");
+        }
     }
 
     #[test]

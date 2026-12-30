@@ -8,8 +8,8 @@ use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
 use contracts_types::{
-    BuilderGraph, CoverageRow, CoverageStatus, Funding, Node, NodeStatus, NodeType, PlanMode,
-    Requirement, Scenario, Tier,
+    check_fit_requirements, BuilderGraph, CoverageRow, CoverageStatus, Funding, IdeaRequirement,
+    Node, NodeStatus, NodeType, PlanMode, Requirement, RequirementLevel, Scenario, Tier,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -40,6 +40,18 @@ pub struct Ontology {
 pub enum GraphError {
     #[error("unknown idea {0}")]
     UnknownIdea(String),
+    #[error("requirements: {0}")]
+    BadRequirements(String),
+}
+
+impl GraphError {
+    /// Stable machine code for the engine envelope.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::UnknownIdea(_) => "unknown_idea",
+            Self::BadRequirements(_) => "bad_requirements",
+        }
+    }
 }
 
 /// Embedded default ontology.
@@ -73,14 +85,55 @@ pub fn requirements(
     if let Some(m) = i.by_market.get(&sc.market).or_else(|| i.by_market.get("*")) {
         r.extend(m.iter().cloned());
     }
-    let f = match sc.funding {
+    if let Some(x) = i.by_funding.get(funding_key(sc.funding)) {
+        r.extend(x.iter().cloned());
+    }
+    Ok(r)
+}
+
+fn funding_key(f: Funding) -> &'static str {
+    match f {
         Funding::Bootstrapped => "bootstrapped",
         Funding::Angel => "angel",
         Funding::Vc => "vc",
         Funding::Grant => "grant",
+    }
+}
+
+/// Requirements to judge an idea against. Without a list: [`requirements`], unchanged. With the
+/// idea's own list: that list (working/strong/proven = need 1/2/3), `idea` ignored, followed by the
+/// `_default` funding extras for capabilities it does not name.
+pub fn requirements_for(
+    o: &Ontology,
+    idea: &str,
+    sc: &Scenario,
+    list: Option<&[IdeaRequirement]>,
+) -> Result<Vec<Requirement>, GraphError> {
+    let Some(list) = list else {
+        return requirements(o, idea, sc);
     };
-    if let Some(x) = i.by_funding.get(f) {
-        r.extend(x.iter().cloned());
+    check_fit_requirements(list).map_err(|why| GraphError::BadRequirements(why.into()))?;
+    let mut r: Vec<Requirement> = list
+        .iter()
+        .map(|w| Requirement {
+            capability: w.capability.as_str().into(),
+            need: match w.level {
+                RequirementLevel::Working => 1.0,
+                RequirementLevel::Strong => 2.0,
+                RequirementLevel::Proven => 3.0,
+            },
+            critical: w.critical,
+            phase: None,
+        })
+        .collect();
+    let extras = o
+        .ideas
+        .get(DEFAULT_IDEA)
+        .and_then(|d| d.by_funding.get(funding_key(sc.funding)));
+    for x in extras.into_iter().flatten() {
+        if !r.iter().any(|have| have.capability == x.capability) {
+            r.push(x.clone());
+        }
     }
     Ok(r)
 }
@@ -280,7 +333,7 @@ pub fn agent_context(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use contracts_types::Funding;
+    use contracts_types::{Funding, IdeaRequirement};
 
     /// Synthetic "Example builder": a backend/cloud engineer with no sales, design or food-service evidence.
     fn example() -> BuilderGraph {
@@ -468,6 +521,149 @@ mod tests {
             .status = NodeStatus::Resolved;
         let fit2 = founder_fit(&coverage(o, &resolved, &reqs), &reqs, &resolved);
         assert!((fit2 - fit - 0.3).abs() < 0.11, "{fit} → {fit2}");
+    }
+
+    /// One Skill tagged `product_eng` at level 3, nothing else: no constraints, no hours edge (10 h).
+    fn one_skill() -> BuilderGraph {
+        serde_json::from_value(json!({"userId": "u_example", "version": 1, "edges": [],
+            "nodes": [tagged("x_dev", 3.0, "profile", json!(["product_eng"]))]}))
+        .unwrap()
+    }
+
+    fn want(capability: &str, level: &str, critical: bool) -> IdeaRequirement {
+        serde_json::from_value(json!({"capability": capability, "level": level,
+            "critical": critical, "reason": "synthetic reason"}))
+        .unwrap()
+    }
+
+    fn list_a() -> Vec<IdeaRequirement> {
+        vec![
+            want("product_eng", "proven", true),
+            want("design", "working", false),
+            want("cloud", "working", false),
+        ]
+    }
+
+    fn list_b() -> Vec<IdeaRequirement> {
+        vec![
+            want("b2b_sales", "proven", true),
+            want("legal", "strong", true),
+            want("product_eng", "working", false),
+        ]
+    }
+
+    fn fit(list: Option<&[IdeaRequirement]>, funding: Funding) -> f64 {
+        let (o, g) = (ontology(), one_skill());
+        let reqs = requirements_for(o, "some-idea", &sc("DE", funding), list).unwrap();
+        founder_fit(&coverage(o, &g, &reqs), &reqs, &g)
+    }
+
+    #[test]
+    fn fit_follows_the_ideas_own_list() {
+        // A: (2*3 + 0 + 0) / (2*3 + 1 + 1) = 6/8 -> 2 + 8*0.75 = 8.0
+        assert_eq!(fit(Some(&list_a()), Funding::Bootstrapped), 8.0);
+        // B: (0 + 0 + 1) / (2*3 + 2*2 + 1) = 1/11 -> 2 + 8/11 = 2.73
+        assert_eq!(fit(Some(&list_b()), Funding::Bootstrapped), 2.7);
+        // none, `_default`: 6 / (6+2+4+4+2+1+1+1+1 = 22) -> 2 + 8*6/22 = 4.18
+        assert_eq!(fit(None, Funding::Bootstrapped), 4.2);
+    }
+
+    #[test]
+    fn no_list_is_the_ontology_list() {
+        let o = ontology();
+        for idea in ["shiftplate", "some-idea"] {
+            let s = sc("US", Funding::Angel);
+            assert_eq!(
+                requirements_for(o, idea, &s, None).unwrap(),
+                requirements(o, idea, &s).unwrap()
+            );
+        }
+    }
+
+    #[test]
+    fn levels_map_to_need_and_the_idea_id_is_ignored() {
+        let o = ontology();
+        let s = sc("PL", Funding::Bootstrapped);
+        let list = vec![
+            want("ai", "working", false),
+            want("data", "strong", true),
+            want("legal", "proven", false),
+        ];
+        let got = requirements_for(o, "shiftplate", &s, Some(&list)).unwrap();
+        let got: Vec<_> = got
+            .iter()
+            .map(|r| (r.capability.as_str(), r.need, r.critical))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("ai", 1.0, false),
+                ("data", 2.0, true),
+                ("legal", 3.0, false)
+            ]
+        );
+    }
+
+    #[test]
+    fn funding_extras_are_appended_unless_listed() {
+        let o = ontology();
+        let get = |f, list: &[IdeaRequirement]| {
+            requirements_for(o, "some-idea", &sc("DE", f), Some(list)).unwrap()
+        };
+        let extra = get(Funding::Vc, &list_a());
+        assert_eq!(extra.len(), 4);
+        assert_eq!(
+            (extra[3].capability.as_str(), extra[3].need),
+            ("fundraising", 3.0)
+        );
+        assert!(!extra[3].critical);
+        assert_eq!(get(Funding::Angel, &list_a())[3].need, 2.0);
+        assert_eq!(get(Funding::Grant, &list_a()).len(), 3);
+        // A: 6 / (8 + 3) -> 2 + 8*6/11 = 6.36
+        assert_eq!(fit(Some(&list_a()), Funding::Vc), 6.4);
+        let mut own = list_a();
+        own.push(want("fundraising", "working", true));
+        let listed = get(Funding::Vc, &own);
+        assert_eq!(listed.len(), 4);
+        assert_eq!((listed[3].need, listed[3].critical), (1.0, true));
+    }
+
+    #[test]
+    fn bad_lists_are_refused() {
+        let o = ontology();
+        let check = |list: Vec<IdeaRequirement>, why: &str| {
+            assert_eq!(
+                requirements_for(o, "x", &sc("DE", Funding::Vc), Some(&list)),
+                Err(GraphError::BadRequirements(why.into()))
+            );
+        };
+        check(list_a()[..2].to_vec(), "needs 3 to 12 requirements");
+        let many = contracts_types::CapabilityId::ALL[..13]
+            .iter()
+            .map(|c| want(c.as_str(), "working", true))
+            .collect();
+        check(many, "needs 3 to 12 requirements");
+        let mut twice = list_a();
+        twice.push(twice[1].clone());
+        check(twice, "each capability may appear once");
+        let soft = list_a()
+            .into_iter()
+            .map(|r| IdeaRequirement {
+                critical: false,
+                ..r
+            })
+            .collect();
+        check(soft, "needs at least one critical requirement");
+    }
+
+    #[test]
+    fn capability_ids_equal_the_ontology_keys() {
+        let ids: std::collections::BTreeSet<&str> = contracts_types::CapabilityId::ALL
+            .iter()
+            .map(|c| c.as_str())
+            .collect();
+        let keys = ontology().capabilities.keys().map(String::as_str).collect();
+        assert_eq!(ids, keys);
     }
 
     #[test]

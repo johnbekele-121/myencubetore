@@ -5,7 +5,8 @@
 //! `engine-lambda` (services call it) and `engine-wasm` (the browser).
 
 use contracts_types::{
-    AssessInput, BuilderGraph, Dimension, EngineCall, EngineOp, Report, ReportPatch, Scenario,
+    AssessInput, BuilderGraph, Dimension, EngineCall, EngineOp, IdeaRequirement, Report,
+    ReportPatch, Scenario,
 };
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
@@ -56,6 +57,9 @@ struct GraphIn {
     finance_derived: Value,
     #[serde(default)]
     use_style: bool,
+    /// The idea's own list; absent (or null) = the ontology's list for `idea`.
+    #[serde(default)]
+    requirements: Option<Vec<IdeaRequirement>>,
 }
 
 #[derive(Deserialize)]
@@ -85,15 +89,22 @@ pub fn dispatch(call: EngineCall) -> Result<Value, EngineError> {
         }
         EngineOp::GraphCoverage | EngineOp::GraphFounderFit => {
             let i: GraphIn = parse(call.input)?;
-            let reqs = graph_engine::requirements(ont, &i.idea, &i.scenario)
-                .map_err(|e| EngineError::new("unknown_idea", e))?;
+            let own = i.requirements.as_deref();
+            let reqs = graph_engine::requirements_for(ont, &i.idea, &i.scenario, own)
+                .map_err(|e| EngineError::new(e.code(), e))?;
             let rows = graph_engine::coverage(ont, &i.graph, &reqs);
             let fit = graph_engine::founder_fit(&rows, &reqs, &i.graph);
-            if call.op == EngineOp::GraphFounderFit {
-                return Ok(json!({"founderFit": fit}));
+            let mut out = if call.op == EngineOp::GraphFounderFit {
+                json!({"founderFit": fit})
+            } else {
+                let ctx =
+                    graph_engine::agent_context(&i.graph, &rows, i.finance_derived, i.use_style);
+                json!({"rows": rows, "founderFit": fit, "agentContext": ctx})
+            };
+            if own.is_some() {
+                out["requirementsSource"] = json!("idea");
             }
-            let ctx = graph_engine::agent_context(&i.graph, &rows, i.finance_derived, i.use_style);
-            Ok(json!({"rows": rows, "founderFit": fit, "agentContext": ctx}))
+            Ok(out)
         }
         EngineOp::GraphCapabilities => Ok(json!({"capabilities": graph_engine::capabilities(ont)})),
         EngineOp::FinancePlan => {
@@ -199,6 +210,53 @@ mod tests {
         );
         assert_eq!(r["ok"], true, "{r}");
         assert!(r["output"]["rows"].as_array().unwrap().len() >= 9);
+    }
+
+    #[test]
+    fn coverage_takes_the_ideas_own_requirements() {
+        let graph = json!({"userId":"u","version":1,"edges":[],"nodes":[{"id":"x_dev","type":"Skill",
+            "label":"Synthetic skill","level":3,"tier":"profile","conf":"high","status":"confirmed","src":"t",
+            "props":{"capabilities":["product_eng"]}}]});
+        let want = |c: &str, l: &str, crit: bool| json!({"capability":c,"level":l,"critical":crit,"reason":"synthetic"});
+        let list = json!([
+            want("product_eng", "proven", true),
+            want("design", "working", false),
+            want("cloud", "working", false)
+        ]);
+        let base = json!({"graph":graph,"idea":"some-idea","scenario":{"market":"DE","funding":"bootstrapped"}});
+        let mut with = base.clone();
+        with["requirements"] = list.clone();
+
+        for op in ["graph.coverage", "graph.founderFit"] {
+            let plain = dispatch_value(json!({"op":op,"input":base}));
+            assert_eq!(plain["output"]["founderFit"], 4.2, "{plain}");
+            assert!(plain["output"].get("requirementsSource").is_none());
+            // an explicit null is the same as absent, byte for byte
+            let mut nulled = base.clone();
+            nulled["requirements"] = Value::Null;
+            assert_eq!(
+                dispatch_value(json!({"op":op,"input":nulled})).to_string(),
+                plain.to_string()
+            );
+            let own = dispatch_value(json!({"op":op,"input":with}));
+            assert_eq!(own["output"]["founderFit"], 8.0, "{own}");
+            assert_eq!(own["output"]["requirementsSource"], "idea");
+        }
+        let rows = dispatch_value(json!({"op":"graph.coverage","input":with}));
+        assert_eq!(rows["output"]["rows"].as_array().unwrap().len(), 3);
+
+        with["requirements"] = json!([want("legal", "strong", true)]);
+        let r = dispatch_value(json!({"op":"graph.coverage","input":with}));
+        assert_eq!(r["error"]["code"], "bad_requirements", "{r}");
+        let mut unknown = list;
+        unknown[0]["capability"] = json!("telepathy");
+        with["requirements"] = unknown;
+        let r = dispatch_value(json!({"op":"graph.coverage","input":with}));
+        assert_eq!(r["error"]["code"], "bad_input", "{r}");
+        assert!(r["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("telepathy"));
     }
 
     #[test]
