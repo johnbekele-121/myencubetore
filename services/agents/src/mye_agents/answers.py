@@ -17,7 +17,7 @@ import re
 from typing import Annotated, Any
 
 from mye_kit.contracts import Model as KitModel
-from mye_kit.contracts import PatchAuthor, Report, ReportPatch
+from mye_kit.contracts import PatchAuthor, Report, ReportPatch, Rescore
 from pydantic import Field
 
 from .llm.types import ChatRequest, Message, ToolSpec
@@ -52,6 +52,8 @@ class QuestionIn(KitModel):
     status: str
     created_at: str
     answer: dict[str, Any] | None = None
+    # Sent by the API with the stored question; the evaluator ignores it and it never reaches the model.
+    rescore: Rescore | None = None
 
 
 class EvaluateAnswerRequest(KitModel):

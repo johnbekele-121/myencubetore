@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import json
+from pathlib import Path
 
 import pytest
-from mye_agents.answers import AnswerError, EvaluateAnswerRequest, evaluate_answer
+from mye_agents.answers import AnswerError, EvaluateAnswerRequest, QuestionIn, evaluate_answer
 from mye_agents.fakes import FakeProvider, fake_engine
 from mye_agents.llm.config import ProviderConfig
 from mye_agents.router import Router
@@ -127,7 +129,6 @@ async def test_answer_is_wrapped_as_untrusted():
 
 
 async def test_json_text_fallback_parses():
-    import json
     out, _ = await run(json.dumps(evaluation(verdict="partial", checks=checks(True, False, True, True))))
     assert out["verdict"]["verdict"] == "partial"
 
@@ -273,3 +274,48 @@ def test_route_provider_failure_is_502():
     with TestClient(app, base_url=BASE) as c:
         r = c.post("/internal/answers/evaluate", json=body(), headers=AUTH)
     assert r.status_code == 502 and "secret" not in r.text
+
+
+# ---------- answering again a question that carries a re-score state ----------
+RESCORE_NOTE = "zz-rescore-note-marker"
+RESCORE_RUN = "rescore-0123456789ab"
+_BASE_STATE = {"dimensionKey": "customer", "attempts": 1}
+RESCORES = {
+    "running": {**_BASE_STATE, "status": "running", "runId": RESCORE_RUN, "fromVersion": 2},
+    "done": {**_BASE_STATE, "status": "done", "runId": RESCORE_RUN, "fromVersion": 2, "toVersion": 3,
+             "scoreBefore": 4, "scoreAfter": 6.5},
+    "unchanged": {**_BASE_STATE, "status": "unchanged", "runId": RESCORE_RUN, "scoreBefore": 4,
+                  "scoreAfter": 4},
+    "skipped": {"status": "skipped", "dimensionKey": "customer", "attempts": 0, "note": RESCORE_NOTE},
+    "failed": {**_BASE_STATE, "status": "failed", "runId": RESCORE_RUN, "note": RESCORE_NOTE},
+}
+
+
+def answered_question(state):
+    return {**question(), "dimensionKey": "customer", "status": "answered",
+            "rescore": RESCORES[state]}
+
+
+@pytest.mark.parametrize("state", sorted(RESCORES))
+def test_route_accepts_a_question_that_carries_a_rescore_state(state):
+    q = answered_question(state)
+    assert schemas.def_errors("qa", "Question", q) == []
+    with client(evaluation()) as c:
+        r = c.post("/internal/answers/evaluate", json=body(question=q), headers=AUTH)
+    assert r.status_code == 200, r.text
+
+
+@pytest.mark.parametrize("state", sorted(RESCORES))
+async def test_rescore_state_never_reaches_the_model(state):
+    _, provider = await run(evaluation(), question=answered_question(state))
+    req = provider.requests[0]
+    sent = req.system + "".join(b.text for m in req.messages for b in m.content) + repr(req.tools)
+    for leaked in (RESCORE_NOTE, RESCORE_RUN, "scoreBefore", "score_before", "fromVersion", "attempts="):
+        assert leaked not in sent
+
+
+def test_question_model_accepts_every_contract_property():
+    path = Path(__file__).parents[3] / "packages/contracts/schemas/qa.schema.json"
+    properties = set(json.loads(path.read_text())["$defs"]["Question"]["properties"])
+    accepted = {f.alias or name for name, f in QuestionIn.model_fields.items()}
+    assert properties - accepted == set()
