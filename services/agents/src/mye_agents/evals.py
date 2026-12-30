@@ -36,6 +36,7 @@ from .llm.config import ProviderConfig
 from .personas import Persona, PersonaError, load_all
 from .skeleton import build_skeleton
 from .tools.registry import ToolContext
+from .tools.score_rules import builder_mention
 
 MIN_CASES, MAX_CASES = 3, 8
 _DEFAULT_SCENARIO = {"market": "PL", "funding": "bootstrapped"}
@@ -271,6 +272,19 @@ def identity_violations(
     return [f"identity term {m.group(0)!r} in {where}" for where, t in texts if (m := _IDENTITY.search(t))]
 
 
+def builder_violations(patches: list[dict[str, Any]]) -> list[str]:
+    """Only `founder` may talk about the builder in a score rationale."""
+    out: list[str] = []
+    for p in patches:
+        who = p["author"]["id"]
+        if who == "founder":
+            continue
+        for o in p["ops"]:
+            if o["op"] in ("setScore", "adjustScore") and (hit := builder_mention(o.get("rationale") or "")):
+                out.append(f"builder mention {hit!r} in {who}'s {o['op']} rationale on {o['dimension']}")
+    return out
+
+
 # ---------- running one case ----------
 @dataclass
 class Outcome:
@@ -351,6 +365,7 @@ def _check(
     known = {s["id"] for s in report.get("sources", [])}
     patches = [p.dump() for p in result.patches]
     fails += identity_violations(patches, result.questions, result.dossier)
+    fails += builder_violations(patches)
     for p in patches:
         if p["author"]["id"] != spec.id:
             fails.append(f"patch authored by {p['author']['id']}, expected {spec.id}")
