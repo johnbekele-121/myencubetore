@@ -11,6 +11,7 @@ All notable changes to this project are documented here. Format: [Keep a Changel
 ### Fixed
 
 - A score adjustment now adds to a dimension's evidence instead of replacing it.
+- Answering a question again after its score re-check no longer fails. (#64)
 
 ## [0.1.0] - 2026-12-23
 

@@ -15,6 +15,7 @@ Delivery: one PR per work package, squash-merged when every CI check is green. E
 | WP2 part 2 | Re-score on answer: agents, bounded turn, RescoreGuard | #60 | Merged 2026-12-30       |
 | WP2 part 2 | Re-score on answer: web                                | #61 | Merged 2026-12-30       |
 | WP2 part 2 | Re-score on answer: API and end-to-end specs           | #62 | Merged 2026-12-30       |
+| WP2 part 2 | Fix: answering a question again after a re-check       | #64 | Merged 2026-12-30       |
 | WP4        | Founder fit per idea                                   | —   | Not started             |
 | WP5        | Evidence depth and repeatability                       | —   | Not started             |
 | WP6        | Investment memo                                        | —   | Not started             |
@@ -36,6 +37,7 @@ Four PRs, each squash-merged on 2026-12-30 after all 11 CI jobs were green:
 - #60 agents: bounded re-score turn, internal route, `RescoreGuard`. Replaces #59, which was closed unmerged after the secret scan flagged a made-up test sentence.
 - #61 web: status line, desk rows, cross-screen follow, workspace fixes.
 - #62 API: start and retry routes, allow-list, migration 9 (nullable `questions.rescore_json`), end-to-end specs.
+- #64 fix: answering a question again after its re-check had run failed, because the agents-side question model rejected the new `rescore` field (422 from the agents service, shown to the founder as "The evaluator is unavailable"). Found by reading the code after #62 merged, reproduced on `main`, fixed, and covered by a test that fails if a question property is added to the contract without the Python side.
 
 ## Gate on the integrated branch
 
@@ -74,6 +76,14 @@ Run with a scripted (mock) model on isolated data. The API, database, engine, we
 - A score set by hand stayed unchanged, with the note "You set this score yourself, so it was left as it is."
 - The status survived a reload.
 
+A second check covered the answer-again path, using a scripted model with an added "partial" reply (the repo's scripted model has none). With the fix:
+
+- A partial answer moved Customer pull from 7 to 8.
+- Answering the same question again was accepted and moved it from 8 to 9.
+- Versions 13 and 15 were authored by Customer Voice.
+
+Without the fix (`main` at bcf5216): the second answer returned 502 and the score stayed at 8.
+
 Not exercised in the app: the unchanged, failed and Retry paths. These are covered by tests only.
 
 ## Not done yet
@@ -104,6 +114,8 @@ Not exercised in the app: the unchanged, failed and Retry paths. These are cover
 - Each running re-check can hold two event streams.
 - ADR-0002 line 77 does not yet say that accepted answers are kept first at the evidence limit.
 - Finding ids and evidence ids share no id pattern.
+- The repo's scripted model cannot return a partial verdict, so no end-to-end test covers the answer-again path.
+- One question can move a score more than once (a partial answer, then an accepted one); there is no total cap by decision.
 
 ## Seen in the running app, not yet triaged
 
@@ -112,3 +124,4 @@ Not exercised in the app: the unchanged, failed and Retry paths. These are cover
 - A hand-set score still shows High confidence and cited sources.
 - Q&A shows the raw dimension key "customer".
 - A 409 console error on intake for each new idea.
+- After answering again, the same card shows "Report updated to v14" and "See what changed in v15".
