@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import type { Question } from "@mye/contracts";
+import type { Question, RescoreRefusalCode } from "@mye/contracts";
 import { Button, StatusDot } from "@mye/ui";
 import { ApiError, api, type Rescore, type StoredVersion } from "../../api/client";
 import { useAnchor } from "../../anchors";
@@ -9,7 +9,7 @@ import { trackRun } from "../../state/runWatcher";
 import { useRescoreFollow } from "../../state/useRescoreFollow";
 import { invalidate, setQueryData, useQuery } from "../../state/useQuery";
 import { slug } from "../report/parts";
-import { MAX_RESCORE_ATTEMPTS, attemptsLeft, failedText, humanizeKey, movedText, runningText, skippedText, unchangedText } from "./rescore";
+import { MAX_RESCORE_ATTEMPTS, attemptsLeft, canEverRetry, failureMessage, humanizeKey, movedText, runningText, skipMessage, unchangedText } from "./rescore";
 
 /** Label of a dimension from the latest report, else the key in words. */
 export function useDimensionLabel(ideaId: string, key: string | undefined, enabled = true): { label: string; slug: string } {
@@ -19,7 +19,7 @@ export function useDimensionLabel(ideaId: string, key: string | undefined, enabl
 }
 
 /** The 409 `code`s of the retry route; an unknown code gets the general 409 text. */
-const REFUSED: Record<string, string> = {
+const REFUSED: Record<RescoreRefusalCode, string> = {
   answering: "This question is being answered again right now. Wait for that answer to be evaluated before you retry.",
   running: "A re-check of this answer is already running. Wait for it to finish.",
   attempts: "All the retries for this answer are used up.",
@@ -34,7 +34,7 @@ export function retryErrorText(e: unknown): string {
   if (e instanceof ApiError) {
     if (e.status === 422) return "This report is from before the current scoring, so the score cannot be re-checked. Re-run due diligence first.";
     const code = (e.body as { code?: unknown } | undefined)?.code;
-    if (e.status === 409 && typeof code === "string" && Object.hasOwn(REFUSED, code)) return REFUSED[code]!;
+    if (e.status === 409 && typeof code === "string" && Object.hasOwn(REFUSED, code)) return REFUSED[code as RescoreRefusalCode];
     if (e.status === 409) return "A re-check cannot start now: one is already running, the retries are used up, or the answer was not accepted. Reload to see the current state.";
     return `The retry could not start: ${e.error}.`;
   }
@@ -124,13 +124,13 @@ export function RescoreStatus({ ideaId, question }: { ideaId: string; question: 
       tone = "warn";
       body = (
         <>
-          {failedText(r.note, attemptsLeft(r) > 0)}{" "}
-          {attemptsLeft(r) === 0 ? `All ${MAX_RESCORE_ATTEMPTS} attempts are used, so there is no retry.` : r.attempts > 0 ? `Attempt ${r.attempts} of ${MAX_RESCORE_ATTEMPTS}.` : null}
+          {failureMessage(r, attemptsLeft(r) > 0)}{" "}
+          {!canEverRetry(r) ? null : attemptsLeft(r) === 0 ? `All ${MAX_RESCORE_ATTEMPTS} attempts are used, so there is no retry.` : r.attempts > 0 ? `Attempt ${r.attempts} of ${MAX_RESCORE_ATTEMPTS}.` : null}
         </>
       );
       break;
     case "skipped":
-      body = skippedText(r.note);
+      body = skipMessage(r);
       break;
   }
   return (
@@ -142,7 +142,7 @@ export function RescoreStatus({ ideaId, question }: { ideaId: string; question: 
           </StatusDot>
         ) : null}
       </div>
-      {r?.status === "failed" && attemptsLeft(r) > 0 ? <RetryButton ideaId={ideaId} question={question} /> : null}
+      {r?.status === "failed" && canEverRetry(r) && attemptsLeft(r) > 0 ? <RetryButton ideaId={ideaId} question={question} /> : null}
     </div>
   );
 }

@@ -14,8 +14,8 @@ import { json, mockFetch } from "../../test/mockFetch";
 import { FIXTURE_IDEA_ID, makePersonaCards } from "../../test/fixtures";
 import { SCENARIOS, storedFor } from "../../test/scoring";
 import { anchorWrites, ANCHOR_REGISTRY } from "../../anchors";
-import { ANCHOR_RE } from "@mye/contracts";
-import { MAX_RESCORE_ATTEMPTS, failedText, skippedText, unchangedText } from "./rescore";
+import { ANCHOR_RE, schemas } from "@mye/contracts";
+import { MAX_RESCORE_ATTEMPTS, failedText, resultText, skippedText, unchangedText } from "./rescore";
 import { ApiError } from "../../api/client";
 import { retryErrorText } from "./RescoreStatus";
 import { useQuery } from "../../state/useQuery";
@@ -184,22 +184,58 @@ describe("re-score status line", () => {
     expect(unchangedText(LABEL, rs({ status: "unchanged" }))).toContain("added evidence but");
   });
 
+  it.each([
+    ["legacy-report", /This report is from before the current scoring/],
+    ["unassessed", /This dimension is not assessed yet/],
+    ["manual-score", /You set this score yourself/],
+  ] as const)("skipReason %s reads as before", async (skipReason, re) => {
+    setup({ [`GET ${base}/questions`]: list([makeQ(rs({ status: "skipped", skipReason }))]) });
+    expect(await status()).toHaveTextContent(re);
+  });
+
+  it.each([
+    ["busy", /another re-check/],
+    ["timeout", /took too long/],
+    ["provider", /model provider failed/],
+    ["interrupted", /interrupted/],
+  ] as const)("failReason %s reads as before and keeps Retry", async (failReason, re) => {
+    setup({ [`GET ${base}/questions`]: list([makeQ(rs({ status: "failed", failReason }))]) });
+    expect(await status()).toHaveTextContent(re);
+    expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+  });
+
+  it("failReason rejected shows the detail held in note, even when it reads like a reason", async () => {
+    setup({ [`GET ${base}/questions`]: list([makeQ(rs({ status: "failed", failReason: "rejected", note: "busy." }))]) });
+    expect(await status()).toHaveTextContent("The re-check proposed a change that the report rules rejected: busy. Attempt 1 of 3.");
+  });
+
+  it.each([1, MAX_RESCORE_ATTEMPTS])("no_finding (attempt %s): says why, with no Retry and nothing about attempts", async (attempts) => {
+    setup({ [`GET ${base}/questions`]: list([makeQ(rs({ status: "failed", failReason: "no_finding", attempts }))]) });
+    const el = await status();
+    expect(el.textContent).toBe("The score could not be re-checked: the answer added no finding to the report, so there was nothing new to weigh. ");
+    expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+  });
+
+  it("a compact row reads the typed reason", () => {
+    expect(resultText(rs({ status: "failed", failReason: "timeout" }))).toBe(failedText("timeout"));
+    expect(resultText(rs({ status: "skipped", skipReason: "manual-score" }))).toBe(skippedText("manual-score"));
+  });
+
   it("unknown failure note still reads sensibly", () => {
     expect(failedText("something-new")).toBe("The score could not be re-checked.");
     expect(failedText(undefined)).toBe("The score could not be re-checked.");
   });
 });
 
-// `Rescore.note` and the 409 `code` are free strings in qa.schema.json, so these lists are kept by hand.
-// Source: services/api/src/rescore.ts (Skip, start, finish, errorNote), services/api/src/qa-repo.ts (failRunningRescores).
-const SKIP_NOTES = ["legacy-report", "unassessed", "manual-score"];
-const FAIL_NOTES = ["busy", "timeout", "provider", "interrupted", "rejected: score outside the allowed range", "budget", "validation", "internal", "cancelled"];
-// Source: services/api/src/app.ts, POST /ideas/:id/questions/:qid/rescore.
-const CONFLICT_CODES = ["answering", "running", "attempts", "not_failed", "not_accepted", "no_dimension", "unassessed", "no_finding"];
+// The lists come from the contract, so a new value without a text fails here as well as in typecheck.
+const { Rescore: RESCORE, RescoreRefusalCode: REFUSAL } = schemas.qa.$defs;
+const SKIP_REASONS = RESCORE.properties.skipReason.enum;
+const FAIL_REASONS = RESCORE.properties.failReason.enum;
+const CONFLICT_CODES = REFUSAL.enum;
 
 describe("every reason the API can give", () => {
-  it("each skip and failure note has its own text", () => {
-    const texts = [...SKIP_NOTES.map((n) => skippedText(n)), ...FAIL_NOTES.map((n) => failedText(n))];
+  it("each skip and failure reason has its own text", () => {
+    const texts = [...SKIP_REASONS.map((n) => skippedText(n)), ...FAIL_REASONS.map((n) => failedText(n))];
     for (const t of texts) {
       expect(t.trim()).not.toBe("");
       expect([skippedText(undefined), failedText(undefined)]).not.toContain(t);
