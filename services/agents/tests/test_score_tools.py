@@ -4,6 +4,7 @@ the rationale guard, ask_founder dimensionKey, the fake engine's assess, and a f
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import pytest
 from mye_agents import personas
@@ -11,6 +12,7 @@ from mye_agents.fakes import FakeFetcher, FakeGraph, FakeReports, FakeSearch, fa
 from mye_agents.pipeline import format_assessment, main
 from mye_agents.skeleton import build_skeleton
 from mye_agents.tools import score_rules
+from mye_agents.tools.builtin import dimension_keys
 from mye_agents.tools.patch_schema import OPS_ITEM_SCHEMA
 from mye_agents.tools.registry import ToolContext, ToolError, run_tool
 from mye_kit import rubrics
@@ -346,6 +348,28 @@ async def test_single_owner_gets_its_dimension_key_by_default():
         await run_tool("ask_founder", ctx, question(dimensionKey="market"), ["ask_founder"])
 
 
+@pytest.mark.parametrize("pid", [i for i, p in personas.load_all().items() if p.spec.owns])
+async def test_a_persona_that_owns_dimensions_may_name_only_its_own(pid):
+    owns = personas.get(pid).spec.owns
+    for key in dimension_keys():
+        ctx = make_ctx(pid)
+        if key in owns:
+            await run_tool("ask_founder", ctx, question(dimensionKey=key), ["ask_founder"])
+            assert ctx.questions[0]["dimensionKey"] == key
+        else:
+            with pytest.raises(ToolError, match=f"'{key}' is not a dimension you own; it must be one of"):
+                await run_tool("ask_founder", ctx, question(dimensionKey=key), ["ask_founder"])
+            assert ctx.questions == []
+
+
+async def test_a_persona_that_owns_no_dimension_may_name_any_of_the_nine():
+    assert len(dimension_keys()) == 9
+    for key in dimension_keys():
+        ctx = make_ctx("redteam")
+        await run_tool("ask_founder", ctx, question(dimensionKey=key), ["ask_founder"])
+        assert ctx.questions[0]["dimensionKey"] == key
+
+
 async def test_two_dimension_owner_must_name_one_of_its_own():
     ctx = make_ctx("customer")
     with pytest.raises(ToolError, match=r"required; you own \['problem', 'customer'\]"):
@@ -358,12 +382,29 @@ async def test_two_dimension_owner_must_name_one_of_its_own():
     assert [q["dimensionKey"] for q in ctx.questions] == ["problem"]
 
 
-async def test_persona_without_a_dimension_cannot_name_one():
+async def test_a_dimension_key_that_is_not_one_of_the_nine_is_refused():
+    ctx = make_ctx("redteam")
+    with pytest.raises(ToolError, match=r"'vibes' is not a dimension key; use one of \['market'"):
+        await run_tool("ask_founder", ctx, question(dimensionKey="vibes"), ["ask_founder"])
+
+
+async def test_persona_without_a_dimension_may_leave_it_out():
     ctx = make_ctx("redteam")
     await run_tool("ask_founder", ctx, question(), ["ask_founder"])
     assert "dimensionKey" not in ctx.questions[0]
-    with pytest.raises(ToolError, match="you own none"):
-        await run_tool("ask_founder", ctx, question(dimensionKey="market"), ["ask_founder"])
+
+
+def test_ask_founder_wording_states_who_may_name_which_dimension():
+    from mye_agents.tools.registry import REGISTRY
+
+    desc = REGISTRY["ask_founder"].description
+    assert "would inform" in desc and "leave it out if you own none" not in desc
+    assert "If you own dimensions, it must be one of yours" in desc
+    assert "If you own none, it may be any of the nine" in desc
+    shared = (Path(__file__).resolve().parents[1] / "personas" / "_shared.md").read_text()
+    assert "If you own dimensions, `dimensionKey` must be one of yours" in shared
+    assert "If you own none, name any of the nine" in shared
+    assert "even when another persona owns it" not in shared
 
 
 # ---------- fake engine, fake run, CLI ----------

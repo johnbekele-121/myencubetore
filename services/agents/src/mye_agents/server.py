@@ -29,6 +29,8 @@ from mye_kit.contracts import (
     Limits,
     ProviderWrite,
     RejectedPatch,
+    RescoreAccepted,
+    RescoreRequest,
     RunError,
     RunStartRequest,
     RunStartResponse,
@@ -522,6 +524,35 @@ async def _execute(state: _State, rec: RunRecord, req: RunRequest, concurrency: 
         _finish(rec, "error", RunError(code=code, message=redact(result.error or "run failed")[:500]))  # type: ignore[arg-type]
 
 
+async def _execute_rescore(state: _State, rec: RunRecord, req: Any) -> None:
+    from .rescore import run_rescore
+
+    rec.state = "running"
+    try:
+        result = await run_rescore(
+            req, router=state.get_router(), publisher=state.publisher, sink=state.sink_factory(),
+            tools=ToolDeps(engine=state.get_engine(), search=None, fetcher=None, graph=state.graph_reader()),
+            user_id=state.settings.user_id, usage_store=state.get_usage_store())
+    except asyncio.CancelledError:
+        _finish(rec, "error", RunError(code="internal", message="cancelled"))
+        _publish_error_once(state, rec, "internal", "cancelled")
+        raise
+    except Exception as e:  # setup failures before the run could publish anything
+        _finish(rec, "error", RunError(code="internal", message=type(e).__name__))
+        _publish_error_once(state, rec, "internal", type(e).__name__)
+        return
+    rec.version = result.version
+    rec.tokens_in, rec.tokens_out = result.usage.input_tokens, result.usage.output_tokens
+    rec.cost_usd, rec.cost_known = result.cost_usd, result.cost_known
+    if result.ok:
+        _finish(rec, "done")
+    else:
+        known = ("budget", "provider", "timeout", "validation")
+        code = result.error_code if result.error_code in known else "internal"
+        message = redact(result.error or "run failed")[:500]
+        _finish(rec, "error", RunError(code=code, message=message))  # type: ignore[arg-type]
+
+
 def _settle_cancelled(state: _State, rec: RunRecord) -> None:
     """A task cancelled before it started never runs _execute: close the record and tell subscribers."""
     if rec.active:
@@ -677,6 +708,34 @@ def create_app(
             log.warning("answer evaluation failed: %s", type(e).__name__)
             return _json(502, {"error": "evaluation failed"})
         return _json(200, out)
+
+    async def rescore_route(request: Request) -> Response:
+        from .rescore import RescoreError, validate_request
+
+        raw = await _read_body(request)
+        if raw is None:
+            return _json(413, {"error": "body too large"})
+        try:
+            body = RescoreRequest.model_validate_json(raw)
+        except ValidationError as e:
+            if any(err["type"] == "json_invalid" for err in e.errors(include_input=False)):
+                return _json(400, {"error": "invalid json"})
+            return _validation_error(e)
+        try:
+            validate_request(body)
+        except RescoreError as e:
+            return _json(422, {"error": "invalid request", "messages": [str(e)]})
+        if state.settings_service is not None or not settings.fake_llm:
+            await state.ensure_settings()
+        max_runs, _concurrency = state.run_limits()
+        if state.active_count() >= max_runs:
+            return _json(429, {"error": "busy"})
+        if body.run_id in state.runs:
+            return _json(409, {"error": "run id already used"})
+        rec = RunRecord(run_id=body.run_id, idea_id=body.idea_id, started_at=_now())
+        state.track(rec)
+        rec.task = asyncio.create_task(_execute_rescore(state, rec, body), name=body.run_id)
+        return _json(202, RescoreAccepted(run_id=body.run_id).dump())
 
     async def stage_prototype_route(request: Request) -> Response:
         from .stages import handle_stage_request
@@ -865,6 +924,7 @@ def create_app(
         Route("/v1/runs/{run_id}/cancel", cancel_run, methods=["POST"]),
         Route("/v1/personas", list_personas, methods=["GET"]),
         Route("/internal/answers/evaluate", evaluate_answer_route, methods=["POST"]),
+        Route("/internal/answers/rescore", rescore_route, methods=["POST"]),
         Route("/internal/stages/prototype", stage_prototype_route, methods=["POST"]),
         Route("/internal/stages/plan", stage_plan_route, methods=["POST"]),
         Route("/internal/ideas/digest", idea_digest_route, methods=["POST"]),

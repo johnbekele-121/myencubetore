@@ -209,6 +209,10 @@ ANCHOR_SHAPES: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
         ("assumption:<id>", rf"assumption:{_SEG}"),
         ("qa:<id> | qa-input:<id> | qa-submit:<id>", rf"(qa|qa-input|qa-submit):{_SEG}"),
         (
+            "btn:retry-rescore:<questionId>  (write: retries a failed score update)",
+            rf"btn:retry-rescore:{_SEG}",
+        ),
+        (
             "btn:import-profile | btn:merge-facts | btn:merge-submit | "
             "btn:confirm-fact:<id> | btn:remove-fact:<id>",
             rf"btn:(import-profile|merge-facts|merge-submit|(confirm-fact|remove-fact):{_SEG})",

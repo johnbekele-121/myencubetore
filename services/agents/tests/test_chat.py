@@ -408,6 +408,10 @@ def test_plan_actions_caps_the_number_of_steps():
         ("btn:answer-question:q_0a1b2c3d", True, True),
         ("btn:dismiss-question:q_0a1b2c3d", True, True),
         ("btn:answer-question:x", False, True),
+        ("btn:retry-rescore:q1", True, True),  # same id pattern as qa:<id>; a write, so it needs confirmation
+        ("btn:retry-rescore:q_0a1b2c3d", True, True),
+        ("btn:retry-rescore", False, True),
+        ("btn:retry-rescore:q1:z", False, True),
         ("tab:profile-questions", True, False),
     ],
 )
@@ -625,3 +629,9 @@ async def test_shutdown_cancels_running_turns_and_closes_their_stream():
     await svc.aclose()
     assert types(bus)[-1] == "run.error" and bus.events[-1]["code"] == "cancelled"
     assert not svc.tasks and not svc.sessions
+
+
+def test_retry_rescore_step_is_kept_and_forced_to_confirm():
+    step = {"kind": "click", "anchor": "btn:retry-rescore:q1", "label": "Retry", "requiresConfirm": False}
+    steps = plan_actions([step])
+    assert [(a["anchor"], a["requiresConfirm"]) for a in steps] == [("btn:retry-rescore:q1", True)]
