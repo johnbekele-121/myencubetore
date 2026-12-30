@@ -21,7 +21,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
-from mye_kit.contracts import RescoreAnswer, RescoreRequest
+from mye_kit.contracts import RescoreAnswer, RescoreRequest, RunErrorReason
 from mye_kit.redact import redact
 
 from .agent import AgentInputs, AgentLoop
@@ -62,8 +62,8 @@ UNCHANGED = "Unchanged:"
 # errorNote).
 NO_VALID_CHANGE = "rejected: the reviewer could not file a valid score change"
 NO_DECISION = "the reviewer ended without a decision"
-# The answers sent brought no finding the report records: no move could cite one, so no model is asked. Not
-# "rejected: ...", so the API stores the plain note `validation` (as for a legacy or manual score).
+# The answers sent brought no finding the report records: no move could cite one, so no model is asked. The
+# run.error names the reason `no_finding`, which the API stores instead of the code `validation`.
 NO_ANSWER_FINDING = "the answers added no finding to the report: nothing new to weigh"
 
 INSTRUCTION = f"""\
@@ -104,13 +104,15 @@ class RescoreResult:
     cost_known: bool = True
     error: str | None = None
     error_code: str | None = None  # budget | provider | timeout | validation | internal | cancelled
+    error_reason: RunErrorReason | None = None
 
 
 class _Fail(Exception):
-    def __init__(self, code: str, message: str) -> None:
+    def __init__(self, code: str, message: str, reason: RunErrorReason | None = None) -> None:
         super().__init__(message)
         self.code = code
         self.message = message
+        self.reason = reason
 
 
 def rescore_persona(req: RescoreRequest) -> Persona:
@@ -291,6 +293,7 @@ async def run_rescore(
             )
         except _Fail as f:
             result.error_code, result.error = f.code, redact(f.message)
+            result.error_reason = f.reason
         except BudgetExceeded as e:
             result.error_code, result.error = "budget", str(e)[:200]
         except NoProviderAvailable:
@@ -309,8 +312,13 @@ async def run_rescore(
                 failed=[],
             )
         else:
+            reason = {"reason": result.error_reason} if result.error_reason else {}
             publisher.publish(
-                run_id, "run.error", code=result.error_code, message=redact(result.error or "")[:500]
+                run_id,
+                "run.error",
+                code=result.error_code,
+                message=redact(result.error or "")[:500],
+                **reason,
             )
         return result
     except BaseException as e:
@@ -364,7 +372,7 @@ async def _turn(
         raise _Fail("validation", "manual score: not re-scored")
     context, added = build_context(report, req)
     if not added:
-        raise _Fail("validation", NO_ANSWER_FINDING)
+        raise _Fail("validation", NO_ANSWER_FINDING, "no_finding")
     base = int(report["version"])
     ctx = ToolContext(
         run_id=req.run_id,

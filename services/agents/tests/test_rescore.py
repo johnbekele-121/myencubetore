@@ -332,9 +332,15 @@ async def test_answers_that_added_no_usable_finding_fail_before_any_model_call()
         assert not res.ok and res.outcome == "" and res.error_code == "validation"
         [err] = pub.of("run.error")
         assert (err["code"], err["message"]) == ("validation", rescore.NO_ANSWER_FINDING)
+        assert err["reason"] == "no_finding"
         # not "rejected: ...": the API keeps the plain note `validation` for it
         assert not err["message"].startswith("rejected") and "run.done" not in pub.types()
         assert "agent.started" not in pub.types()
+
+
+async def test_only_the_no_finding_failure_names_a_reason():
+    res, pub = await run(StubSink(report(manual=True)), script({"text": "never"}))
+    assert res.error_code == "validation" and "reason" not in pub.of("run.error")[0]
 
 
 async def test_budget_exceeded_ends_with_run_error_budget():
@@ -834,7 +840,11 @@ async def test_a_finding_the_report_does_not_tie_to_the_answer_cannot_back_a_mov
     prov, sink = script(patch_step(adjust(1, evidenceIds=["f-market-shops"])), {"text": "Done."}), StubSink()
     res, pub = await run(sink, prov, body(answers=[a]))
     assert not res.ok and prov.requests == [] and sink.patches == []
-    assert pub.of("run.error")[0] == {"code": "validation", "message": rescore.NO_ANSWER_FINDING}
+    assert pub.of("run.error")[0] == {
+        "code": "validation",
+        "message": rescore.NO_ANSWER_FINDING,
+        "reason": "no_finding",
+    }
 
 
 async def test_a_second_patch_is_refused_and_no_answer_finding_means_no_patch():
