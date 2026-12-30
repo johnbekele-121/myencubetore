@@ -333,7 +333,7 @@ async def test_answers_that_added_no_usable_finding_fail_before_any_model_call()
         [err] = pub.of("run.error")
         assert (err["code"], err["message"]) == ("validation", rescore.NO_ANSWER_FINDING)
         assert err["reason"] == "no_finding"
-        # not "rejected: ...": the API keeps the plain note `validation` for it
+        # not "rejected: ...": the API stores this one as failReason no_finding
         assert not err["message"].startswith("rejected") and "run.done" not in pub.types()
         assert "agent.started" not in pub.types()
 

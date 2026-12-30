@@ -288,6 +288,10 @@ RESCORES = {
                   "scoreAfter": 4},
     "skipped": {"status": "skipped", "dimensionKey": "customer", "attempts": 0, "note": RESCORE_NOTE},
     "failed": {**_BASE_STATE, "status": "failed", "runId": RESCORE_RUN, "note": RESCORE_NOTE},
+    "skipped-typed": {"status": "skipped", "dimensionKey": "customer", "attempts": 0,
+                      "skipReason": "manual-score"},
+    "failed-typed": {**_BASE_STATE, "status": "failed", "runId": RESCORE_RUN, "failReason": "rejected",
+                     "note": RESCORE_NOTE},
 }
 
 
