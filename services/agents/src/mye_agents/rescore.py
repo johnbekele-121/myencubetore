@@ -375,19 +375,27 @@ async def _turn(
         max_tokens=RESCORE_MAX_TOKENS,
         tags={"purpose": "rescore"},
     )
-    agent = await loop.run(persona, inputs, ctx)
-    if not agent.ok:
-        error = agent.error or "persona failed"
-        raise _Fail(_error_code(error), error[:300])
-    if not ctx.patches:
-        # `unchanged` cannot be retried: only an explicit decision counts, never a move refused or cut off.
-        if "propose_patch" in agent.requested:
-            raise _Fail("validation", NO_VALID_CHANGE)
-        if not agent.dossier.lstrip().startswith(UNCHANGED):
-            raise _Fail("internal", NO_DECISION)
-        result.outcome = "unchanged"
+    try:
+        agent = await loop.run(persona, inputs, ctx)
+    except (BudgetExceeded, NoProviderAvailable):
+        if not ctx.patches:
+            raise
+        agent = None  # the patch was filed before the model became unavailable
+    if ctx.patches:
+        # The guard accepted this patch and it was announced (report.patch.proposed): it is applied even
+        # when a later turn (the closing summary) failed or ran out of time. A cancelled run never gets
+        # here: loop.run re-raises the cancellation.
+        applied = await sink.apply(ctx.patches[0])
+        if not applied.ok:
+            raise _Fail("validation", f"rejected: {applied.error or 'the API refused the patch'}"[:200])
+        result.outcome, result.version = "patched", applied.version
         return
-    applied = await sink.apply(ctx.patches[0])
-    if not applied.ok:
-        raise _Fail("validation", f"rejected: {applied.error or 'the API refused the patch'}"[:200])
-    result.outcome, result.version = "patched", applied.version
+    if agent is None or not agent.ok:
+        error = (agent.error if agent else None) or "persona failed"
+        raise _Fail(_error_code(error), error[:300])
+    # `unchanged` cannot be retried: only an explicit decision counts, never a move refused or cut off.
+    if "propose_patch" in agent.requested:
+        raise _Fail("validation", NO_VALID_CHANGE)
+    if not agent.dossier.lstrip().startswith(UNCHANGED):
+        raise _Fail("internal", NO_DECISION)
+    result.outcome = "unchanged"

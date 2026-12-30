@@ -13,10 +13,11 @@ import pytest
 from mye_agents import rescore
 from mye_agents.fakes import FakeFetcher, FakeGraph, FakeProvider, FakeSearch, fake_engine, rescore_step
 from mye_agents.llm.config import ProviderConfig
+from mye_agents.llm.provider import ProviderUnavailable
 from mye_agents.llm.types import ChatRequest, Message
 from mye_agents.orchestrator import ToolDeps
 from mye_agents.report_view import SnapshotReader
-from mye_agents.router import BudgetExceeded, Router
+from mye_agents.router import BudgetExceeded, NoProviderAvailable, Router
 from mye_agents.server import ServerSettings, create_app
 from mye_agents.sinks import Applied
 from mye_agents.skeleton import build_skeleton
@@ -432,6 +433,94 @@ async def test_cancellation_publishes_run_error_and_reraises():
     with pytest.raises(asyncio.CancelledError):
         await task
     assert pub.of("run.error")[-1]["message"] == "cancelled"
+
+
+# ---------- a filed patch outlives a failed closing turn ----------
+class ClosingTurnFails(FakeProvider):
+    """Files the patch in the first turn; the closing summary turn then fails the way `fail` says."""
+
+    def __init__(self, fail: Any) -> None:
+        super().__init__({"market": [patch_step(adjust(1)), {"text": "Done."}]}, rescore_script=False)
+        self.fail = fail
+
+    async def stream(self, req, model):
+        if any(m.role == "assistant" for m in req.messages):
+            await self.fail()
+        async for ev in super().stream(req, model):
+            yield ev
+
+
+async def _provider_down() -> None:
+    raise ProviderUnavailable("upstream 503")
+
+
+async def _no_provider() -> None:
+    raise NoProviderAvailable("no provider for tier standard")
+
+
+async def _out_of_budget() -> None:
+    raise BudgetExceeded("daily token budget of 5 reached")
+
+
+async def _hang() -> None:
+    await asyncio.sleep(30)
+
+
+@pytest.mark.parametrize("fail", [_provider_down, _no_provider, _out_of_budget, _hang])
+async def test_a_filed_patch_is_applied_when_the_closing_turn_fails(fail):
+    sink = StubSink()
+    res, pub = await run(sink, ClosingTurnFails(fail), deadline_s=0.3 if fail is _hang else 100.0)
+    types = pub.types()
+    assert "report.patch.proposed" in types  # announced, so it must land
+    [patch] = sink.patches
+    assert patch.dump()["ops"][0]["delta"] == 1
+    assert res.ok and res.outcome == "patched" and res.version == 4 and res.error is None
+    assert types[-1] == "run.done" and "run.error" not in types
+    assert pub.of("agent.done")[0]["ok"] is False  # the persona's turn did fail; the score still moved
+
+
+async def test_a_failed_closing_turn_without_a_patch_still_fails_the_run():
+    class FirstTurnFails(FakeProvider):
+        async def stream(self, req, model):
+            raise ProviderUnavailable("upstream 503")
+            yield  # pragma: no cover
+
+    sink = StubSink()
+    res, pub = await run(sink, FirstTurnFails())
+    assert not res.ok and res.error_code == "provider" and sink.patches == []
+    assert pub.types()[-1] == "run.error"
+
+
+async def test_a_patch_the_api_refuses_after_a_failed_closing_turn_is_rejected():
+    sink = StubSink(apply_error="stale base version")
+    res, pub = await run(sink, ClosingTurnFails(_provider_down))
+    assert not res.ok and res.error_code == "validation" and len(sink.patches) == 1
+    assert pub.of("run.error")[0]["message"] == "rejected: stale base version"
+
+
+async def test_a_cancelled_run_applies_nothing_even_after_the_patch_was_filed():
+    sink, pub = StubSink(), Recorder()
+    task = asyncio.create_task(
+        rescore.run_rescore(
+            RescoreRequest.model_validate(body()),
+            router=router(ClosingTurnFails(_hang)),
+            publisher=pub,
+            sink=sink,
+            tools=deps(),
+            user_id="u1",
+        )
+    )
+    for _ in range(200):  # until the patch is announced and the closing turn hangs
+        if "report.patch.proposed" in pub.types():
+            break
+        await asyncio.sleep(0.01)
+    assert "report.patch.proposed" in pub.types()
+    await asyncio.sleep(0.05)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert sink.patches == []
+    assert pub.of("run.error")[-1]["message"] == "cancelled" and "run.done" not in pub.types()
 
 
 # ---------- untrusted data and logs ----------
