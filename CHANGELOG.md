@@ -4,11 +4,21 @@ All notable changes to this project are documented here. Format: [Keep a Changel
 
 ## [Unreleased]
 
+### Added
+
+- Re-score on answer (phase 7, WP2): an accepted or partial founder answer lets the persona that owns the dimension adjust its score once. Q&A, the Agent desk, the report and version history show the change. (#58, #60, #61, #62)
+
+### Fixed
+
+- A score adjustment now adds to a dimension's evidence instead of replacing it.
+- Answering a question again after its score re-check no longer fails. (#64)
+
 ## [0.1.0] - 2026-12-23
 
 First MVP: an idea goes through due diligence by 11 persona agents, founder Q&A, the builder profile, chat, and the Prototype → Build plan → Launch stages, running locally with any Anthropic or OpenAI-compatible key.
 
 ### Added
+
 - Delivery plan from prototype to MVP in five phases (`docs/delivery/`), the orchestrator + worker-swarm delivery loop, and the `/deliver-phase` skill.
 - ADR-0001: local-first, provider-agnostic runtime.
 - Phase 1 (fan-out core): model-agnostic provider layer (Anthropic Messages, OpenAI-compatible Chat Completions, JSON tool-calling fallback) with env autodetection for Anthropic, OpenAI or any proxy; async router with fallback, backoff, budget and cost; async agent loop; wave orchestrator with deterministic patch landing and failure policy; `mye-pipeline` CLI with an offline `--fake` mode.
@@ -23,9 +33,11 @@ First MVP: an idea goes through due diligence by 11 persona agents, founder Q&A,
 - Phase 5 (founder loop and stages): founder Q&A with answer evaluation by the `founder` persona; builder profile import with a pre-model privacy filter, fact confirmation and founder fit from the graph engine; chat in four modes (chat, agent, multi, nav) with a navigator that asks before any write; prototype, build plan and launch stages with a score gate, versioned artefacts that know what they were built from, and zip or markdown export; persona evals (`mye-evals`, 55 offline cases); `pnpm perf` against the MVP targets; README quickstart and a provider guide.
 
 ### Removed
+
 - All AWS code: CDK infra, engine-lambda, DynamoDB, AppSync, KMS, Lambda handlers and the AWS SDKs (see ADR-0001).
 
 ### Security
+
 - Fetched web content and search results are marked untrusted before reaching personas; saved keys are never sent to a changed endpoint.
 - Local server guarded against cross-site and DNS-rebinding requests; body limits and schema validation at the edge; private file modes for local data.
 - Web app served with a strict Content-Security-Policy and isolation headers.
@@ -34,10 +46,12 @@ First MVP: an idea goes through due diligence by 11 persona agents, founder Q&A,
 - Loopback traffic ignores proxy environment variables; provider URLs that resolve to metadata or the app's own ports are refused; provider error text is redacted.
 
 ### Fixed
+
 - Green baseline: vitest workspace resolution, finance-engine lifetimes, ruff.
 - CI: lint waits for the engine's WebAssembly build, like typecheck.
 
 ### Removed
+
 - Anthropic Python SDK and AWS Lambda Powertools from services/agents.
 
 [Unreleased]: https://github.com/johnbekele-121/myencubetore/compare/v0.1.0...HEAD
