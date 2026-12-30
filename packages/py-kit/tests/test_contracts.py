@@ -829,6 +829,36 @@ def test_rescore_models_agree_with_schema():
     assert _qa_errors("Rescore", {"status": "done", "dimensionKey": "market", "attempts": 4}) != []
 
 
+def test_rescore_reason_mirrors_agree_with_schema():
+    from typing import get_args
+
+    from mye_kit.contracts import (
+        Rescore,
+        RescoreFailReason,
+        RescoreRefusalCode,
+        RescoreSkipReason,
+        RunErrorReason,
+    )
+    from pydantic import ValidationError
+
+    qa = schemas.load_schema("qa")["$defs"]
+    props = qa["Rescore"]["properties"]
+    assert list(get_args(RescoreSkipReason)) == props["skipReason"]["enum"]
+    assert list(get_args(RescoreFailReason)) == props["failReason"]["enum"]
+    assert list(get_args(RescoreRefusalCode)) == qa["RescoreRefusalCode"]["enum"]
+    run_error = next(b for b in schemas.load_schema("events")["oneOf"]
+                     if b["properties"]["type"]["const"] == "run.error")
+    assert list(get_args(RunErrorReason)) == run_error["properties"]["reason"]["enum"]
+
+    r = Rescore(status="failed", dimension_key="market", attempts=1, fail_reason="rejected", note="stale")
+    assert r.dump()["failReason"] == "rejected" and _qa_errors("Rescore", r.dump()) == []
+    s = Rescore(status="skipped", dimension_key="market", attempts=0, skip_reason="manual-score")
+    assert s.dump()["skipReason"] == "manual-score" and _qa_errors("Rescore", s.dump()) == []
+    for bad in ({"fail_reason": "nope"}, {"skip_reason": "no-dimension"}):
+        with pytest.raises(ValidationError):
+            Rescore(status="failed", dimension_key="market", attempts=0, **bad)
+
+
 def test_evidence_ids_and_assessment_bounds_agree_with_schema():
     from mye_kit.contracts import SetScore
     from pydantic import ValidationError

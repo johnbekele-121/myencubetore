@@ -27,6 +27,21 @@ export type DimensionKey = string;
  * via the `definition` "Rubric".
  */
 export type Rubric = [string, string, string, string];
+/**
+ * `code` of a 409 reply of POST /v1/ideas/:id/questions/:qid/rescore.
+ *
+ * This interface was referenced by `Qa`'s JSON-Schema
+ * via the `definition` "RescoreRefusalCode".
+ */
+export type RescoreRefusalCode =
+  | "answering"
+  | "not_accepted"
+  | "running"
+  | "not_failed"
+  | "attempts"
+  | "no_dimension"
+  | "unassessed"
+  | "no_finding";
 
 /**
  * Founder Q&A: questions proposed by personas via ask_founder, the founder's answers and the evaluator verdict. services/api owns persistence; services/agents evaluates. Only $defs are used.
@@ -147,6 +162,27 @@ export interface Rescore {
   toVersion?: number;
   scoreBefore?: number;
   scoreAfter?: number;
+  /**
+   * Why the status is skipped. Rows stored before this field carry the value in `note`.
+   */
+  skipReason?: "legacy-report" | "unassessed" | "manual-score";
+  /**
+   * Why the status is failed. Rows stored before this field carry the value in `note`.
+   */
+  failReason?:
+    | "busy"
+    | "provider"
+    | "timeout"
+    | "interrupted"
+    | "cancelled"
+    | "budget"
+    | "validation"
+    | "internal"
+    | "rejected"
+    | "no_finding";
+  /**
+   * With failReason rejected: what the report rules rejected. Older rows hold the skip or failure value here.
+   */
   note?: string;
 }
 /**

@@ -68,6 +68,7 @@ export type {
   EvaluateAnswerRequest,
   EvaluateAnswerResponse,
   Rescore,
+  RescoreRefusalCode,
   AnswerResponse,
   RescoreAnswer,
   RescoreRequest,

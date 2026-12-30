@@ -547,6 +547,7 @@ EVENT_TYPES: tuple[str, ...] = EventType.__args__  # type: ignore[attr-defined]
 
 # ---------- runs (Node <-> Python localhost HTTP) ----------
 RunErrorCode = Literal["budget", "provider", "timeout", "validation", "internal", "cancelled"]
+RunErrorReason = Literal["no_finding"]  # optional `reason` of the run.error event
 
 
 class RunStartRequest(Model):
@@ -947,6 +948,15 @@ class Idea(Model):
 QaId = Annotated[str, Field(pattern=r"^[A-Za-z0-9_.:-]{1,64}$")]
 DimensionKey = Annotated[str, Field(pattern=r"^[a-z_]+$")]
 RescoreStatus = Literal["running", "done", "unchanged", "failed", "skipped"]
+RescoreSkipReason = Literal["legacy-report", "unassessed", "manual-score"]
+RescoreFailReason = Literal[
+    "busy", "provider", "timeout", "interrupted", "cancelled", "budget", "validation", "internal",
+    "rejected", "no_finding",
+]
+RescoreRefusalCode = Literal[
+    "answering", "not_accepted", "running", "not_failed", "attempts", "no_dimension", "unassessed",
+    "no_finding",
+]
 
 
 class Rescore(Model):
@@ -958,7 +968,9 @@ class Rescore(Model):
     to_version: Annotated[int, Field(ge=1)] | None = None
     score_before: float | None = None
     score_after: float | None = None
-    note: Annotated[str, Field(max_length=200)] | None = None
+    skip_reason: RescoreSkipReason | None = None
+    fail_reason: RescoreFailReason | None = None
+    note: Annotated[str, Field(max_length=200)] | None = None  # with fail_reason "rejected": the detail
 
 
 class RescoreAnswer(Model):
