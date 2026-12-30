@@ -1454,3 +1454,22 @@ describe("a row stored before the typed reasons", () => {
     }
   });
 });
+
+describe("the run list of an idea when re-scores are many", () => {
+  const at = (n: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, n)).toISOString();
+
+  it("keeps the newest 50 other runs and the newest 50 re-scores, newest first", () => {
+    const sqlite = new SqliteRepo(":memory:");
+    try {
+      const put = (id: string, n: number, status: Record<string, unknown> = {}) => sqlite.putRun({ id, ideaId: IDEA, userId: "u1", state: "done", status, createdAt: at(n), updatedAt: at(n) });
+      for (let i = 0; i < 52; i++) put(`run-${i}`, i);
+      put("turn-1", 100, { kind: "chat" });
+      for (let i = 0; i < 60; i++) put(`rescore-${i}`, 200 + i, { kind: "rescore" });
+      const ids = sqlite.listRunsForIdea("u1", IDEA).map((r) => r.id);
+      const newest = (prefix: string, last: number) => Array.from({ length: 50 }, (_, i) => `${prefix}-${last - i}`);
+      expect(ids).toEqual([...newest("rescore", 59), ...newest("run", 51)]);
+    } finally {
+      sqlite.close();
+    }
+  });
+});
