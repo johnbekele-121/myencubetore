@@ -179,7 +179,7 @@ test("MVP flow: settings -> idea -> run -> report -> versions -> Q&A -> profile 
   await expect(recheck.getByRole("button", { name: "Retry" })).toHaveCount(0);
   const shown = recheck.getByRole("link", { name: `See what changed in v${answered + 1}` });
   await expect(shown).toBeVisible();
-  await expect(shown).toHaveAttribute("href", new RegExp(`/versions\\?from=${answered}&to=${answered + 1}$`));
+  await expect.poll(async () => (await shown.getAttribute("href"))?.endsWith(`/versions?from=${answered}&to=${answered + 1}`)).toBe(true);
   // the new version exists, written by the persona that owns the dimension, and it carries the new score
   const versions = (await (await page.request.get(`/v1/reports/${ideaId}/versions`)).json()) as { version: number; author: string }[];
   expect(versions.at(-1)).toMatchObject({ version: answered + 1, author: "persona:customer" });
