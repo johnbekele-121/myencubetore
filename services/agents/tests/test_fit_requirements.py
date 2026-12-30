@@ -53,7 +53,8 @@ async def test_engine_coverage_without_requirements_is_the_standard_list(tmp_pat
 
 
 def test_only_intake_passes_ownership(tmp_path):
-    assert _enforce_ownership(make_ctx(tmp_path, "intake"), fit_patch("intake")).ops[0].op == "setFitRequirements"
+    allowed = _enforce_ownership(make_ctx(tmp_path, "intake"), fit_patch("intake"))
+    assert allowed.ops[0].op == "setFitRequirements"
     for persona in ("founder", "market"):
         with pytest.raises(ToolError, match="only intake"):
             _enforce_ownership(make_ctx(tmp_path, persona), fit_patch(persona))
@@ -74,7 +75,8 @@ async def test_propose_patch_refuses_the_op(tmp_path):
 
 
 def test_error_paths_skip_the_union_tag():
-    assert _loc(("ops", 0, "setFitRequirements", "requirements", 1, "level"), 0) == "ops[0].requirements[1].level"
+    loc = ("ops", 0, "setFitRequirements", "requirements", 1, "level")
+    assert _loc(loc, 0) == "ops[0].requirements[1].level"
 
 
 def test_report_view_replaces_the_list():

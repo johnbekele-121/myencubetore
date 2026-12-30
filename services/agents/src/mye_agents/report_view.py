@@ -2,8 +2,9 @@
 
 Not a writer: the platform's report of record is owned by services/api. This view exists so that wave N
 personas can `report_read` what waves < N proposed, and so patches can be rebased before they are sent to
-the API. It applies data ops only (findings, assumptions, sources, scenario, thesis, fit requirements). Score ops
-(setScore, adjustScore) are never evaluated here (no arithmetic outside engines); they are kept as pending.
+the API. It applies data ops only (findings, assumptions, sources, scenario, thesis, fit requirements).
+Score ops (setScore, adjustScore) are never evaluated here (no arithmetic outside engines); they are kept
+as pending.
 The sink's report of record (engine output or the API's) is adopted with `replace`.
 """
 
