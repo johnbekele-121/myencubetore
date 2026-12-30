@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
-import type { Assessment, AnswerRecord, AnswerResponse, AnswerVerdict, Question, QuestionList, Report, ReportDiff, ReportPatch, Rescore, VersionSummary } from "@mye/contracts";
+import type { Assessment, AnswerRecord, AnswerResponse, AnswerVerdict, Question, QuestionList, Report, ReportDiff, ReportPatch, Rescore, RescoreRefusalCode, VersionSummary } from "@mye/contracts";
 import { API_SEQ_BASE, Sequencer, type Publisher } from "@mye/events";
 import { EvaluatorError, type AnswerEvaluator } from "./answers.js";
 import { diffReports } from "./diff.js";
@@ -436,8 +436,8 @@ export function createApp(deps: ApiDeps) {
     const question = qa.getQuestion(idea.id, c.req.param("qid"));
     if (!question) throw new HTTPException(404, { message: `question ${c.req.param("qid")} not found` });
     const v = question.answer?.verdict?.verdict;
-    // 409 bodies carry a machine `code`: answering, running, attempts, not_failed, not_accepted, no_dimension, unassessed, no_finding.
-    const conflict = (code: string, message: string) => new Rejection(409, message, undefined, code);
+    // 409 bodies carry a machine `code` (qa.schema.json RescoreRefusalCode).
+    const conflict = (code: RescoreRefusalCode, message: string) => new Rejection(409, message, undefined, code);
     if (answering.has(question.id)) throw conflict("answering", "a new answer to this question is being evaluated");
     if (v !== "accepted" && v !== "partial") throw conflict("not_accepted", "only an accepted or partial answer can be re-scored");
     if (!latest) throw new HTTPException(409, { message: "no report yet" });

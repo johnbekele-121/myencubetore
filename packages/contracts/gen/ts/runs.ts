@@ -129,6 +129,10 @@ export type RunEvent = {
       type: "run.error";
       code: "budget" | "provider" | "timeout" | "validation" | "internal" | "cancelled";
       message: string;
+      /**
+       * Set when the API needs more than the code: a re-score whose answers added no finding
+       */
+      reason?: "no_finding";
       [k: string]: unknown | undefined;
     }
 ) & {
@@ -257,6 +261,10 @@ export type RunEvent = {
         type: "run.error";
         code: "budget" | "provider" | "timeout" | "validation" | "internal" | "cancelled";
         message: string;
+        /**
+         * Set when the API needs more than the code: a re-score whose answers added no finding
+         */
+        reason?: "no_finding";
         [k: string]: unknown | undefined;
       }
   );

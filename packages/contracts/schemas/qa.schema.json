@@ -128,8 +128,14 @@
         "toVersion": { "type": "integer", "minimum": 1 },
         "scoreBefore": { "type": "number" },
         "scoreAfter": { "type": "number" },
-        "note": { "type": "string", "maxLength": 200 }
+        "skipReason": { "enum": ["legacy-report", "unassessed", "manual-score"], "description": "Why the status is skipped. Rows stored before this field carry the value in `note`." },
+        "failReason": { "enum": ["busy", "provider", "timeout", "interrupted", "cancelled", "budget", "validation", "internal", "rejected", "no_finding"], "description": "Why the status is failed. Rows stored before this field carry the value in `note`." },
+        "note": { "type": "string", "maxLength": 200, "description": "With failReason rejected: what the report rules rejected. Older rows hold the skip or failure value here." }
       }
+    },
+    "RescoreRefusalCode": {
+      "enum": ["answering", "not_accepted", "running", "not_failed", "attempts", "no_dimension", "unassessed", "no_finding"],
+      "description": "`code` of a 409 reply of POST /v1/ideas/:id/questions/:qid/rescore."
     },
     "AnswerResponse": {
       "type": "object",

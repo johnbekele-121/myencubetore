@@ -202,10 +202,16 @@ export class SqliteRepo implements Repo {
     })();
   }
 
-  /** Newest first. Chat turns (status.kind = "chat") are not runs of the idea and are left out. */
+  /**
+   * Newest first. Chat turns (status.kind = "chat") are not runs of the idea and are left out. `limit` counts re-score runs and
+   * the other runs apart, so many re-scores cannot push the due-diligence run off the list.
+   */
   listRunsForIdea(userId: string, ideaId: string, limit = 50): RunRecord[] {
     const rows = this.q(
-      "SELECT * FROM runs WHERE user_id = ? AND idea_id = ? AND COALESCE(json_extract(status_json, '$.kind'), '') <> 'chat' ORDER BY created_at DESC, rowid DESC LIMIT ?",
+      `SELECT * FROM (
+         SELECT *, rowid AS rid, ROW_NUMBER() OVER (PARTITION BY id LIKE 'rescore-%' ORDER BY created_at DESC, rowid DESC) AS n
+         FROM runs WHERE user_id = ? AND idea_id = ? AND COALESCE(json_extract(status_json, '$.kind'), '') <> 'chat'
+       ) WHERE n <= ? ORDER BY created_at DESC, rid DESC`,
     ).all(userId, ideaId, limit) as {
       id: string; idea_id: string; user_id: string; state: string; status_json: string; created_at: string; updated_at: string;
     }[];

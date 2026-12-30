@@ -210,7 +210,7 @@ describe("trigger", () => {
     await seedReport(repo, "u1", legacy);
     app = mkApp();
     const r = await answered();
-    expect(r.rescore).toEqual({ status: "skipped", dimensionKey: "market", attempts: 0, note: "legacy-report" });
+    expect(r.rescore).toEqual({ status: "skipped", dimensionKey: "market", attempts: 0, skipReason: "legacy-report" });
     expect(client.started).toHaveLength(0);
   });
 
@@ -223,7 +223,7 @@ describe("trigger", () => {
     await seedReport(repo, "u1", rep);
     app = mkApp();
     const r = await answered();
-    expect(r.rescore).toEqual({ status: "skipped", dimensionKey: "market", attempts: 0, note: "manual-score" });
+    expect(r.rescore).toEqual({ status: "skipped", dimensionKey: "market", attempts: 0, skipReason: "manual-score" });
     expect(client.started).toHaveLength(0);
   });
 
@@ -263,7 +263,7 @@ describe("trigger", () => {
     await answered("q-1");
     ask("q-2");
     const second = await json<{ rescore: Question["rescore"] }>(await answer("q-2"));
-    expect(second.rescore).toEqual({ status: "failed", dimensionKey: "market", attempts: 0, note: "busy" });
+    expect(second.rescore).toEqual({ status: "failed", dimensionKey: "market", attempts: 0, failReason: "busy" });
     expect(client.started).toHaveLength(1);
     ask("q-3", { dimensionKey: "competition", dimension: "Competition" });
     expect((await json<{ rescore: { status: string } }>(await answer("q-3"))).rescore.status).toBe("running");
@@ -273,7 +273,7 @@ describe("trigger", () => {
   it("Python 429 stores failed/busy; the answer still stands", async () => {
     client.failWith = new RescoreClientError("limit", 429);
     const r = await answered();
-    expect(r.rescore).toMatchObject({ status: "failed", note: "busy", attempts: 0 });
+    expect(r.rescore).toMatchObject({ status: "failed", failReason: "busy", attempts: 0 });
     expect(r.question.status).toBe("accepted");
     expect(getQ("q-1").answer?.verdict).toBeDefined();
     expect(failed).toEqual(["rescore-000000000001"]);
@@ -282,10 +282,10 @@ describe("trigger", () => {
 
   it("any other Python error stores failed/provider and frees the dimension", async () => {
     client.failWith = new RescoreClientError("nope", 404);
-    expect((await answered()).rescore).toMatchObject({ status: "failed", note: "provider" });
+    expect((await answered()).rescore).toMatchObject({ status: "failed", failReason: "provider" });
     client.failWith = new RescoreClientError("unreachable");
     ask("q-2");
-    expect((await json<{ rescore: { note: string } }>(await answer("q-2"))).rescore.note).toBe("provider");
+    expect((await json<{ rescore: { failReason: string } }>(await answer("q-2"))).rescore.failReason).toBe("provider");
     client.failWith = undefined;
     ask("q-3");
     expect((await json<{ rescore: { status: string } }>(await answer("q-3"))).rescore.status).toBe("running");
@@ -313,7 +313,7 @@ describe("patch allow-list for a rescore run", () => {
     const res = await rescorePatch(RUN, over);
     expect([res.status, (await json<{ code: string }>(res)).code]).toEqual([403, "forbidden"]);
     expect(getQ("q-1").rescore).toMatchObject({ status: "failed" });
-    expect(getQ("q-1").rescore?.note).toMatch(/^rejected: /);
+    expect(getQ("q-1").rescore).toMatchObject({ failReason: "rejected", note: expect.stringMatching(/\S/) });
     expect(client.cancelled).toEqual([RUN]);
     expect((await latest()).report.version).toBe(10); // nothing written
   };
@@ -377,7 +377,7 @@ describe("completion", () => {
 
   it("run.error: failed/provider; the answer, verdict and findings stay", async () => {
     svc.onEvents([errored(RUN)]);
-    expect(getQ("q-1").rescore).toEqual({ status: "failed", dimensionKey: "market", runId: RUN, attempts: 1, note: "provider" });
+    expect(getQ("q-1").rescore).toEqual({ status: "failed", dimensionKey: "market", runId: RUN, attempts: 1, failReason: "provider" });
     expect(getQ("q-1").status).toBe("accepted");
     expect((await latest()).report.findings.some((f) => f.answer?.questionId === "q-1")).toBe(true);
   });
@@ -385,12 +385,12 @@ describe("completion", () => {
   it("run.error with code timeout (Python's 100 s deadline): failed/timeout", () => {
     const err = (code: string, message: string): RunEvent => ({ runId: RUN, seq: 9, ts: TS, type: "run.error", code, message }) as RunEvent;
     svc.onEvents([err("timeout", "timeout after 100s")]);
-    expect(getQ("q-1").rescore).toMatchObject({ status: "failed", note: "timeout" });
+    expect(getQ("q-1").rescore).toMatchObject({ status: "failed", failReason: "timeout" });
   });
 
   it("run.error validation with a rejected: message keeps the reason", () => {
     svc.onEvents([{ runId: RUN, seq: 9, ts: TS, type: "run.error", code: "validation", message: "rejected: stale base version" } as RunEvent]);
-    expect(getQ("q-1").rescore).toMatchObject({ status: "failed", note: "rejected: stale base version" });
+    expect(getQ("q-1").rescore).toMatchObject({ status: "failed", failReason: "rejected", note: "stale base version" });
   });
 
   it("run.done after a refused (non allow-list) patch: failed/rejected with the reason, max 200 chars", async () => {
@@ -402,13 +402,14 @@ describe("completion", () => {
     svc.onEvents([done(RUN)]);
     const r = getQ("q-1").rescore!;
     expect(r.status).toBe("failed");
-    expect(r.note).toMatch(/^rejected: /);
+    expect(r.failReason).toBe("rejected");
+    expect(r.note).toMatch(/\S/);
     expect(r.note!.length).toBeLessThanOrEqual(200);
   });
 
   it("timeout: cancels the run and stores failed/timeout", async () => {
     timers[0]!.fn();
-    expect(getQ("q-1").rescore).toEqual({ status: "failed", dimensionKey: "market", runId: RUN, attempts: 1, note: "timeout" });
+    expect(getQ("q-1").rescore).toEqual({ status: "failed", dimensionKey: "market", runId: RUN, attempts: 1, failReason: "timeout" });
     expect(client.cancelled).toEqual([RUN]);
     await Promise.resolve();
     expect(failed).toEqual([]); // cancel acknowledged: no synthetic event
@@ -499,7 +500,7 @@ describe("POST /ideas/:id/questions/:qid/rescore", () => {
     await repo.appendVersion("u1", IDEA, { report, summary: { ...v.summary, version: 11 } });
     const res = await retry("q-1");
     expect(res.status).toBe(202);
-    expect((await json<{ rescore: { status: string; note: string } }>(res)).rescore).toMatchObject({ status: "skipped", note: "manual-score" });
+    expect((await json<{ rescore: { status: string; note: string } }>(res)).rescore).toMatchObject({ status: "skipped", skipReason: "manual-score" });
   });
 
   it("501 without the service", async () => {
@@ -517,9 +518,9 @@ describe("restart sweep and storage", () => {
       expect(sqlite.qa.setRescore(IDEA, "q-2", { status: "done", dimensionKey: "market", attempts: 1, fromVersion: 1, toVersion: 2, scoreBefore: 5, scoreAfter: 6 })).toBe(true);
       expect(sqlite.qa.setRescore(IDEA, "nope", { status: "running", dimensionKey: "market", attempts: 1 })).toBe(false);
       expect(new RescoreService({ qa: sqlite.qa, runs: sqlite, client: new StubClient() }).sweep()).toBe(1);
-      expect(sqlite.qa.getQuestion(IDEA, "q-1")?.rescore).toEqual({ status: "failed", dimensionKey: "market", runId: "rescore-1", attempts: 1, note: "interrupted" });
+      expect(sqlite.qa.getQuestion(IDEA, "q-1")?.rescore).toEqual({ status: "failed", dimensionKey: "market", runId: "rescore-1", attempts: 1, failReason: "interrupted" });
       expect(sqlite.qa.getQuestion(IDEA, "q-2")?.rescore?.status).toBe("done");
-      expect(sqlite.qa.listQuestions(IDEA)[0]!.rescore?.note).toBe("interrupted");
+      expect(sqlite.qa.listQuestions(IDEA)[0]!.rescore?.failReason).toBe("interrupted");
     } finally {
       sqlite.close();
     }
@@ -532,7 +533,7 @@ describe("restart sweep and storage", () => {
       sqlite.qa.setRescore(IDEA, "q-1", { status: "running", dimensionKey: "market", attempts: 1 });
       const { relay } = createServer({ repo: sqlite, engine: defaultEngine(), internalToken: TOKEN, rescoreClient: new StubClient() });
       relay.close();
-      expect(sqlite.qa.getQuestion(IDEA, "q-1")?.rescore).toMatchObject({ status: "failed", note: "interrupted" });
+      expect(sqlite.qa.getQuestion(IDEA, "q-1")?.rescore).toMatchObject({ status: "failed", failReason: "interrupted" });
     } finally {
       sqlite.close();
     }
@@ -575,7 +576,7 @@ describe("retry only after a failure", () => {
     const afterUnchanged = await retry("q-2");
     expect([afterUnchanged.status, await msg(afterUnchanged)]).toEqual([409, expect.stringContaining("nothing new to weigh")]);
 
-    qa.setRescore(IDEA, "q-2", { status: "skipped", dimensionKey: "competition", attempts: 0, note: "manual-score" });
+    qa.setRescore(IDEA, "q-2", { status: "skipped", dimensionKey: "competition", attempts: 0, skipReason: "manual-score" });
     const afterSkipped = await retry("q-2");
     expect([afterSkipped.status, await msg(afterSkipped)]).toEqual([409, expect.stringContaining("not applicable")]);
     expect(client.started).toHaveLength(2);
@@ -609,7 +610,7 @@ describe("an answer justifies at most one move", () => {
     expect(client.started[1]!.answers[0]!.findingIds).toEqual([second]);
     const refused = await adjust("rescore-000000000002", [first!]);
     expect([refused.status, (await json<{ code: string }>(refused)).code]).toEqual([403, "forbidden"]);
-    expect(getQ("q-1").rescore?.note).toMatch(/^rejected: /);
+    expect(getQ("q-1").rescore).toMatchObject({ failReason: "rejected", note: expect.stringMatching(/\S/) });
     // a new run (retry after the failure) with the new finding is accepted
     expect((await post(`/ideas/${IDEA}/questions/q-1/rescore`)).status).toBe(202);
     expect((await adjust("rescore-000000000003", [first!, second!])).status).toBe(201);
@@ -684,7 +685,7 @@ describe("an answer justifies at most one move", () => {
     expect(client.started[1]!.answers).toHaveLength(2);
     const before = (await latest()).report.version;
     expect((await adjust("rescore-000000000002", ["f-market-market"])).status).toBe(403);
-    expect(getQ("q-2").rescore).toMatchObject({ status: "failed", note: expect.stringMatching(/^rejected: evidenceIds must include/) });
+    expect(getQ("q-2").rescore).toMatchObject({ status: "failed", failReason: "rejected", note: expect.stringMatching(/^evidenceIds must include/) });
     expect((await latest()).report.version).toBe(before);
   });
 
@@ -717,7 +718,7 @@ describe("partial answers alone move a score by at most one point", () => {
     await answered();
     const res = await move("rescore-000000000001", delta);
     expect([res.status, (await json<{ code: string }>(res)).code]).toEqual([403, "forbidden"]);
-    expect(getQ("q-1").rescore).toMatchObject({ status: "failed", note: "rejected: partial answers alone may move a score by at most 1 point" });
+    expect(getQ("q-1").rescore).toMatchObject({ status: "failed", failReason: "rejected", note: "partial answers alone may move a score by at most 1 point" });
     expect(client.cancelled).toEqual(["rescore-000000000001"]);
     expect(await marketScore()).toBe(6);
   });
@@ -766,7 +767,7 @@ describe("a founder re-answers while a run is in flight", () => {
     });
   };
   const NEW = "Eleven of twelve shops signed a letter of intent.";
-  const BUSY = { status: "failed", dimensionKey: "market", attempts: 0, note: "busy" };
+  const BUSY = { status: "failed", dimensionKey: "market", attempts: 0, failReason: "busy" };
 
   /** q-1 is partial and its own run failed; q-2's run is in flight and carries q-1's first answer. */
   async function q2RunCarriesQ1() {
@@ -826,7 +827,7 @@ describe("a founder re-answers while a run is in flight", () => {
     await q2RunCarriesQ1();
     await reanswer("q-1", NEW);
     svc.onEvents([errored(Q2_RUN)]);
-    expect(getQ("q-2").rescore).toMatchObject({ status: "failed", note: "provider" });
+    expect(getQ("q-2").rescore).toMatchObject({ status: "failed", failReason: "provider" });
     await expectNewQ1Retryable();
   });
 
@@ -913,7 +914,7 @@ describe("a re-score Python refuses is closed in the run store (real relay)", ()
     const s = await realServer();
     try {
       const r = await s.askAnswer("q-1");
-      expect(r.rescore).toMatchObject({ status: "failed", note: "busy" });
+      expect(r.rescore).toMatchObject({ status: "failed", failReason: "busy" });
       expect(await s.runs()).toEqual([expect.objectContaining({ runId: r.rescore!.runId, state: "error", error: { code: "provider", message: "agents at run limit" } })]);
     } finally {
       s.close();
@@ -924,11 +925,11 @@ describe("a re-score Python refuses is closed in the run store (real relay)", ()
 describe("a refusal at the run limit is not an attempt", () => {
   it("Python 429 leaves all three attempts, however often it happens", async () => {
     client.failWith = new RescoreClientError("limit", 429);
-    expect((await answered()).rescore).toMatchObject({ status: "failed", note: "busy", attempts: 0 });
+    expect((await answered()).rescore).toMatchObject({ status: "failed", failReason: "busy", attempts: 0 });
     for (let i = 0; i < 4; i++) {
       const res = await post(`/ideas/${IDEA}/questions/q-1/rescore`);
       expect(res.status).toBe(202);
-      expect((await json<{ rescore: Question["rescore"] }>(res)).rescore).toMatchObject({ status: "failed", note: "busy", attempts: 0 });
+      expect((await json<{ rescore: Question["rescore"] }>(res)).rescore).toMatchObject({ status: "failed", failReason: "busy", attempts: 0 });
     }
     client.failWith = undefined;
     expect((await json<{ rescore: Question["rescore"] }>(await post(`/ideas/${IDEA}/questions/q-1/rescore`))).rescore).toMatchObject({ status: "running", attempts: 1 });
@@ -939,7 +940,7 @@ describe("a refusal at the run limit is not an attempt", () => {
     svc.onEvents([errored("rescore-000000000001")]);
     client.failWith = new RescoreClientError("limit", 429);
     await post(`/ideas/${IDEA}/questions/q-1/rescore`);
-    expect(getQ("q-1").rescore).toMatchObject({ status: "failed", note: "busy", attempts: 1 });
+    expect(getQ("q-1").rescore).toMatchObject({ status: "failed", failReason: "busy", attempts: 1 });
   });
 });
 
@@ -1023,7 +1024,7 @@ describe("a terminal event that arrives while the run's patch is being applied",
     await answered();
     whileStoring(() => svc.onEvents([errored(RUN)]), new Error("disk full"));
     expect((await rescorePatch(RUN)).status).toBe(500);
-    expect(getQ("q-1").rescore).toMatchObject({ status: "failed", note: "provider" });
+    expect(getQ("q-1").rescore).toMatchObject({ status: "failed", failReason: "provider" });
     expect(svc.inFlight).toBe(0);
     expect((await latest()).report.version).toBe(10);
   });
@@ -1039,7 +1040,7 @@ describe("a terminal event that arrives while the run's patch is being applied",
       } },
     });
     expect((await rescorePatch(RUN)).status).toBe(422);
-    expect(getQ("q-1").rescore).toMatchObject({ status: "failed", note: expect.stringMatching(/^rejected: .*refused/) });
+    expect(getQ("q-1").rescore).toMatchObject({ status: "failed", failReason: "rejected", note: expect.stringMatching(/refused/) });
   });
 });
 
@@ -1070,21 +1071,21 @@ describe("only answers that added a finding are sent", () => {
 describe("the note names why a run failed", () => {
   const RUN = "rescore-000000000001";
   it.each([
-    ["budget", "run budget reached", "budget"],
-    ["validation", "manual score: not re-scored", "validation"],
-    ["internal", "RuntimeError", "internal"],
-    ["internal", "cancelled", "cancelled"], // Python publishes a cancelled run under the code internal
-    ["cancelled", "cancelled", "cancelled"],
-    ["provider", "no model provider available", "provider"],
-    ["timeout", "timeout after 100s", "timeout"],
-    ["validation", "rejected: stale base version", "rejected: stale base version"],
+    ["budget", "run budget reached", { failReason: "budget" }],
+    ["validation", "manual score: not re-scored", { failReason: "validation" }],
+    ["internal", "RuntimeError", { failReason: "internal" }],
+    ["internal", "cancelled", { failReason: "cancelled" }], // Python publishes a cancelled run under the code internal
+    ["cancelled", "cancelled", { failReason: "cancelled" }],
+    ["provider", "no model provider available", { failReason: "provider" }],
+    ["timeout", "timeout after 100s", { failReason: "timeout" }],
+    ["validation", "rejected: stale base version", { failReason: "rejected", note: "stale base version" }],
     // rescore.py NO_VALID_CHANGE and NO_DECISION: the persona ended without a patch and without "Unchanged: ..."
-    ["validation", "rejected: the reviewer could not file a valid score change", "rejected: the reviewer could not file a valid score change"],
-    ["internal", "the reviewer ended without a decision", "internal"],
-  ] as const)("run.error %s (%s) is noted as %s", async (code, message, note) => {
+    ["validation", "rejected: the reviewer could not file a valid score change", { failReason: "rejected", note: "the reviewer could not file a valid score change" }],
+    ["internal", "the reviewer ended without a decision", { failReason: "internal" }],
+  ] as const)("run.error %s (%s) is stored as %o", async (code, message, reason) => {
     await answered();
     svc.onEvents([{ runId: RUN, seq: 9, ts: TS, type: "run.error", code, message }]);
-    expect(getQ("q-1").rescore).toEqual({ status: "failed", dimensionKey: "market", runId: RUN, attempts: 1, note });
+    expect(getQ("q-1").rescore).toEqual({ status: "failed", dimensionKey: "market", runId: RUN, attempts: 1, ...reason });
   });
 });
 
@@ -1243,7 +1244,7 @@ describe("a patch with a live re-score run id from outside", () => {
       const body = { ideaId: IDEA, baseVersion: 10, author: { kind: "founder", id: "founder", runId }, reason: "founder answer", ops: [{ op: "setThesis", thesis: "Cargo bikes rented by the hour." }] };
       const { version } = (await json<{ report: Report }>(await s.send(`/reports/${IDEA}/versions/latest`))).report;
       expect((await s.send(`/reports/${IDEA}/patches`, { ...body, baseVersion: version })).status).toBe(403);
-      expect(s.sqlite.qa.getQuestion(IDEA, "q-1")!.rescore).toMatchObject({ status: "failed", note: expect.stringMatching(/^rejected: /) });
+      expect(s.sqlite.qa.getQuestion(IDEA, "q-1")!.rescore).toMatchObject({ status: "failed", failReason: "rejected", note: expect.stringMatching(/\S/) });
       expect(client.cancelled).toEqual([runId]);
     } finally {
       s.close();
@@ -1314,7 +1315,7 @@ describe("an applied move is durable before the run ends", () => {
     first.close();
     const s = serverOver(path);
     try {
-      expect(state(s, "q-1")).toMatchObject({ status: "failed", note: "interrupted", attempts: 1 });
+      expect(state(s, "q-1")).toMatchObject({ status: "failed", failReason: "interrupted", attempts: 1 });
       expect((await retry(s, "q-1")).status).toBe(202);
     } finally {
       s.close();
@@ -1326,7 +1327,7 @@ describe("an applied move is durable before the run ends", () => {
     await answered("q-1");
     expect((await rescorePatch("rescore-000000000001")).status).toBe(201);
     const re = await json<{ rescore: Question["rescore"] }>(await answer("q-1"));
-    const busy = { status: "failed", dimensionKey: "market", attempts: 0, note: "busy" };
+    const busy = { status: "failed", dimensionKey: "market", attempts: 0, failReason: "busy" };
     expect(re.rescore).toEqual(busy);
     if (end === "done") svc.onEvents([done("rescore-000000000001")]);
     else timers[0]!.fn();
@@ -1367,7 +1368,7 @@ describe("a malformed stored re-score", () => {
       s.relay.close();
       expect(res.status).toBe(200);
       const { questions } = await json<{ questions: Question[] }>(res);
-      expect(questions.filter((q) => q.rescore).map((q) => [q.id, q.rescore!.note])).toEqual([["good", "interrupted"]]);
+      expect(questions.filter((q) => q.rescore).map((q) => [q.id, q.rescore!.failReason])).toEqual([["good", "interrupted"]]);
     } finally {
       sqlite.close();
     }
@@ -1397,5 +1398,78 @@ describe("a store that throws while a re-score starts", () => {
     // a run row that was stored is closed, so the idea does not stay queued
     expect(failed).toEqual(what === "the run" ? [] : ["rescore-000000000001"]);
     expect((await answered("q-2")).rescore).toMatchObject({ status: "running", runId: "rescore-000000000002" });
+  });
+});
+
+describe("typed reasons on a new re-score state", () => {
+  const RUN = "rescore-000000000001";
+  const ev = (code: string, message: string, extra: object = {}): RunEvent => ({ runId: RUN, seq: 9, ts: TS, type: "run.error", code, message, ...extra }) as RunEvent;
+  const failedState = { status: "failed", dimensionKey: "market", runId: RUN, attempts: 1 };
+
+  it("run.error reason no_finding is stored as failReason no_finding", async () => {
+    await answered();
+    svc.onEvents([ev("validation", "the answers added no finding to the report: nothing new to weigh", { reason: "no_finding" })]);
+    expect(getQ("q-1").rescore).toEqual({ ...failedState, failReason: "no_finding" });
+  });
+
+  it("a rejection keeps only its detail in note", async () => {
+    await answered();
+    svc.onEvents([ev("validation", `rejected: ${"x".repeat(250)}`)]);
+    expect(getQ("q-1").rescore).toEqual({ ...failedState, failReason: "rejected", note: "x".repeat(200) });
+  });
+});
+
+describe("a row stored before the typed reasons", () => {
+  const base = { dimensionKey: "market", attempts: 1 };
+  const FAILS = ["busy", "provider", "timeout", "interrupted", "cancelled", "budget", "validation", "internal"];
+  const ROWS: [stored: object, read: object][] = [
+    ...["legacy-report", "unassessed", "manual-score"].map((n): [object, object] => [{ status: "skipped", note: n }, { status: "skipped", skipReason: n }]),
+    ...FAILS.map((n): [object, object] => [{ status: "failed", note: n }, { status: "failed", failReason: n }]),
+    [{ status: "failed", note: "rejected: stale base version" }, { status: "failed", failReason: "rejected", note: "stale base version" }],
+    // no skip value exists for it, so it stays as stored and reads as the generic text
+    [{ status: "skipped", note: "no-dimension" }, { status: "skipped", note: "no-dimension" }],
+    [{ status: "failed", note: "something else" }, { status: "failed", note: "something else" }],
+    // a new row is read as it is
+    [{ status: "failed", failReason: "rejected", note: "busy" }, { status: "failed", failReason: "rejected", note: "busy" }],
+  ];
+
+  it("loads with the new fields, valid against the contract, and the database is not rewritten", () => {
+    const ajv = new Ajv2020({ allErrors: true, strict: false });
+    addFormats.default(ajv);
+    for (const s of Object.values(schemas)) ajv.addSchema(s as object);
+    const check = ajv.getSchema("https://myencubetore.dev/schemas/qa.schema.json#/$defs/Rescore")!;
+    const sqlite = new SqliteRepo(":memory:");
+    try {
+      let n = 0;
+      sqlite.qa.addQuestions(IDEA, ROWS.map((_, i) => ({ by: "market" as const, dimension: "Market size", dimensionKey: "market" as const, question: `${i}?`, why: "w", rubric: RUBRIC })), TS, () => `q-${n++}`);
+      const raw = ROWS.map(([stored]) => JSON.stringify({ ...base, ...stored }));
+      raw.forEach((r, i) => sqlite.db.prepare("UPDATE questions SET rescore_json = ? WHERE id = ?").run(r, `q-${i}`));
+      sqlite.qa.listQuestions(IDEA).forEach((q, i) => {
+        expect(q.rescore, raw[i]).toEqual({ ...base, ...ROWS[i]![1] });
+        expect(check(q.rescore), JSON.stringify(check.errors)).toBe(true);
+      });
+      expect(sqlite.db.prepare("SELECT rescore_json FROM questions ORDER BY rowid").pluck().all()).toEqual(raw);
+    } finally {
+      sqlite.close();
+    }
+  });
+});
+
+describe("the run list of an idea when re-scores are many", () => {
+  const at = (n: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, n)).toISOString();
+
+  it("keeps the newest 50 other runs and the newest 50 re-scores, newest first", () => {
+    const sqlite = new SqliteRepo(":memory:");
+    try {
+      const put = (id: string, n: number, status: Record<string, unknown> = {}) => sqlite.putRun({ id, ideaId: IDEA, userId: "u1", state: "done", status, createdAt: at(n), updatedAt: at(n) });
+      for (let i = 0; i < 52; i++) put(`run-${i}`, i);
+      put("turn-1", 100, { kind: "chat" });
+      for (let i = 0; i < 60; i++) put(`rescore-${i}`, 200 + i, { kind: "rescore" });
+      const ids = sqlite.listRunsForIdea("u1", IDEA).map((r) => r.id);
+      const newest = (prefix: string, last: number) => Array.from({ length: 50 }, (_, i) => `${prefix}-${last - i}`);
+      expect(ids).toEqual([...newest("rescore", 59), ...newest("run", 51)]);
+    } finally {
+      sqlite.close();
+    }
   });
 });

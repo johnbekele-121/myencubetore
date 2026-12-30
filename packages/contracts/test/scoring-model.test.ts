@@ -270,3 +270,36 @@ describe("qa: dimensionKey, rescore and the rescore requests", () => {
     expect(def(schemas.qa, "RescoreAccepted", {})).toBe(false);
   });
 });
+
+describe("qa: typed reasons for a skipped or failed re-score", () => {
+  const rescore = { status: "failed", dimensionKey: "market", attempts: 1 };
+  const SKIPS = ["legacy-report", "unassessed", "manual-score"];
+  const FAILS = ["busy", "provider", "timeout", "interrupted", "cancelled", "budget", "validation", "internal", "rejected", "no_finding"];
+  const REFUSALS = ["answering", "not_accepted", "running", "not_failed", "attempts", "no_dimension", "unassessed", "no_finding"];
+
+  it("rejects an unknown failReason or skipReason", () => {
+    expect(def(schemas.qa, "Rescore", { ...rescore, failReason: "something-new" })).toBe(false);
+    expect(def(schemas.qa, "Rescore", { ...rescore, failReason: "rejected: stale base version" })).toBe(false);
+    expect(def(schemas.qa, "Rescore", { ...rescore, status: "skipped", skipReason: "no-dimension" })).toBe(false);
+  });
+  it("accepts each listed reason, with the rejection detail in note", () => {
+    for (const skipReason of SKIPS) expect(def(schemas.qa, "Rescore", { ...rescore, status: "skipped", skipReason }), skipReason).toBe(true);
+    for (const failReason of FAILS) expect(def(schemas.qa, "Rescore", { ...rescore, failReason }), failReason).toBe(true);
+    expect(def(schemas.qa, "Rescore", { ...rescore, failReason: "rejected", note: "stale base version" })).toBe(true);
+  });
+  it("still accepts old note-only rows", () => {
+    for (const note of [...SKIPS, ...FAILS.slice(0, 8), "rejected: stale base version", "no-dimension", "anything else"])
+      expect(def(schemas.qa, "Rescore", { ...rescore, note }), note).toBe(true);
+    expect(def(schemas.qa, "Rescore", rescore)).toBe(true);
+  });
+  it("lists the retry refusal codes", () => {
+    for (const code of REFUSALS) expect(def(schemas.qa, "RescoreRefusalCode", code), code).toBe(true);
+    expect(def(schemas.qa, "RescoreRefusalCode", "busy")).toBe(false);
+  });
+  it("run.error may name the reason no_finding and nothing else", () => {
+    const err = { runId: "r1", seq: 1, ts: NOW, type: "run.error", code: "validation", message: "m" };
+    expect(root(schemas.events, err)).toBe(true);
+    expect(root(schemas.events, { ...err, reason: "no_finding" })).toBe(true);
+    expect(root(schemas.events, { ...err, reason: "other" })).toBe(false);
+  });
+});
